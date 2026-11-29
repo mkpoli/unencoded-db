@@ -34,7 +34,7 @@ test('browseSearchParams omits empty and default values and preserves active fil
     without: ['uk'],
     order: 'random',
     seed: 42,
-    per: 96,
+    per: 100,
     page: 3,
   })
   expect(full.get('q')).toBe('⿰木木')
@@ -47,7 +47,7 @@ test('browseSearchParams omits empty and default values and preserves active fil
   expect(full.getAll('out')).toEqual(['uk'])
   expect(full.get('sort')).toBe('random')
   expect(full.get('seed')).toBe('42')
-  expect(full.get('per')).toBe('96')
+  expect(full.get('per')).toBe('100')
   expect(full.get('page')).toBe('3')
 
   const filtered = browseSearchParams({ excludeTags: ['擬造字', '擬造字', '网络生造字'], yearFrom: 1600, yearTo: 1949 })

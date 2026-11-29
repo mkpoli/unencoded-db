@@ -1,10 +1,39 @@
+<script module lang="ts">
+  // One shared observer watches every uncached glyph on the page, instead of one observer per tile.
+  const pending = new WeakMap<Element, () => void>()
+  let sharedObserver: IntersectionObserver | null = null
+
+  function watchGlyph(element: Element, onVisible: () => void) {
+    if (typeof IntersectionObserver === 'undefined') {
+      onVisible()
+      return () => {}
+    }
+    if (!sharedObserver) {
+      sharedObserver = new IntersectionObserver(entries => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue
+          const reveal = pending.get(entry.target)
+          pending.delete(entry.target)
+          sharedObserver?.unobserve(entry.target)
+          reveal?.()
+        }
+      }, { rootMargin: '240px' })
+    }
+    pending.set(element, onVisible)
+    sharedObserver.observe(element)
+    return () => {
+      pending.delete(element)
+      sharedObserver?.unobserve(element)
+    }
+  }
+</script>
+
 <script lang="ts">
   // The character a description names, drawn by han-compose on the server and kept beside its
   // record, with its parts moved as the record's layout says. A drawing the page did not have is asked
   // for once it is near the viewport; until then, and when the composer cannot draw a part, the
   // description stands in. A drawing is one path, or the server's own SVG markup when a layout moved
   // a part or when top-level components are tagged for role coloring.
-  import { onMount } from 'svelte'
   import { page } from '$app/state'
   import { GLYPH_STYLE, type GlyphStyle } from '$lib/composer'
   import type { RoleTone } from '$lib/composition-labels'
@@ -32,7 +61,7 @@
   // The route answers a drawing for a year; a new export or composer must therefore come with a new address.
   const style = $derived(named ?? page.data.glyphStyle ?? GLYPH_STYLE)
   const hasPartRoles = $derived(Boolean(partRoles?.some(Boolean)))
-  const wanted = $derived(glyphAddress(ids, layout, style, hasPartRoles))
+  const wanted = $derived(given ? '' : glyphAddress(ids, layout, style, hasPartRoles))
   // What was fetched belongs to the drawing it was asked for, so a glyph given another description starts again.
   let fetched = $state.raw<{ of: string; d: string } | null>(null)
   const path = $derived(given ?? (fetched?.of === wanted ? fetched.d : null))
@@ -46,13 +75,11 @@
       : undefined,
   )
 
-  onMount(() => {
+  // Only observe tiles that still need a client fetch; SSR-inlined glyphs skip observer registration entirely.
+  $effect(() => {
+    if (path || visible || !wanted) return
     if (!host) { visible = true; return }
-    const observer = new IntersectionObserver(entries => {
-      if (entries.some(entry => entry.isIntersecting)) { visible = true; observer.disconnect() }
-    }, { rootMargin: '240px' })
-    observer.observe(host)
-    return () => observer.disconnect()
+    return watchGlyph(host, () => { visible = true })
   })
 
   let asking = ''

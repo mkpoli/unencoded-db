@@ -7,5 +7,9 @@ test('a paged grid takes the most columns that fit and divide a page', () => {
   expect(pageColumns(358, 145, 16, 48)).toBe(2)
   expect(pageColumns(100, 300, 16, 48)).toBe(1)
   expect(pageColumns(1184, 48, 8, 48)).toBe(16)
-  for (let width = 200; width < 2600; width += 37) for (const tile of [48, 64, 80, 96, 120, 145, 180, 230, 300]) expect(48 % pageColumns(width, tile, 16, 48)).toBe(0)
+  for (let width = 200; width < 2600; width += 37) {
+    for (const tile of [48, 64, 80, 96, 120, 145, 180, 230, 300]) {
+      for (const page of [48, 100, 256]) expect(page % pageColumns(width, tile, 16, page)).toBe(0)
+    }
+  }
 })

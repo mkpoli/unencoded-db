@@ -40,7 +40,7 @@
 </a>
 
 <style>
-  .tile { position: relative; display: flex; flex-direction: column; gap: 3px; min-width: 0 }
+  .tile { position: relative; display: flex; flex-direction: column; gap: 3px; min-width: 0; contain: layout style }
   .plate { display: grid; place-items: center; aspect-ratio: 1; overflow: hidden; border-radius: 6px; background: var(--surface-tile); color: var(--ink); margin-bottom: 4px; transition: outline-color 240ms ease }
   .tile:hover .plate { outline: 2px solid var(--line-strong); outline-offset: 1px }
   .tile.returned .plate { outline: 2px solid var(--accent); outline-offset: 2px }

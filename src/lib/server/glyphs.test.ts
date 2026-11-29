@@ -160,3 +160,19 @@ test('a drawing that cannot be stored is the storage\'s failure', async () => {
   expect(failure.message).toBe('no room')
   expect(failure).not.toBeInstanceOf(UndrawableError)
 })
+
+test('sequential reads of an immutable cached glyph reuse the in-memory value without hitting R2 again', async () => {
+  let reads = 0
+  const key = `glyphs/${composerDrawing('sans')}/${await hashHex('⿰魚羊')}.txt`
+  const bucket = {
+    get: async (name: string) => {
+      if (name !== key) return null
+      reads++
+      return { text: async () => 'M0 0' }
+    },
+    put: async () => {},
+  } as unknown as Pick<R2Bucket, 'get' | 'put'>
+  expect(await glyphPaths(bucket, [{ ids: '⿰魚羊' }])).toEqual({ '⿰魚羊': 'M0 0' })
+  expect(await glyphPaths(bucket, [{ ids: '⿰魚羊' }])).toEqual({ '⿰魚羊': 'M0 0' })
+  expect(reads).toBe(1)
+})

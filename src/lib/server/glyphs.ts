@@ -86,9 +86,47 @@ export function glyphName(glyph: Glyph, style: GlyphStyle = GLYPH_STYLE) {
   return layout ? `${ids}\n${layout}` : ids
 }
 
+const GLYPH_CACHE_MAX = 1024
+const glyphCache = new WeakMap<Bucket, Map<string, string>>()
+
+function cacheFor(bucket: Bucket): Map<string, string> {
+  let map = glyphCache.get(bucket)
+  if (!map) {
+    map = new Map()
+    glyphCache.set(bucket, map)
+  }
+  return map
+}
+
+function rememberGlyph(bucket: Bucket, key: string, value: string) {
+  const map = cacheFor(bucket)
+  map.delete(key)
+  map.set(key, value)
+  if (map.size > GLYPH_CACHE_MAX) {
+    const oldest = map.keys().next().value
+    if (oldest !== undefined) map.delete(oldest)
+  }
+}
+
 async function read(bucket: Bucket, name: string, style: GlyphStyle, parts = false) {
   const stored = await bucket.get(`${drawingsOf(style, name, parts)}/${await hashHex(name)}.txt`)
   return stored ? stored.text() : null
+}
+
+async function readCached(bucket: Bucket, name: string, style: GlyphStyle, parts = false) {
+  const key = `${drawingsOf(style, name, parts)}/${await hashHex(name)}.txt`
+  const map = cacheFor(bucket)
+  const cached = map.get(key)
+  if (cached !== undefined) {
+    map.delete(key)
+    map.set(key, cached)
+    return cached
+  }
+  const stored = await bucket.get(key)
+  if (!stored) return null
+  const text = await stored.text()
+  if (text) rememberGlyph(bucket, key, text)
+  return text
 }
 
 /** Map each leaf component layer ID to its top-level operand index under the root IDS operator. */
@@ -173,6 +211,7 @@ function glyphDrawer(bucket: Bucket, context: Context) {
       if (!drawn) return null
       const key = `${drawingsOf(style, name, parts)}/${await hashHex(name)}.txt`
       await storage(() => bucket.put(key, drawn, { httpMetadata: { contentType: 'text/plain; charset=utf-8', cacheControl: IMMUTABLE } }))
+      rememberGlyph(bucket, key, drawn)
       return drawn
     } catch (error) {
       console.error(`glyph ${style} ${name}:`, error)
@@ -194,7 +233,7 @@ export async function glyphPaths(bucket: Bucket | undefined, glyphs: Glyph[], st
   if (!bucket?.get) return paths
   await Promise.all(wanted.map(async name => {
     try {
-      const path = await read(bucket, name, style)
+      const path = await readCached(bucket, name, style)
       if (path) paths[name] = path
     } catch {
       // A cache that cannot be read leaves the description on the page.
