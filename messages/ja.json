@@ -621,6 +621,7 @@
   "registry.yedict": "新葉典",
   "registry.glyphwiki": "グリフウィキ",
   "registry.mj": "文字情報基盤",
+  "registry.irg-ws": "IRG WS",
   "registry.in": "{name}に収録",
   "registry.out": "{name}に未収録",
   "registry.since": "Unicode {version}で収録",
