@@ -52,3 +52,34 @@ test('buildIrgSubmissionZip bundles BOM TSV, JSON, README, and sanitized evidenc
   expect(Array.from(unzipped['evidence/R+002A-1-1.png'])).toEqual(Array.from(img1))
   expect(Array.from(unzipped['evidence/R+002A-1-1-2.png'])).toEqual(Array.from(img2))
 })
+
+test('buildIrgSubmissionZip handles dots-only names, case-insensitive collisions, collision chains, and empty evidence', () => {
+  const row = buildIrgSubmission(
+    { id: 7, ids: '⿰口古', radical: '口', strokes: 8 },
+    [newClaim('ids', '⿰口古')],
+    [],
+  )
+  const b = (n: number) => new Uint8Array([n])
+
+  const archive = buildIrgSubmissionZip(row, [
+    { name: '..', bytes: b(1) },
+    { name: 'Scan.PNG', bytes: b(2) },
+    { name: 'scan.png', bytes: b(3) },
+    { name: 'scan-2.png', bytes: b(4) },
+    { name: 'scan.png', bytes: b(5) },
+  ])
+  const unzipped = unzipSync(archive)
+  expect(Object.keys(unzipped).filter(k => k.startsWith('evidence/')).sort()).toEqual([
+    'evidence/Scan.PNG',
+    'evidence/evidence-1.png',
+    'evidence/scan-2-2.png',
+    'evidence/scan-2.png',
+    'evidence/scan-3.png',
+  ])
+
+  const emptyArchive = unzipSync(buildIrgSubmissionZip(row, []))
+  expect(Object.keys(emptyArchive).sort()).toEqual(['R+0007-irg.json', 'R+0007-irg.tsv', 'README.txt'])
+  const readme = strFromU8(emptyArchive['README.txt'])
+  expect(readme).toContain('Included evidence files (0):\n  (none)')
+  expect(readme).not.toContain('Skipped evidence files')
+})

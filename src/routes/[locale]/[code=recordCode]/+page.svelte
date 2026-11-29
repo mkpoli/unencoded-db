@@ -227,11 +227,13 @@
   let favError = $state('')
   let irgCopied = $state(false)
   let preparingIrgZip = $state(false)
+  let zipRun = 0
   let irgCopyTimer: ReturnType<typeof setTimeout> | undefined
   $effect(() => {
     void entry.id
     favError = ''
     irgCopied = false
+    zipRun++
     preparingIrgZip = false
     clearTimeout(irgCopyTimer)
     return () => clearTimeout(irgCopyTimer)
@@ -263,42 +265,44 @@
   }
   async function downloadIrgZip() {
     if (!irgSubmission || preparingIrgZip) return
-    const id = entry.id
+    const run = ++zipRun
     const row = irgSubmission
-    const code = recordCode(id)
+    const code = recordCode(entry.id)
     preparingIrgZip = true
     try {
       const images: EvidenceArchiveFile[] = []
       const skipped: string[] = []
-      let seenImages = 0
       for (const sighting of data.sightings) {
         for (let position = 0; position < sighting.media.length; position++) {
+          if (zipRun !== run) return
           const stem = `${code}-${sighting.id}-${position + 1}`
-          if (seenImages >= IRG_ZIP_EVIDENCE_MAX) {
+          if (images.length >= IRG_ZIP_EVIDENCE_MAX) {
             skipped.push(`${stem} (over ${IRG_ZIP_EVIDENCE_MAX}-image package limit)`)
             continue
           }
-          seenImages++
           const picture = sighting.media[position]
           try {
             const file = await evidenceFile(media(picture.image_key), boxesOf(picture.box), stem)
-            if (entry.id !== id) return
+            if (zipRun !== run) return
             images.push({ name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) })
           } catch {
+            if (zipRun !== run) return
             skipped.push(`${stem} (could not be prepared)`)
           }
         }
       }
-      if (entry.id !== id) return
+      if (zipRun !== run) return
       const bytes = buildIrgSubmissionZip(row, images, skipped)
-      const blob = new Blob([bytes.buffer as ArrayBuffer], { type: 'application/zip' })
+      const blob = new Blob([bytes as BlobPart], { type: 'application/zip' })
       const link = document.createElement('a')
       link.href = URL.createObjectURL(blob)
       link.download = `${code}-irg-package.zip`
       link.click()
       setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+    } catch {
+      // Packaging failed unexpectedly; leave button re-enabled.
     } finally {
-      if (entry.id === id) preparingIrgZip = false
+      if (zipRun === run) preparingIrgZip = false
     }
   }
   async function download(sighting: Sighting, picture: StoredImage, position: number) {

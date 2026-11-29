@@ -64,22 +64,23 @@ export function buildIrgSubmissionZip(
   for (let i = 0; i < evidenceFiles.length; i++) {
     const item = evidenceFiles[i]
     let name = safeArchiveFilename(item.name, `evidence-${i + 1}.png`)
-    if (usedNames.has(name)) {
+    if (usedNames.has(name.toLowerCase())) {
       const dot = name.lastIndexOf('.')
       const stem = dot > 0 ? name.slice(0, dot) : name
       const ext = dot > 0 ? name.slice(dot) : ''
       let n = 2
-      while (usedNames.has(`${stem}-${n}${ext}`)) n++
+      while (usedNames.has(`${stem}-${n}${ext}`.toLowerCase())) n++
       name = `${stem}-${n}${ext}`
     }
-    usedNames.add(name)
+    usedNames.add(name.toLowerCase())
     includedNames.push(name)
     // Evidence images are already compressed (PNG/WebP/JPEG), so store at level 0.
     files[`evidence/${name}`] = [item.bytes, { level: 0 }]
   }
 
-  files[`${row.recordCode}-irg.tsv`] = strToU8(`\uFEFF${formatIrgSubmissionTsv(row)}`)
-  files[`${row.recordCode}-irg.json`] = strToU8(formatIrgSubmissionJson(row))
+  const safeCode = safeArchiveFilename(row.recordCode, 'record')
+  files[`${safeCode}-irg.tsv`] = strToU8(`\uFEFF${formatIrgSubmissionTsv(row)}`)
+  files[`${safeCode}-irg.json`] = strToU8(formatIrgSubmissionJson(row))
   files['README.txt'] = strToU8(formatIrgPackageReadme(row, includedNames, skippedEvidence))
 
   return zipSync(files, { level: 6 })
