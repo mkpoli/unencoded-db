@@ -340,11 +340,13 @@ export function parseMarks(raw: string | null | undefined): string[] {
 type TagInput = Pick<Entry, 'status' | 'description'>
 // A record's tag rows (`t:`) are written by `tagRows` from the tags and implications as its batch finds
 // them, and are left out here.
-export function facetTags(entry: Pick<Entry, 'status' | 'ids' | 'cover_key' | 'radical' | 'first_year'>, hasSource: boolean, claims: readonly Claim[] = []) {
+export function facetTags(entry: Pick<Entry, 'status' | 'ids' | 'cover_key' | 'radical' | 'first_year'>, hasSource: boolean, claims: readonly Claim[] = [], provenance: { hasUnseenCite?: boolean; allDerived?: boolean } = {}) {
   const filters = entry.status ? [`f:${entry.status}`] : []
   if (!entry.cover_key) filters.push('n:image')
   if (!entry.ids) filters.push('n:ids')
   if (!hasSource) filters.push('n:source')
+  if (provenance.hasUnseenCite) filters.push('n:unseen')
+  if (provenance.allDerived) filters.push('n:derived')
   const own = new Set<string>()
   for (const claim of claims) {
     if (claim.kind === 'collection') own.add(`c:${claim.value}`)
@@ -441,6 +443,7 @@ function summarize(sightings: SightingState[], dates: DateBook) {
   // the inserted ones follow it, counted back from the sightings sequence.
   const first: { id: number } | { after: number } | null = !year ? null : held ? { id: held } : { after: added.length - 1 - added.indexOf(year.sighting) }
   const chosen = SIGHTING_TYPES.filter(type => types.has(type))
+  const visibleCites = visible.map(sighting => tidyCites(sighting.cites ?? []))
   return {
     visible,
     cover_key: cover?.media?.[0].thumb_key ?? null,
@@ -450,11 +453,13 @@ function summarize(sightings: SightingState[], dates: DateBook) {
     first_year_kind: year?.kind ?? null,
     first,
     hasSource: visible.some(referenceComplete),
+    hasUnseenCite: visibleCites.some(cites => cites.some(cite => cite.sighting === null && !blankCitation(cite))),
+    allDerived: visible.length > 0 && visibleCites.every(cites => cites.length > 0),
   }
 }
 
 const tagsOf = (entry: Entry, claims: readonly Claim[], summary: ReturnType<typeof summarize>) =>
-  [...facetTags({ ...entry, status: statusOf(claims), ids: primaryIdsOf(claims), cover_key: summary.cover_key, first_year: summary.first_year }, summary.hasSource, claims), ...wordTags(entry, claims, summary.visible), ...partTags(claims)]
+  [...facetTags({ ...entry, status: statusOf(claims), ids: primaryIdsOf(claims), cover_key: summary.cover_key, first_year: summary.first_year }, summary.hasSource, claims, { hasUnseenCite: summary.hasUnseenCite, allDerived: summary.allDerived }), ...wordTags(entry, claims, summary.visible), ...partTags(claims)]
 const TAG_ROWS = "tag >= 't:' AND tag < 't;'"
 /**
  * A record's tag rows, written again from its claims, from whether it is live and from the tag
@@ -968,7 +973,14 @@ async function writeSighting(db: D1Database, id: number, baseRev: number, sent: 
     }
     const dates = await prepareDates(db, sightingDates([fields]))
     const source = await sourceOf(db, fields, dates.book)
-    const index = await reindex(db, current.entry_id, entry, await claimRows(db, current.entry_id), sightings.map(s => s.id === id ? { ...s, ...fields, media: kept } : s), dates.book)
+    const hiddenTargets = new Set(rawCites.map(cite => cite.sighting).filter((target): target is number => target !== null && !current.cites.some(vis => vis.sighting === target)))
+    const visibleEditedCites = hiddenTargets.size
+      ? (fields.cites ?? []).flatMap(cite => {
+          if (cite.sighting === null || !hiddenTargets.has(cite.sighting)) return [cite]
+          return !blankCitation(cite) ? [{ ...cite, sighting: null }] : []
+        })
+      : fields.cites
+    const index = await reindex(db, current.entry_id, entry, await claimRows(db, current.entry_id), sightings.map(s => s.id === id ? { ...s, ...fields, cites: visibleEditedCites, media: kept } : s), dates.book)
     const rawCiteSources = await db.prepare('SELECT DISTINCT source_id FROM sighting_cites WHERE sighting_id = ? AND source_id IS NOT NULL').bind(id).all<{ source_id: number }>()
     const oldSources = [current.source_id, ...current.vias.map(via => via.id), ...rawCiteSources.results.map(row => row.source_id)]
     try {

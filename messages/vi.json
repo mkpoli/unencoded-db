@@ -105,6 +105,8 @@
   "needs.image": "Cần hình ảnh",
   "needs.ids": "Cần mô tả",
   "needs.source": "Cần nguồn đầy đủ",
+  "needs.unseen": "Cần chứng cứ được dẫn",
+  "needs.derived": "Chỉ có chứng cứ dẫn lại",
   "add.title": "Thêm chữ",
   "add.again": "Thêm chữ khác",
   "add.sighting": "Bằng chứng {n}",

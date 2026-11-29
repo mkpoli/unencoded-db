@@ -105,6 +105,8 @@
   "needs.image": "缺少圖片",
   "needs.ids": "缺少字形描述",
   "needs.source": "缺少完整出處",
+  "needs.unseen": "缺少所引書證",
+  "needs.derived": "僅見轉引",
   "add.title": "新增字",
   "add.again": "再新增一個",
   "add.sighting": "證據{n}",

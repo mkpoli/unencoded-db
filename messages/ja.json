@@ -105,6 +105,8 @@
   "needs.image": "画像募集中",
   "needs.ids": "構成の記述募集中",
   "needs.source": "出典詳細募集中",
+  "needs.unseen": "引用元証例募集中",
+  "needs.derived": "転引のみ",
   "add.title": "文字を追加",
   "add.again": "続けて追加",
   "add.sighting": "証拠{n}",
