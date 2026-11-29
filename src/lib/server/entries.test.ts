@@ -153,12 +153,14 @@ describe('marked works', () => {
     expect(await ids({ within: ['zitools'], without: ['zitools'] })).toEqual([])
     expect(await counts(db)).toMatchObject({ 'r:unicode': 1, 'x:unicode': 2, 'r:zitools': 2, 'x:zitools': 1, 'r:glyphwiki': 1, 'x:glyphwiki': 2, 'r:mj': 1, 'x:mj': 2 })
 
-    await editEntry(db, bare, 1, fields({ claims: [code('glyphwiki', 'irg2021-03300')] }), who, null)
+    await editEntry(db, bare, 1, fields({ claims: [code('glyphwiki', 'irg2021-03300'), code('irg-ws', 'WS2024-00003')] }), who, null)
     await editEntry(db, encoded, 1, fields(), who, null)
     expect(await ids({ within: ['glyphwiki'] })).toEqual([bare])
-    expect((await list(db, {}))!.tiles.map(tile => tile.marks)).toEqual([['glyphwiki'], ['zitools', 'mj'], []])
+    expect(await ids({ within: ['irg-ws'] })).toEqual([bare])
+    expect(await ids({ without: ['irg-ws'] })).toEqual([filed, encoded])
+    expect((await list(db, {}))!.tiles.map(tile => tile.marks)).toEqual([['glyphwiki', 'irg-ws'], ['zitools', 'mj'], []])
     expect(await ids({ without: ['unicode'] })).toEqual([bare, filed, encoded])
-    expect(await counts(db)).toMatchObject({ 'x:unicode': 3, 'r:zitools': 1, 'x:zitools': 2, 'r:glyphwiki': 1, 'x:glyphwiki': 2 })
+    expect(await counts(db)).toMatchObject({ 'x:unicode': 3, 'r:zitools': 1, 'x:zitools': 2, 'r:glyphwiki': 1, 'x:glyphwiki': 2, 'r:irg-ws': 1, 'x:irg-ws': 2 })
     expect((await counts(db))['r:unicode'] ?? 0).toBe(0)
   })
 

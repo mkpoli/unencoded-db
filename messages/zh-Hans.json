@@ -611,6 +611,7 @@
   "registry.yedict": "新叶典",
   "registry.glyphwiki": "GlyphWiki",
   "registry.mj": "文字情报基盘",
+  "registry.irg-ws": "IRG WS",
   "registry.in": "{name}收录",
   "registry.out": "{name}未收录",
   "registry.since": "Unicode {version}收录",

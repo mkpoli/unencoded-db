@@ -611,6 +611,7 @@
   "registry.yedict": "yedict",
   "registry.glyphwiki": "GlyphWiki",
   "registry.mj": "MJ",
+  "registry.irg-ws": "IRG WS",
   "registry.in": "In {name}",
   "registry.out": "Not in {name}",
   "registry.since": "In Unicode since {version}",
