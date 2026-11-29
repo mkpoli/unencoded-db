@@ -21,7 +21,7 @@ import { CITE_KINDS, CITES_MAX, CLOSENESS, CONTEXTS, datingOriginal, parseContex
 import { candidates } from '$lib/server/candidates'
 import { addComment, cleanComment, commentsOf, setCommentHidden } from '$lib/server/comments'
 import { tagList, taxonomy } from '$lib/server/tags'
-import { addSighting, CITATION_FIELDS, citesEvidence, CiteValidationError, createEntry, editEntry, editSighting, ENTRY_HISTORY_PAGE, getEntry, getEntryRow, getSighting, heldPictures, history, linkSightings, list, mediaVisible, mergeEntry, mergedInto, namedVias, openReports, preserveHiddenCites, putBackSighting, rawCitesOfSighting, readBoxes, readEntryFields, readSightingFields, redactRevision, removeSighting, resolveReport, restoreSighting, sameIds, SEARCH_LENGTH_MAX, SEARCH_TERMS_MAX, setHidden, SightingLimitError, SIGHTINGS_MAX, unmergeEntry, validateCiteTargets, viaKey, viaRows, type Cite, type SightingFields, type StoredImage, type ViaPicture } from '$lib/server/entries'
+import { addSighting, CITATION_FIELDS, citesEvidence, CiteValidationError, createEntry, editEntry, editSighting, ENTRY_HISTORY_PAGE, getEntry, getEntryRow, getSighting, heldPictures, history, linkSightings, list, mediaVisible, mergeEntry, mergedInto, namedVias, openReports, preserveHiddenCites, putBackSighting, rawCitesOfSighting, readBoxes, readEntryFields, readSightingFields, redactRevision, removeSighting, resolveReport, restoreSighting, sameIds, SEARCH_LENGTH_MAX, SEARCH_TERMS_MAX, setHidden, SightingLimitError, SIGHTINGS_MAX, unmergeEntry, validateBatchCites, validateCiteTargets, viaKey, viaRows, type Cite, type SightingFields, type StoredImage, type ViaPicture } from '$lib/server/entries'
 import { chargeWrites, env, guardWrite, ipHash } from '$lib/server/guard'
 import { archiveCited } from '$lib/server/archive'
 import { scheduleAtlasSync } from '$lib/server/atlas-evidence'
@@ -333,7 +333,7 @@ async function readPicture(event: RequestEvent, { address, marks, page }: { addr
   return { image, thumb: image, box: marksOn(marks, image.width, image.height) }
 }
 
-function sightingForm(input: Json) {
+function sightingForm(input: Json, allowDraftCites = false) {
   const form = new FormData()
   const put = (name: string, value: string) => { if (value.trim()) form.set(name, value) }
   put('url', link(input.url, 'url'))
@@ -360,7 +360,18 @@ function sightingForm(input: Json) {
   if (cites.length > CITES_MAX) throw new Refusal(`A sighting names up to ${CITES_MAX} cited older works.`)
   for (const cite of cites) {
     const kind = choice(cite.kind, CITE_KINDS, 'A cite kind') || 'quotes'
-    const target = cite.sighting === undefined || cite.sighting === null || cite.sighting === '' ? '' : Number.isInteger(cite.sighting) && (cite.sighting as number) >= 1 ? String(cite.sighting) : (() => { throw new Refusal('A cite sighting is a positive integer sighting id.') })()
+    const hasSighting = cite.sighting !== undefined && cite.sighting !== null && cite.sighting !== ''
+    const hasDraft = cite.draft_sighting !== undefined && cite.draft_sighting !== null && cite.draft_sighting !== ''
+    if (hasSighting && hasDraft) throw new Refusal('A cite cannot set both sighting and draft_sighting.')
+    let target = ''
+    if (hasDraft) {
+      if (!allowDraftCites) throw new Refusal('draft_sighting is only valid inside add_record.')
+      if (!Number.isInteger(cite.draft_sighting) || (cite.draft_sighting as number) < 1) throw new Refusal('A cite draft_sighting is a 1-based positive integer place in sightings.')
+      target = `@${cite.draft_sighting}`
+    } else if (hasSighting) {
+      if (!Number.isInteger(cite.sighting) || (cite.sighting as number) < 1) throw new Refusal('A cite sighting is a positive integer sighting id.')
+      target = String(cite.sighting)
+    }
     form.append('cite_kind', kind)
     form.append('cite_sighting', target)
     for (const field of CITATION_FIELDS) form.append(`cite_${field}`, field === 'url' ? link(cite.url, 'A cite url') : field === 'source_kind' ? choice(cite.source_kind, SOURCE_KINDS, 'A cite source_kind') : text(cite[field]))
@@ -383,7 +394,10 @@ async function citeDateWarnings(db: D1Database, list: readonly SightingFields[])
     const messages: string[] = []
     for (const fields of list) {
       const citesWithTargets = (fields.cites ?? []).map(cite => {
-        const target = cite.sighting ? targets.get(cite.sighting) : undefined
+        const draftTarget = cite.draft != null ? list[cite.draft - 1] : undefined
+        const target = draftTarget
+          ? { report_date: draftTarget.report_date, original_date: draftTarget.original_date }
+          : (cite.sighting ? targets.get(cite.sighting) : undefined)
         return { report_date: cite.report_date, target_report_date: target?.report_date ?? null, target_original_date: target?.original_date ?? null }
       })
       for (const warning of dateOrderWarnings(fields, fields.vias, citesWithTargets, book)) {
@@ -569,14 +583,16 @@ async function addRecord(event: RequestEvent, input: Json) {
   if (error) throw new Refusal(said(error))
   const { DB, MEDIA } = env(event)
   const stated = inputs.map((sighting, index) => {
-    const form = sightingForm(sighting)
+    const form = sightingForm(sighting, true)
     const vias = viaPictureItems(items(sighting.vias).map(record), form)
     const preview = readSightingFields(form)
     if (!items(sighting.pictures).length && !vias.some(row => row?.length) && !citesEvidence(preview)) throw new Refusal(`Sighting ${index + 1}: ${said('evidence')}`)
     return { form, vias, pictures: sighting.pictures, cites: preview.cites }
   })
+  const badBatchCite = validateBatchCites(stated.map(item => ({ cites: item.cites })))
+  if (badBatchCite) throw new Refusal(`Sighting ${badBatchCite.sighting}: ${said(badBatchCite.error)}`)
   for (const [index, item] of stated.entries()) {
-    const badCite = await validateCiteTargets(DB, item.cites)
+    const badCite = await validateCiteTargets(DB, item.cites, null, new Set(), true)
     if (badCite) throw new Refusal(`Sighting ${index + 1}: ${said(badCite)}`)
   }
   if (!(await chargeWrites(event, 'ADDS', stated.length - 1))) throw new Refusal(said('slow'))
@@ -1154,6 +1170,7 @@ const SIGHTING = {
       properties: {
         kind: { type: 'string', enum: CITE_KINDS, description: 'quotes (the text names the older work), edition (re-typeset/re-keyed later edition of a base printing), or derived (dependence argued without explicit naming; requires note).' },
         sighting: { type: 'integer', minimum: 1, description: 'The identified older witness sighting id, in this or any other record.' },
+        draft_sighting: { type: 'integer', minimum: 1, description: 'In add_record, 1-based place of another sighting in this same call that this sighting cites (mutually exclusive with sighting).' },
         ...CITATION,
         quote: { type: 'string', description: 'Short excerpt naming the older work (for quotes).' },
         note: { type: 'string', description: 'Rationale for dependence (required for derived).' },

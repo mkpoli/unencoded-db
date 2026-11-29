@@ -705,6 +705,30 @@ test('cites, cited_by, link_sightings, and date-order warnings work across recor
 
   const twoCycle = await call('link_sightings', { sighting: s1, kind: 'quotes', cited_sighting: s2 })
   expect(twoCycle.failed).toBe(true)
+
+  // add_record accepts 1-based draft_sighting intra-batch cites and refuses draft_sighting outside add_record or in cycles.
+  const batch = await call('add_record', {
+    ids: ['⿰木東'],
+    sightings: [
+      { place: '字彙補 p. 1', title: '字彙補', report_date: '1666', url: 'https://example.test/b-zhb' },
+      { place: '康熙字典 p. 9', title: '康熙字典', report_date: '1716', url: 'https://example.test/b-kx', cites: [{ kind: 'quotes', draft_sighting: 1, title: '字彙補', quote: '《字彙補》音某' }] },
+    ],
+  })
+  expect(batch.failed).toBe(false)
+  const batchRec = (await call('get_record', { record: batch.value.id })).value
+  expect(batchRec.sightings).toHaveLength(2)
+  expect(batchRec.sightings[1].cites[0]).toMatchObject({ status: 'witness', sighting: batchRec.sightings[0].id, quote: '《字彙補》音某' })
+  expect(batchRec.sightings[0].cited_by[0]).toMatchObject({ sighting: batchRec.sightings[1].id, kind: 'quotes' })
+
+  // Rejects draft_sighting in add_sighting, both sighting+draft_sighting, and intra-batch cycles.
+  expect((await call('add_sighting', { record: batch.value.id, place: 'X', url: 'https://example.test/x', cites: [{ kind: 'quotes', draft_sighting: 1 }] })).failed).toBe(true)
+  expect((await call('add_record', {
+    ids: ['⿰水東'],
+    sightings: [
+      { place: 'A', url: 'https://example.test/ca', cites: [{ kind: 'quotes', draft_sighting: 2 }] },
+      { place: 'B', url: 'https://example.test/cb', cites: [{ kind: 'quotes', draft_sighting: 1 }] },
+    ],
+  })).failed).toBe(true)
 })
 
 test('GET /mcp redirects browsers to the localized setup page and answers 405 to MCP clients', async () => {

@@ -43,7 +43,8 @@ export type Citation = Record<typeof CITATION_FIELDS[number], string | null>
 export type Via = Citation & { quote: string | null; pictures?: ViaPicture[] }
 // An older work a sighting quotes, re-sets as a later edition, or derives from.
 // The citation fields preserve what the text itself named; `sighting` names the identified witness (in any record).
-export type Cite = Citation & { kind: CiteKind; sighting: number | null; quote: string | null; note: string | null }
+// `draft` (1-based) names a sibling sighting within the same `createEntry` batch and is rewritten on insert.
+export type Cite = Citation & { kind: CiteKind; sighting: number | null; draft?: number | null; quote: string | null; note: string | null }
 export type CiteTarget = { id: number; entry_id: number; title: string | null; place: string; author: string | null; report_date: string | null; original_date: string | null; thumb_key: string | null; removed?: boolean }
 export type ResolvedCite = Cite & { source_id: number | null; target: CiteTarget | null; status: 'witness' | 'unseen' | 'removed' }
 export type InboundCite = { position: number; kind: CiteKind; sighting_id: number; entry_id: number; title: string | null; place: string; author: string | null; report_date: string | null; original_date: string | null; thumb_key: string | null; quote: string | null; note: string | null }
@@ -165,18 +166,26 @@ const parseSightingRef = (raw: unknown): number | null => {
   const id = Number(value)
   return Number.isSafeInteger(id) ? id : null
 }
-export const citeKey = (cite: Cite) => `${cite.kind}\u0000${cite.sighting ?? ''}\u0000${citationKey(cite)}\u0000${cite.quote ?? ''}\u0000${cite.note ?? ''}`
+const parseDraftRef = (raw: unknown): number | null => {
+  const match = /^@([1-9]\d{0,4})$/.exec(String(raw ?? '').trim())
+  if (!match) return null
+  const place = Number(match[1])
+  return Number.isSafeInteger(place) && place > 0 ? place : null
+}
+export const citeKey = (cite: Cite) => `${cite.kind}\u0000${cite.sighting ?? ''}\u0000${cite.draft ?? ''}\u0000${citationKey(cite)}\u0000${cite.quote ?? ''}\u0000${cite.note ?? ''}`
 // Older works a sighting quotes, re-sets, or derives from: blank rows drop, duplicates dedupe, capped at CITES_MAX.
 export function tidyCites(cites: readonly Cite[] = []): Cite[] {
   const kept = new Map<string, Cite>()
   for (const raw of cites) {
     const kind: CiteKind = isCiteKind(raw.kind) ? raw.kind : 'quotes'
     const sighting = raw.sighting && Number.isSafeInteger(raw.sighting) && raw.sighting > 0 ? raw.sighting : null
+    const draft = raw.draft && Number.isSafeInteger(raw.draft) && raw.draft > 0 ? raw.draft : null
     const blank = blankCitation(raw)
-    if (blank && sighting === null) continue
+    if (blank && sighting === null && draft === null) continue
     const cleanCite: Cite = {
       kind,
       sighting,
+      ...(draft !== null ? { draft } : {}),
       url: blank ? null : raw.url,
       title: blank ? null : raw.title,
       author: blank ? null : raw.author,
@@ -198,9 +207,11 @@ export function citeRows(form: FormData): Cite[] {
   return Array.from({ length: rows }, (_, index) => {
     const rawKind = clean(form.get(`cite_kind_${index}`) ?? columns[0][index], 20)
     const kind: CiteKind = isCiteKind(rawKind) ? rawKind : 'quotes'
+    const draft = parseDraftRef(columns[1][index])
     const row: Cite = {
       kind,
-      sighting: parseSightingRef(columns[1][index]),
+      sighting: draft === null ? parseSightingRef(columns[1][index]) : null,
+      ...(draft !== null ? { draft } : {}),
       url: cleanLink(columns[2][index]),
       title: clean(columns[3][index], 300),
       author: clean(columns[4][index], 300),
@@ -223,11 +234,47 @@ export function citeInputError(cites: readonly Cite[] = [], selfId?: number | nu
   }
   return null
 }
+/** Validates intra-batch 1-based `draft` sibling cite references and rejects self-links, out-of-range places, and cycles. */
+export function validateBatchCites(drafts: readonly { cites?: readonly Cite[] }[]): { error: CiteError; sighting: number } | null {
+  const adjacency = new Map<number, number[]>()
+  for (const [index, draft] of drafts.entries()) {
+    const place = index + 1
+    const cleanList = tidyCites(draft.cites ?? [])
+    const syncError = citeInputError(cleanList)
+    if (syncError) return { error: syncError, sighting: place }
+    const targets: number[] = []
+    for (const cite of cleanList) {
+      if (cite.draft == null) continue
+      if (cite.sighting !== null) return { error: 'citeMissing', sighting: place }
+      if (!Number.isSafeInteger(cite.draft) || cite.draft < 1 || cite.draft > drafts.length) return { error: 'citeMissing', sighting: place }
+      if (cite.draft === place) return { error: 'citeSelf', sighting: place }
+      targets.push(cite.draft)
+    }
+    adjacency.set(place, targets)
+  }
+  const state = new Map<number, 1 | 2>()
+  const hasCycle = (node: number): boolean => {
+    state.set(node, 1)
+    for (const next of adjacency.get(node) ?? []) {
+      const s = state.get(next)
+      if (s === 1) return true
+      if (s === undefined && hasCycle(next)) return true
+    }
+    state.set(node, 2)
+    return false
+  }
+  for (const place of adjacency.keys()) {
+    if (state.get(place) === undefined && hasCycle(place)) return { error: 'citeCycle', sighting: place }
+  }
+  return null
+}
 /** Checks target visibility and cycles (up to 16 hops) for new `cited_id` links. `kept` are ids already held on this sighting. */
-export async function validateCiteTargets(db: D1Database, cites: readonly Cite[] = [], selfId?: number | null, kept: ReadonlySet<number> = new Set()): Promise<CiteError | null> {
+export async function validateCiteTargets(db: D1Database, cites: readonly Cite[] = [], selfId?: number | null, kept: ReadonlySet<number> = new Set(), allowDrafts = false): Promise<CiteError | null> {
   const cleanList = tidyCites(cites)
   const syncError = citeInputError(cleanList, selfId)
   if (syncError) return syncError
+  if (!allowDrafts && cleanList.some(cite => cite.draft != null)) return 'citeMissing'
+  if (cleanList.some(cite => cite.draft != null && cite.sighting !== null)) return 'citeMissing'
   const targetIds = [...new Set(cleanList.map(cite => cite.sighting).filter((id): id is number => id !== null && !kept.has(id)))]
   if (!targetIds.length) return null
   const placeholders = targetIds.map(() => '?').join(', ')
@@ -606,7 +653,7 @@ async function sourceOf(db: D1Database, fields: SightingFields, dates: DateBook)
   return {
     hash: work.hash,
     vias: vias.flatMap((via, index) => via.hash === null ? [] : [{ hash: via.hash, quote: chain[index].quote, pictures: chain[index].pictures ?? [] }]),
-    cites: cited.flatMap((cite, index) => cites[index].hash === null && cite.sighting === null ? [] : [{ kind: cite.kind, hash: cites[index].hash, sighting: cite.sighting, quote: cite.quote, note: cite.note }]),
+    cites: cited.flatMap((cite, index) => cites[index].hash === null && cite.sighting === null && cite.draft == null ? [] : [{ kind: cite.kind, hash: cites[index].hash, sighting: cite.sighting, draft: cite.draft ?? null, quote: cite.quote, note: cite.note }]),
     statements: [...work.statements, ...vias.flatMap(via => via.statements), ...cites.flatMap(cite => cite.statements)],
   }
 }
@@ -631,6 +678,38 @@ function insertCites(db: D1Database, sighting: number | string, cites: readonly 
       FROM json_each(?) j`).bind(...values, JSON.stringify(cites)),
   ]
 }
+
+function insertBatchCites(db: D1Database, place: number, cites: readonly { kind: CiteKind; hash: string | null; sighting: number | null; draft?: number | null; quote: string | null; note: string | null }[]) {
+  if (!cites.length) return []
+  const byPlace = `(SELECT id FROM (SELECT id, row_number() OVER (ORDER BY id) AS place FROM sightings WHERE entry_id = ${ENTRY_SEQ}) WHERE place = ?1)`
+  const targetByPlace = `(SELECT id FROM (SELECT id, row_number() OVER (ORDER BY id) AS place FROM sightings WHERE entry_id = ${ENTRY_SEQ}) WHERE place = json_extract(j.value, '$.draft'))`
+  return [
+    db.prepare(`INSERT INTO sighting_cites(sighting_id, position, kind, source_id, cited_id, quote, note)
+      SELECT ${byPlace}, CAST(j.key AS INTEGER), json_extract(j.value, '$.kind'),
+        CASE WHEN json_extract(j.value, '$.hash') IS NULL THEN NULL ELSE (SELECT id FROM sources WHERE hash = json_extract(j.value, '$.hash')) END,
+        CASE WHEN json_extract(j.value, '$.draft') IS NOT NULL THEN ${targetByPlace} ELSE json_extract(j.value, '$.sighting') END,
+        json_extract(j.value, '$.quote'), json_extract(j.value, '$.note')
+      FROM json_each(?2) j`).bind(place, JSON.stringify(cites)),
+  ]
+}
+const CITES_IN_SNAPSHOT = `UPDATE revisions
+  SET snapshot = json_set(
+    snapshot,
+    '$.cites',
+    json((
+      SELECT json_group_array(
+        json(json_set(c.value, '$.sighting', (
+          SELECT sc.cited_id FROM sighting_cites sc
+          WHERE sc.sighting_id = revisions.sighting_id AND sc.position = CAST(c.key AS INTEGER)
+        )))
+        ORDER BY CAST(c.key AS INTEGER)
+      )
+      FROM json_each(revisions.snapshot, '$.cites') c
+    ))
+  )
+  WHERE entry_id = ${ENTRY_SEQ}
+    AND kind = 'sighting'
+    AND EXISTS (SELECT 1 FROM sighting_cites sc WHERE sc.sighting_id = revisions.sighting_id)`
 
 const snapshotOf = <T extends object>(row: T, fields: readonly (keyof T)[]) => Object.fromEntries(fields.map(field => [field, row[field] ?? null]))
 const entrySnapshot = (fields: EntryFields) => JSON.stringify({ ...snapshotOf(fields, ENTRY_FIELDS), claims: fields.claims })
@@ -679,8 +758,10 @@ export async function createEntry(db: D1Database, fields: EntryFields, sighting:
   return withDateIndex(db, async guard => {
     const at = now()
     const drafts = [{ fields: sighting, media }, ...more]
+    const badBatch = validateBatchCites(drafts.map(draft => draft.fields))
+    if (badBatch) throw new CiteValidationError(badBatch.error)
     for (const draft of drafts) {
-      const badCite = await validateCiteTargets(db, draft.fields.cites ?? [])
+      const badCite = await validateCiteTargets(db, draft.fields.cites ?? [], null, new Set(), true)
       if (badCite) throw new CiteValidationError(badCite)
     }
     const claims = mapSightings(fields.claims, place => Number.isInteger(place) && place >= 1 && place <= drafts.length ? place : null)
@@ -689,6 +770,8 @@ export async function createEntry(db: D1Database, fields: EntryFields, sighting:
     const summary = summarize(drafts.map(draft => ({ ...draft.fields, media: draft.media })), dates.book)
     await ensureTags(db, valuesOf(claims, 'tag'), who)
     const tags = [...new Set(tagsOf({ ...fields, merged_into: null, hidden_at: null } as unknown as Entry, claims, summary))]
+    const hasDraftCites = sources.some(source => source.cites.some(cite => cite.draft != null))
+    const hasAnyCites = sources.some(source => source.cites.length > 0)
     // AUTOINCREMENT sequences are read inside the same transaction as the inserts.
     const results = await db.batch<{ id: number }>([
       db.prepare(`INSERT INTO entries(${ENTRY_FIELDS.join(', ')}, created_by, created_at, updated_at) VALUES(${ENTRY_FIELDS.map(() => '?').join(', ')}, ?, ?, ?) RETURNING id`)
@@ -703,11 +786,12 @@ export async function createEntry(db: D1Database, fields: EntryFields, sighting:
         db.prepare(`INSERT INTO sightings(entry_id, first_entry, source_id, ${OCCURRENCE_COLUMNS}, created_by, created_at, updated_at) VALUES(${ENTRY_SEQ}, ${ENTRY_SEQ}, ${SOURCE_ID}, ${OCCURRENCE_MARKS}, ?, ?, ?)`)
           .bind(sources[index].hash, ...OCCURRENCE_FIELDS.map(field => draft.fields[field]), who.actor, at, at),
         ...insertVias(db, SIGHTING_SEQ, sources[index].vias),
-        ...insertCites(db, SIGHTING_SEQ, sources[index].cites),
         insertMedia(db, SIGHTING_SEQ, draft.media),
         db.prepare(`INSERT INTO revisions(entry_id, sighting_id, kind, rev, snapshot, actor, at, ip_hash) VALUES(${ENTRY_SEQ}, ${SIGHTING_SEQ}, 'sighting', 1, ?, ?, ?, ?)`)
           .bind(sightingSnapshot(draft.fields, draft.media), who.actor, at, who.ip),
       ]),
+      ...sources.flatMap((source, index) => insertBatchCites(db, index + 1, source.cites)),
+      ...(hasDraftCites ? [db.prepare(CITES_IN_SNAPSHOT)] : []),
       ...(claims.some(claim => claim.sightings.length) ? [db.prepare(CITED_BY_PLACE), db.prepare(CITED_IN_SNAPSHOT)] : []),
       db.prepare(`UPDATE entries SET ${SUMMARY_SET} WHERE id = ${ENTRY_SEQ}`).bind(...summaryValues(claims, summary)),
       db.prepare(`INSERT INTO entry_tags(tag, entry_id, sightings, year) SELECT value, ${ENTRY_SEQ}, CASE WHEN value GLOB '[wp]:*' THEN 0 ELSE ? END, CASE WHEN value GLOB '[wp]:*' THEN NULL ELSE ? END FROM json_each(?)`).bind(summary.visible.length, yearOf(summary.first_year), JSON.stringify(tags)),
@@ -716,7 +800,7 @@ export async function createEntry(db: D1Database, fields: EntryFields, sighting:
       ...formRows(db, ENTRY_SEQ, formsOf(claims)),
       ...partRoleRows(db, ENTRY_SEQ, partRoleRowsOf(primaryIdsOf(claims), compositionOf(claims))),
       recount(db, ENTRY_SEQ),
-      ...(drafts.some(draft => (draft.fields.cites ?? []).length > 0) ? sourceCitationsRefreshStatements(db, ENTRY_SEQ) : []),
+      ...(hasAnyCites ? sourceCitationsRefreshStatements(db, ENTRY_SEQ) : []),
       ...dates.reindex,
     ])
     return results[0].results[0].id
