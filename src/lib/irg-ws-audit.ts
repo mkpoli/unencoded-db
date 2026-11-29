@@ -31,6 +31,7 @@ export type AuditMatch = {
 export type AuditReport = {
   totalRecords: number
   alreadyLinked: number
+  encodedSkipped: number
   unencodedChecked: number
   matchedRecords: number
   byStatus: Record<IrgWsStatus, AuditMatch[]>
@@ -71,11 +72,14 @@ export function auditAgainstWs2024(
 ): AuditReport {
   const byIds = new Map<string, IrgWsEntry[]>()
   for (const entry of wsEntries) {
-    const key = plain(entry.ids)
-    if (!key) continue
-    let list = byIds.get(key)
-    if (!list) byIds.set(key, list = [])
-    list.push(entry)
+    const seqs = splitIds(entry.ids)
+    for (const raw of seqs.length ? seqs : [entry.ids]) {
+      const key = plain(raw)
+      if (!key) continue
+      let list = byIds.get(key)
+      if (!list) byIds.set(key, list = [])
+      if (!list.includes(entry)) list.push(entry)
+    }
   }
 
   const byStatus: Record<IrgWsStatus, AuditMatch[]> = {
@@ -86,6 +90,7 @@ export function auditAgainstWs2024(
   }
   let totalRecords = 0
   let alreadyLinked = 0
+  let encodedSkipped = 0
   let unencodedChecked = 0
   let matchedRecords = 0
 
@@ -96,7 +101,10 @@ export function auditAgainstWs2024(
       alreadyLinked++
       continue
     }
-    if (record.status === 'encoded') continue
+    if (record.status === 'encoded') {
+      encodedSkipped++
+      continue
+    }
     unencodedChecked++
 
     const code = record.code?.trim() || recordCode(record.id)
@@ -126,7 +134,13 @@ export function auditAgainstWs2024(
     byStatus[status].sort((a, b) => a.recordId - b.recordId || a.wsCode.localeCompare(b.wsCode))
   }
 
-  return { totalRecords, alreadyLinked, unencodedChecked, matchedRecords, byStatus }
+  return { totalRecords, alreadyLinked, encodedSkipped, unencodedChecked, matchedRecords, byStatus }
+}
+
+const escapeMdCell = (value: string) => value.replace(/\|/g, '\\|').replace(/[\r\n]+/g, ' ')
+const mdCode = (value: string) => {
+  const escaped = escapeMdCell(value)
+  return escaped.includes('`') ? `\`\` ${escaped} \`\`` : `\`${escaped}\``
 }
 
 const HEADINGS: Record<IrgWsStatus, string> = {
@@ -144,6 +158,7 @@ export function formatAuditMarkdown(report: AuditReport, origin = 'https://rare.
     '',
     `- Live records scanned: **${report.totalRecords}**`,
     `- Already linked to \`irg-ws\`: **${report.alreadyLinked}**`,
+    `- Encoded records skipped: **${report.encodedSkipped}**`,
     `- Unencoded records checked: **${report.unencodedChecked}**`,
     `- Unencoded records with exact WS2024 IDS matches: **${report.matchedRecords}**`,
     `  - Unified: **${report.byStatus.unified.length}** · In review: **${report.byStatus.active.length}** · Pending: **${report.byStatus.pending.length}** · Withdrawn: **${report.byStatus.withdrawn.length}**`,
@@ -161,7 +176,7 @@ export function formatAuditMarkdown(report: AuditReport, origin = 'https://rare.
     for (const row of rows) {
       const target = row.unifiedTo ? `${row.wsStatus} (${row.unifiedTo})` : row.wsStatus
       lines.push(
-        `| [${row.recordCode}](${base}/en/${row.recordCode}) | \`${row.matchedIds}\` | [${row.wsCode}](${row.wsHref}) | ${target} | ${row.wsSources.join(', ')} |`,
+        `| [${escapeMdCell(row.recordCode)}](${base}/en/${row.recordCode}) | ${mdCode(row.matchedIds)} | [${row.wsCode}](${row.wsHref}) | ${escapeMdCell(target)} | ${escapeMdCell(row.wsSources.join(', '))} |`,
       )
     }
     lines.push('')

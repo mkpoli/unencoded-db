@@ -13,33 +13,42 @@ function usage(message?: string): never {
 }
 
 const args = process.argv.slice(2)
-let origin = 'https://rare.glyphatlas.org'
+let remoteArg: string | null = null
 let filePath: string | null = null
 let format: 'md' | 'tsv' | 'json' = 'md'
 let outPath: string | null = null
 
+const needValue = (flag: string, value: string | undefined): string => {
+  if (!value || value.startsWith('--')) usage(`${flag} requires a value`)
+  return value
+}
+
 for (let i = 0; i < args.length; i++) {
   const flag = args[i]
   if (flag === '--help' || flag === '-h') usage()
-  if (flag === '--remote') { origin = args[++i] ?? ''; continue }
-  if (flag === '--file') { filePath = args[++i] ?? ''; continue }
+  if (flag === '--remote') { remoteArg = needValue(flag, args[++i]); continue }
+  if (flag === '--file') { filePath = needValue(flag, args[++i]); continue }
   if (flag === '--format') {
-    const val = args[++i]
+    const val = needValue(flag, args[++i])
     if (val !== 'md' && val !== 'tsv' && val !== 'json') usage('--format must be md, tsv, or json')
     format = val
     continue
   }
-  if (flag === '--out') { outPath = args[++i] ?? ''; continue }
+  if (flag === '--out') { outPath = needValue(flag, args[++i]); continue }
   usage(`Unknown option: ${flag}`)
 }
 
+if (remoteArg && filePath) usage('--remote and --file cannot be combined')
+
+let origin = 'https://rare.glyphatlas.org'
 if (!filePath) {
   let parsed: URL
-  try { parsed = new URL(origin) } catch { usage('--remote requires a valid URL') }
+  try { parsed = new URL(remoteArg ?? origin) } catch { usage('--remote requires a valid URL') }
   const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname)
   if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && loopback)) {
     usage('--remote requires https:// (http:// allowed only on loopback)')
   }
+  origin = parsed.origin
 }
 
 const wsEntries = parseWs2024Tsv(readFileSync(join(import.meta.dir, '../static/irg-ws2024.tsv'), 'utf8'))
@@ -57,13 +66,12 @@ if (filePath) {
   payload = await response.json()
 }
 
-const records: AuditRecordInput[] = Array.isArray(payload)
+const records: AuditRecordInput[] | null = Array.isArray(payload)
   ? payload
   : Array.isArray((payload as { entries?: unknown[] })?.entries)
     ? (payload as { entries: AuditRecordInput[] }).entries
-    : Array.isArray((payload as { records?: unknown[] })?.records)
-      ? (payload as { records: AuditRecordInput[] }).records
-      : []
+    : null
+if (!records) throw new Error('Expected export JSON to be an array or an object with an entries array')
 
 const report = auditAgainstWs2024(records, wsEntries)
 const output = format === 'json'
