@@ -186,6 +186,7 @@
   "cite.unnamed": "Tài liệu không tên",
   "cite.unseen": "chưa được xem",
   "cite.addWitness": "Thêm ghi nhận",
+  "cite.fulfill": "Liên kết làm {work} được {citers} trích dẫn",
   "cite.removed": "đã gỡ",
   "cite.citedBy": "Được dẫn bởi",
   "cite.moreInbound": "+{count} mục nữa",

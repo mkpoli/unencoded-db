@@ -186,6 +186,7 @@
   "cite.unnamed": "未具名文献",
   "cite.unseen": "尚未得见",
   "cite.addWitness": "添加证据",
+  "cite.fulfill": "链接为{citers}所引的{work}",
   "cite.removed": "已移除",
   "cite.citedBy": "被引用于",
   "cite.moreInbound": "另有{count}条",

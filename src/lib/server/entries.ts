@@ -823,7 +823,70 @@ export class CiteValidationError extends Error {
   }
 }
 
-export async function addSighting(db: D1Database, id: number, fields: SightingFields, media: StoredImage[], who: Who) {
+export type FulfillCiter = {
+  sighting_id: number
+  title: string | null
+  place: string
+  kind: CiteKind
+  quote: string | null
+  note: string | null
+}
+
+export type FulfillTarget = {
+  sourceId: number
+  source: Citation
+  citers: FulfillCiter[]
+}
+
+export async function loadFulfillTarget(db: D1Database, entryId: number, sourceId: number): Promise<FulfillTarget | null> {
+  if (!Number.isSafeInteger(sourceId) || sourceId <= 0) return null
+  type Row = Citation & { sighting_id: number; position: number; kind: CiteKind; quote: string | null; note: string | null; place: string; citer_title: string | null }
+  const { results } = await db.prepare(
+    `SELECT s.id AS sighting_id, sc.position, sc.kind, sc.quote, sc.note,
+      s.place, ss.title AS citer_title,
+      ${CITATION_FIELDS.map(field => `c.${field}`).join(', ')}
+      FROM sightings s INDEXED BY sightings_by_entry
+      CROSS JOIN sighting_cites sc ON sc.sighting_id = s.id
+      CROSS JOIN sources c ON c.id = sc.source_id
+      LEFT JOIN sources ss ON ss.id = s.source_id
+      LEFT JOIN sightings cs ON cs.id = sc.cited_id
+      LEFT JOIN entries ce ON ce.id = cs.entry_id
+      WHERE s.entry_id = ?1
+        AND s.hidden_at IS NULL
+        AND sc.source_id = ?2
+        AND (sc.cited_id IS NULL OR cs.id IS NULL OR cs.hidden_at IS NOT NULL OR ce.hidden_at IS NOT NULL OR ce.merged_into IS NOT NULL)
+      ORDER BY s.id, sc.position
+      LIMIT ${SIGHTINGS_MAX}`,
+  ).bind(entryId, sourceId).all<Row>()
+  if (!results.length) return null
+  const source = snapshotOf(results[0], CITATION_FIELDS) as Citation
+  const seen = new Set<number>()
+  const citers: FulfillCiter[] = []
+  for (const row of results) {
+    if (seen.has(row.sighting_id)) continue
+    seen.add(row.sighting_id)
+    citers.push({ sighting_id: row.sighting_id, title: row.citer_title, place: row.place, kind: row.kind, quote: row.quote, note: row.note })
+  }
+  return { sourceId, source, citers }
+}
+
+type RawFulfillCiteRow = Citation & {
+  position: number
+  kind: CiteKind
+  sighting: number | null
+  source_id: number | null
+  quote: string | null
+  note: string | null
+  t_id: number | null
+  t_hidden_at: string | null
+  te_hidden_at: string | null
+  te_merged_into: number | null
+}
+
+export async function addSighting(db: D1Database, id: number, fields: SightingFields, media: StoredImage[], who: Who, options?: { fulfillSourceId?: number | null }) {
+  const fulfillSourceId = options?.fulfillSourceId && Number.isSafeInteger(options.fulfillSourceId) && options.fulfillSourceId > 0
+    ? options.fulfillSourceId
+    : null
   for (let attempt = 0; ; attempt++) {
     const mark = await revisionMark(db, id)
     const entry = await getEntryRow(db, id)
@@ -836,6 +899,90 @@ export async function addSighting(db: D1Database, id: number, fields: SightingFi
     const source = await sourceOf(db, fields, dates.book)
     const index = await reindex(db, id, entry, await claimRows(db, id), [...sightings, { ...fields, media }], dates.book)
     const at = now()
+    const fulfillStatements: D1PreparedStatement[] = []
+    let fulfilledAny = false
+    if (fulfillSourceId !== null) {
+      const matchingCiters = sightings.filter(sighting =>
+        !sighting.hidden_at && sighting.cites.some(cite => cite.status === 'unseen' && cite.source_id === fulfillSourceId),
+      )
+      if (matchingCiters.length) {
+        const citerIds = matchingCiters.map(citer => citer.id)
+        const citerPlaceholders = citerIds.map(() => '?').join(', ')
+        const newCitedIds = [...new Set((fields.cites ?? []).map(cite => cite.sighting).filter((target): target is number => target !== null))]
+        if (newCitedIds.length) {
+          if (citerIds.some(citerId => newCitedIds.includes(citerId))) throw new CiteValidationError('citeCycle')
+          const startPlaceholders = newCitedIds.map(() => '?').join(', ')
+          const cycle = await db.prepare(
+            `WITH RECURSIVE reach(id, depth) AS (
+               SELECT cited_id, 1 FROM sighting_cites WHERE sighting_id IN (${startPlaceholders}) AND cited_id IS NOT NULL
+               UNION
+               SELECT sc.cited_id, r.depth + 1 FROM reach r JOIN sighting_cites sc ON sc.sighting_id = r.id WHERE sc.cited_id IS NOT NULL AND r.depth < 16
+             ) SELECT 1 FROM reach WHERE id IN (${citerPlaceholders}) LIMIT 1`,
+          ).bind(...newCitedIds, ...citerIds).first()
+          if (cycle) throw new CiteValidationError('citeCycle')
+        }
+        const { results: allRawRows } = await db.prepare(
+          `SELECT sc.sighting_id, sc.position, sc.kind, sc.cited_id AS sighting, sc.source_id, sc.quote, sc.note,
+                  ${CITATION_FIELDS.map(field => `c.${field}`).join(', ')},
+                  cs.id AS t_id, cs.hidden_at AS t_hidden_at,
+                  ce.hidden_at AS te_hidden_at, ce.merged_into AS te_merged_into
+           FROM sighting_cites sc
+           LEFT JOIN sources c ON c.id = sc.source_id
+           LEFT JOIN sightings cs ON cs.id = sc.cited_id
+           LEFT JOIN entries ce ON ce.id = cs.entry_id
+           WHERE sc.sighting_id IN (${citerPlaceholders})
+           ORDER BY sc.sighting_id, sc.position`,
+        ).bind(...citerIds).all<RawFulfillCiteRow & { sighting_id: number }>()
+        const rawByCiter = new Map<number, RawFulfillCiteRow[]>()
+        for (const row of allRawRows) {
+          const list = rawByCiter.get(row.sighting_id) ?? []
+          list.push(row)
+          rawByCiter.set(row.sighting_id, list)
+        }
+        for (const citer of matchingCiters) {
+          const rawRows = rawByCiter.get(citer.id) ?? []
+          const matched: { index: number; position: number }[] = []
+          const snapshotCites: Cite[] = []
+          for (const [citeIndex, row] of rawRows.entries()) {
+            snapshotCites.push({
+              kind: row.kind,
+              sighting: row.sighting,
+              ...snapshotOf(row, CITATION_FIELDS),
+              quote: row.kind === 'edition' ? null : (row.quote ?? null),
+              note: row.note ?? null,
+            } as Cite)
+            const targetLiveVisible = row.sighting !== null && row.t_id !== null && row.t_hidden_at === null && row.te_hidden_at === null && row.te_merged_into === null
+            if (row.source_id === fulfillSourceId && !targetLiveVisible) {
+              matched.push({ index: citeIndex, position: row.position })
+            }
+          }
+          if (!matched.length) continue
+          fulfilledAny = true
+          const baseSnapshot = JSON.stringify({
+            ...snapshotOf(citer, SIGHTING_FIELDS),
+            vias: tidyVias(citer.vias).map(via => ({
+              ...snapshotOf(via, CITATION_FIELDS),
+              quote: via.quote ?? null,
+              ...(via.pictures?.length ? { pictures: via.pictures.map(picture => snapshotOf(picture, VIA_IMAGE_FIELDS)) } : {}),
+            })),
+            cites: snapshotCites,
+            media: citer.media,
+          })
+          for (const { position } of matched) {
+            fulfillStatements.push(
+              db.prepare(`UPDATE sighting_cites SET cited_id = ${SIGHTING_SEQ} WHERE sighting_id = ? AND position = ?`).bind(citer.id, position),
+            )
+          }
+          const setPairs = matched.map(({ index: citeIndex }) => `'$.cites[${citeIndex}].sighting', ${SIGHTING_SEQ}`).join(', ')
+          fulfillStatements.push(
+            db.prepare('UPDATE sightings SET rev = ?, updated_at = ? WHERE id = ? AND rev = ? AND hidden_at IS NULL').bind(citer.rev + 1, at, citer.id, citer.rev),
+            checkChanged(db, id, who),
+            db.prepare(`INSERT INTO revisions(entry_id, sighting_id, kind, rev, snapshot, summary, actor, at, ip_hash) VALUES(?, ?, 'sighting_edit', ?, json_set(?, ${setPairs}), NULL, ?, ?, ?)`)
+              .bind(id, citer.id, citer.rev + 1, baseSnapshot, who.actor, at, who.ip),
+          )
+        }
+      }
+    }
     const before = [
       checkMark(db, id, mark, who),
       db.prepare(`INSERT INTO revisions(entry_id, kind, rev, snapshot, actor, at) SELECT ?, ${abort}, ?, ? WHERE EXISTS (SELECT 1 FROM sightings WHERE entry_id = ? LIMIT 1 OFFSET ${SIGHTINGS_MAX - 1})`).bind(id, who.actor, at, id),
@@ -853,9 +1000,10 @@ export async function addSighting(db: D1Database, id: number, fields: SightingFi
         db.prepare('UPDATE entries SET updated_at = ? WHERE id = ?').bind(at, id),
         db.prepare(`INSERT INTO revisions(entry_id, sighting_id, kind, rev, snapshot, actor, at, ip_hash) VALUES(?, ${SIGHTING_SEQ}, 'sighting', 1, ?, ?, ?, ?)`)
           .bind(id, sightingSnapshot(fields, media), who.actor, at, who.ip),
+        ...fulfillStatements,
         ...index,
-        recount(db, id),
-        ...((fields.cites ?? []).length > 0 ? sourceCitationsRefreshStatements(db, id) : []),
+        recount(db, id, fulfilledAny && fulfillSourceId ? [fulfillSourceId] : []),
+        ...(((fields.cites ?? []).length > 0 || fulfilledAny) ? sourceCitationsRefreshStatements(db, id) : []),
         ...dates.reindex,
       ])
       return results[before.length].results[0].id
