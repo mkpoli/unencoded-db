@@ -401,6 +401,8 @@
   "ready.copyTsv": "复制IRG行（TSV）",
   "ready.downloadTsv": "下载TSV",
   "ready.downloadJson": "下载JSON",
+  "ready.downloadZip": "下载打包文件（ZIP）",
+  "ready.preparingZip": "正在打包…",
   "edit.title": "编辑记录{id}",
   "edit.identity": "字",
   "duplicates.title": "可能重复的记录",
