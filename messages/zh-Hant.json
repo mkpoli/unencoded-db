@@ -153,6 +153,7 @@
   "field.wsStatus.active": "審查中",
   "field.wsStatus.pending": "暫緩",
   "field.wsStatus.unified": "已認同",
+  "field.wsStatus.unifiedTo": "已認同至{code}",
   "field.wsStatus.withdrawn": "已撤回",
   "field.candidateAdd": "在此新增證據",
   "field.candidateAddIds": "同一個字：把我的IDS新增到那裡",

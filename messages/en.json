@@ -155,6 +155,7 @@
   "field.wsStatus.active": "In review",
   "field.wsStatus.pending": "Pending",
   "field.wsStatus.unified": "Unified",
+  "field.wsStatus.unifiedTo": "Unified to {code}",
   "field.wsStatus.withdrawn": "Withdrawn",
   "field.idsMore": "Other descriptions",
   "field.idsNth": "Description {n}",

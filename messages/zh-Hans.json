@@ -153,6 +153,7 @@
   "field.wsStatus.active": "审查中",
   "field.wsStatus.pending": "暂缓",
   "field.wsStatus.unified": "已认同",
+  "field.wsStatus.unifiedTo": "已认同至{code}",
   "field.wsStatus.withdrawn": "已撤回",
   "field.candidateAdd": "在此添加证据",
   "field.candidateAddIds": "同一个字：把我的IDS添加到那里",

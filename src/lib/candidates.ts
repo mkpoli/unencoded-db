@@ -24,10 +24,13 @@ export async function encodedCandidates(ids: string): Promise<Found[]> {
 const without: Data = { described: new Map() }
 const table = (): Promise<Data> => describedTable().catch(() => without)
 
-const wsIndex = retrying<WsIndex>(async () => buildWsIndex(await ws2024Table(), await table()))
+const wsIndex = retrying<WsIndex>(async () => {
+  const [entries, data] = await Promise.all([ws2024Table(), describedTable()])
+  return buildWsIndex(entries, data)
+})
 /** IRG Working Set 2024 candidates whose descriptions match the typed IDS or parts. */
 export async function irgWsCandidates(ids: string): Promise<Found[]> {
-  const [loaded, data] = await Promise.all([wsIndex(), table()])
+  const [loaded, data] = await Promise.all([wsIndex(), describedTable()])
   return lookupWs(loaded, ids, data).map(hit => ({ source: 'irg-ws', ...hit }))
 }
 

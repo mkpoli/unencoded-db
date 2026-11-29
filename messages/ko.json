@@ -153,6 +153,7 @@
   "field.wsStatus.active": "심사 중",
   "field.wsStatus.pending": "보류",
   "field.wsStatus.unified": "통합됨",
+  "field.wsStatus.unifiedTo": "{code} 통합됨",
   "field.wsStatus.withdrawn": "철회됨",
   "field.candidateAdd": "여기에 증거 추가",
   "field.candidateAddIds": "같은 글자: 내 IDS를 그곳에 추가",

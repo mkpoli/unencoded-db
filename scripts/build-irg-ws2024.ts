@@ -24,25 +24,27 @@ async function fetchRange(range: number): Promise<string> {
 
 const bySerial = new Map<string, IrgWsEntry>()
 let range = 0
+let finished = false
 for (let step = 0; step < MAX_RANGES; step++) {
   const html = await fetchRange(range)
   const rows = parseWs2024ChartHtml(html)
   console.log(`range=${range}: ${rows.length} rows`)
-  if (!rows.length) break
+  if (!rows.length) { finished = true; break }
   for (const row of rows) {
     if (!bySerial.has(row.serial)) bySerial.set(row.serial, row)
   }
   const nextRange = range + RANGE_STEP
-  if (!html.includes(`?range=${nextRange}`)) break
+  if (!new RegExp(`[?&]range=${nextRange}\\b`).test(html)) { finished = true; break }
   range = nextRange
   await Bun.sleep(DELAY_MS)
 }
+if (!finished) throw new Error(`Hit MAX_RANGES (${MAX_RANGES}) before reaching the end of chart.php`)
 
 const sorted = [...bySerial.values()].sort((a, b) => a.serial.localeCompare(b.serial))
 if (sorted.length < 4000) throw new Error(`Expected >= 4000 WS2024 entries, got ${sorted.length}`)
 
 const outPath = join(import.meta.dir, '../static/irg-ws2024.tsv')
-const tsv = serializeWs2024Tsv(sorted)
+const tsv = serializeWs2024Tsv(sorted, new Date().toISOString().slice(0, 10))
 writeFileSync(outPath, tsv)
 
 const counts: Record<string, number> = {}

@@ -153,6 +153,7 @@
   "field.wsStatus.active": "Đang xét",
   "field.wsStatus.pending": "Tạm hoãn",
   "field.wsStatus.unified": "Đã hợp nhất",
+  "field.wsStatus.unifiedTo": "Đã hợp nhất với {code}",
   "field.wsStatus.withdrawn": "Đã rút",
   "field.candidateAdd": "Thêm bằng chứng vào đó",
   "field.candidateAddIds": "Cùng một chữ — thêm IDS của tôi vào đó",

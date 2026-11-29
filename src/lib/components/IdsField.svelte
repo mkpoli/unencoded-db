@@ -258,9 +258,10 @@
                     <span class="ids">{item.ids}</span>
                   </span>
                 {:else}
+                  {@const statusLabel = item.entry.status === 'unified' && item.entry.unifiedTo ? t('field.wsStatus.unifiedTo', { code: item.entry.unifiedTo }) : t(`field.wsStatus.${item.entry.status}`)}
                   <span class="plate"><IdsGlyph ids={item.entry.ids} /></span>
                   <span class="body">
-                    <span class="line"><a class="text-link" href={item.entry.href} target="_blank" rel="noopener noreferrer">{item.entry.code}</a><span class="ws-status {item.entry.status}">{t(`field.wsStatus.${item.entry.status}`)}{item.entry.unifiedTo ? ` ${item.entry.unifiedTo}` : ''}</span>{#if onfill}<button type="button" class="text-button" onclick={() => fillWs(item.entry)}>{t('field.idsFill')}</button>{/if}</span>
+                    <span class="line"><a class="text-link" href={item.entry.href} target="_blank" rel="noopener noreferrer">{item.entry.code}</a><span class="ws-status {item.entry.status}">{statusLabel}</span>{#if onfill && (item.entry.status === 'active' || item.entry.status === 'pending')}<button type="button" class="text-button" onclick={() => fillWs(item.entry)}>{t('field.idsFill')}</button>{/if}</span>
                     <span class="ids">{item.entry.ids}{#if item.entry.sources.length}{' · '}{item.entry.sources.join(', ')}{/if}</span>
                   </span>
                 {/if}

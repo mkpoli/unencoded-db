@@ -85,11 +85,38 @@ test('parseWs2024ChartHtml parses active, simplified-radical, unified (Unicode a
   expect(rows[3]).toMatchObject({ serial: '00079', status: 'withdrawn', unifiedTo: null })
   expect(rows[4]).toMatchObject({ serial: '00036', status: 'pending', unifiedTo: null })
 
-  const roundTripped = parseWs2024Tsv(serializeWs2024Tsv(rows))
+  const roundTripped = parseWs2024Tsv(serializeWs2024Tsv(rows, '2026-11-29'))
   expect(roundTripped).toEqual(rows)
 })
 
-test('lookupWs finds exact, rearranged, and loose WS2024 matches', () => {
+test('parseWs2024ChartHtml ignores earlier U+ mentions before Unified to and rejects IDS cells containing <img>', () => {
+  const html = `
+<tr class="sheet-1">
+  <td><div class=ws2017_chart_sn><a href="index.php?id=00500">00500</a></div></td>
+  <td><div class=ws2017_chart_attributes>
+    <div>口 30.5.1</div>
+    <div style="white-space:nowrap"><div><span>⿰</span><span>口</span><span>古</span></div></div>
+    <div style="grid-template-columns:1fr 1fr"><div>㇑ (2)</div><div>8</div></div>
+  </div></td>
+  <td class=ws2017_chart_source_cell>UK-30001</td>
+  <td><div class=ws2017_chart_table_discussion><div><b>IRGN2932WS2024v5.0Unified&amp;Withdrawn</b><br>Not unified to U+26953, IRG 64. Unified to 00499, IRG 65.</div></div></td>
+</tr>
+<tr class="sheet-0">
+  <td><div class=ws2017_chart_sn><a href="index.php?id=00501">00501</a></div></td>
+  <td><div class=ws2017_chart_attributes>
+    <div>口 30.5.1</div>
+    <div style="white-space:nowrap"><div><span>⿰</span><span>口</span><img src="part.png"></div></div>
+    <div style="grid-template-columns:1fr 1fr"><div>㇑ (2)</div><div>8</div></div>
+  </div></td>
+  <td class=ws2017_chart_source_cell>UK-30002</td>
+  <td><div class=ws2017_chart_table_discussion><div></div></div></td>
+</tr>`
+  const rows = parseWs2024ChartHtml(html)
+  expect(rows).toHaveLength(1)
+  expect(rows[0]).toMatchObject({ serial: '00500', status: 'unified', unifiedTo: 'WS2024-00499' })
+})
+
+test('lookupWs finds exact, rearranged, loose, and 3-part matches even when one query part is absent from the index', () => {
   const entries = parseWs2024ChartHtml(SAMPLE_HTML)
   const data = { described: new Map<string, string>() }
   const index = buildWsIndex(entries, data)
@@ -105,10 +132,13 @@ test('lookupWs finds exact, rearranged, and loose WS2024 matches', () => {
   const loose = lookupWs(index, '亻路', data)
   expect(loose).toHaveLength(1)
   expect(loose[0]).toMatchObject({ tier: 'similar', entry: { code: 'WS2024-00169', status: 'unified', unifiedTo: 'WS2024-00168' } })
+
+  const withExtraAbsent = lookupWs(index, '⿲㐅丂龜', data)
+  expect(withExtraAbsent.some(hit => hit.entry.code === 'WS2024-00003')).toBe(true)
 })
 
 test('static/irg-ws2024.tsv parses cleanly with complete radical and stroke coverage', () => {
-  const tsv = readFileSync('static/irg-ws2024.tsv', 'utf8')
+  const tsv = readFileSync(new URL('../../static/irg-ws2024.tsv', import.meta.url), 'utf8')
   const entries = parseWs2024Tsv(tsv)
   expect(entries.length).toBeGreaterThan(4000)
   expect(entries.every(e => e.radical !== null && e.strokes !== null && e.sources.length > 0)).toBe(true)

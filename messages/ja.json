@@ -153,6 +153,7 @@
   "field.wsStatus.active": "審査中",
   "field.wsStatus.pending": "保留",
   "field.wsStatus.unified": "統合",
+  "field.wsStatus.unifiedTo": "{code}に統合",
   "field.wsStatus.withdrawn": "取下げ",
   "field.candidateAdd": "ここに証拠を追加",
   "field.candidateAddIds": "同じ字：自分のIDSをここに追加",

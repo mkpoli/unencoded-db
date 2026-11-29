@@ -99,7 +99,8 @@ export function parseWs2024ChartHtml(html: string): IrgWsEntry[] {
     const radical = radicalNum && radicalNum >= 1 && radicalNum <= 214 ? radicalNum : null
 
     const idsMatch = /white-space:\s*nowrap[^>]*>([\s\S]*?)<\/div>\s*<\/div>/i.exec(attrHtml)
-    const ids = idsMatch ? stripTags(idsMatch[1]).replace(/\s+/gu, '').trim() : ''
+    if (!idsMatch || /<img\b/i.test(idsMatch[1])) continue
+    const ids = stripTags(idsMatch[1]).replace(/\s+/gu, '').trim()
     if (!ids) continue
 
     const strokeCellMatch = /grid-template-columns:\s*1fr\s+1fr[^>]*>[\s\S]*?<div[^>]*>[\s\S]*?<\/div>\s*<div[^>]*>([\s\S]*?)<\/div>/i.exec(attrHtml)
@@ -127,12 +128,12 @@ export function parseWs2024ChartHtml(html: string): IrgWsEntry[] {
     if (sheet === 'sheet-2') {
       status = 'pending'
     } else if (sheet === 'sheet-1') {
-      const unified = /\bunified\s+to\b/i.test(discussion)
+      const unified = /(?<!\bnot\s+)\bunified\s+to\b/i.test(discussion)
       if (unified) {
         status = 'unified'
-        const cp = /U\+[0-9A-F]{4,6}/i.exec(discussion)
-        const sn = !cp ? /\bunified\s+to\s+(?:WS2024-)?(\d{5})\b/i.exec(discussion) : null
-        unifiedTo = cp ? cp[0].toUpperCase() : sn ? `WS2024-${sn[1]}` : null
+        const cp = /(?<!\bnot\s+)\bunified\s+to\b[^.,;\n]*(U\+[0-9A-F]{4,6})/i.exec(discussion)
+        const sn = !cp ? /(?<!\bnot\s+)\bunified\s+to\s+(?:WS2024-)?(\d{5})\b/i.exec(discussion) : null
+        unifiedTo = cp ? cp[1].toUpperCase() : sn ? `WS2024-${sn[1]}` : null
       } else {
         status = 'withdrawn'
       }
@@ -146,9 +147,10 @@ export function parseWs2024ChartHtml(html: string): IrgWsEntry[] {
 const cleanCell = (value: string) => value.replace(/[\t\r\n]+/g, ' ').trim()
 
 /** Serializes WS2024 entries to the compact static TSV read by the browser. */
-export function serializeWs2024Tsv(entries: readonly IrgWsEntry[]): string {
+export function serializeWs2024Tsv(entries: readonly IrgWsEntry[], fetchedDate?: string): string {
+  const stamp = fetchedDate ? `, fetched ${fetchedDate}` : ''
   const lines = [
-    '# IRG Working Set 2024 (hc.jsecs.org/irg/ws2024/app/chart.php)',
+    `# IRG Working Set 2024 (https://hc.jsecs.org/irg/ws2024/app/chart.php${stamp})`,
     '# serial\tids\tradical\tstrokes\tsources\tstatus\tunifiedTo',
   ]
   for (const entry of entries) {
@@ -218,9 +220,9 @@ export function lookupWs(index: WsIndex, ids: string, data: Data): WsHit[] {
   if (!read) return []
 
   const found = new Map<string, WsHit>()
-  const consider = (idx: number, prepared = prepare(entries[idx].ids, data)) => {
+  const consider = (idx: number, prepared = prepare(plain(entries[idx].ids), data)) => {
     const entry = entries[idx]
-    const hit = query ? tierOf(query, prepared ?? entry.ids, data) : prepared && looseTier(loose!, prepared, data)
+    const hit = query ? tierOf(query, prepared ?? plain(entry.ids), data) : prepared && looseTier(loose!, prepared, data)
     if (!hit) return
     const held = found.get(entry.serial)
     if (!held || nearer(hit, held) !== held) found.set(entry.serial, { ...hit, entry })
@@ -230,15 +232,22 @@ export function lookupWs(index: WsIndex, ids: string, data: Data): WsHit[] {
     for (const idx of exact.get(plain(ids)) ?? []) consider(idx)
   }
 
-  const keys = [...read.counts.keys()].sort((a, b) => (byKey.get(a)?.length ?? 0) - (byKey.get(b)?.length ?? 0))
-  const scanKeys = query && keys.length >= 3 ? keys.slice(0, 2) : keys.slice(0, 1)
+  const allKeys = [...read.counts.keys()]
+  if (loose && allKeys.some(key => !byKey.get(key)?.length)) {
+    forgetExpansions()
+    return []
+  }
+  const presentKeys = allKeys
+    .filter(key => (byKey.get(key)?.length ?? 0) > 0)
+    .sort((a, b) => (byKey.get(a)?.length ?? 0) - (byKey.get(b)?.length ?? 0))
+  const scanKeys = query && presentKeys.length >= 3 ? presentKeys.slice(0, 2) : presentKeys.slice(0, 1)
   const seen = new Set<number>()
   for (const scanKey of scanKeys) {
     for (const idx of byKey.get(scanKey) ?? []) {
       if (seen.has(idx)) continue
       seen.add(idx)
-      const own = prepare(entries[idx].ids, data)
-      if (!own || (keys.length >= 2 && keys.filter(key => own.counts.has(key)).length < 2)) continue
+      const own = prepare(plain(entries[idx].ids), data)
+      if (!own || (allKeys.length >= 2 && allKeys.filter(key => own.counts.has(key)).length < 2)) continue
       consider(idx, own)
     }
   }
