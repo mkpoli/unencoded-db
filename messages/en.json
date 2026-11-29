@@ -185,6 +185,7 @@
   "field.citeQuote": "Quoting passage",
   "field.citeNote": "Reason for dependence",
   "field.citeAdd": "Add older work",
+  "field.citeSuggest": "Add to older works",
   "field.viaDateEarlier": "Dated {viaYear}, before this work ({workYear}).",
   "field.citeDateLater": "Dated {citeYear}, after this work ({workYear}).",
   "field.moveToCite": "Move to older works",

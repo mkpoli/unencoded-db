@@ -185,6 +185,7 @@
   "field.citeQuote": "引用箇所",
   "field.citeNote": "依拠の根拠",
   "field.citeAdd": "古い資料を追加",
+  "field.citeSuggest": "古い資料に追加",
   "field.viaDateEarlier": "年代が{viaYear}年で、この資料（{workYear}年）より古くなっています。",
   "field.citeDateLater": "年代が{citeYear}年で、この資料（{workYear}年）より新しくなっています。",
   "field.moveToCite": "引用した古い資料へ移す",
