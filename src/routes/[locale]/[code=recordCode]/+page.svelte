@@ -224,22 +224,30 @@
   let favError = $state('')
   let irgCopied = $state(false)
   let irgCopyTimer: ReturnType<typeof setTimeout> | undefined
-  $effect(() => { void entry.id; favError = ''; irgCopied = false; clearTimeout(irgCopyTimer) })
+  $effect(() => {
+    void entry.id
+    favError = ''
+    irgCopied = false
+    clearTimeout(irgCopyTimer)
+    return () => clearTimeout(irgCopyTimer)
+  })
   const irgSubmission = $derived(
     entry.status !== 'encoded'
       ? buildIrgSubmission(entry, claims, data.sightings, { recordUrl: `${SITE_ORIGIN}${href(`/${recordCode(entry.id)}`)}` })
       : null,
   )
   async function copyIrgRow() {
-    if (!irgSubmission) return
-    try { await navigator.clipboard.writeText(formatIrgSubmissionTsv(irgSubmission)) } catch { return }
+    if (!irgSubmission || typeof navigator === 'undefined' || !navigator.clipboard) return
+    const id = entry.id
+    try { await navigator.clipboard.writeText(formatIrgSubmissionTsv(irgSubmission, { includeHeader: false })) } catch { return }
+    if (entry.id !== id) return
     irgCopied = true
     clearTimeout(irgCopyTimer)
     irgCopyTimer = setTimeout(() => { irgCopied = false }, 1500)
   }
   function downloadIrg(format: 'tsv' | 'json') {
     if (!irgSubmission) return
-    const text = format === 'tsv' ? formatIrgSubmissionTsv(irgSubmission) : formatIrgSubmissionJson(irgSubmission)
+    const text = format === 'tsv' ? `\uFEFF${formatIrgSubmissionTsv(irgSubmission)}` : formatIrgSubmissionJson(irgSubmission)
     const mime = format === 'tsv' ? 'text/tab-separated-values;charset=utf-8' : 'application/json;charset=utf-8'
     const blob = new Blob([text], { type: mime })
     const link = document.createElement('a')

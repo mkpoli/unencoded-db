@@ -48,7 +48,7 @@ export type IrgSubmissionRow = {
 }
 
 export const IRG_SUBMISSION_COLUMNS = [
-  'Source Ref',
+  'Record',
   'IDS',
   'Kangxi Radical',
   'Residual Strokes',
@@ -56,6 +56,7 @@ export const IRG_SUBMISSION_COLUMNS = [
   'Readings',
   'Meanings',
   'Related',
+  'Encodings',
   'Documents',
   'Evidence',
   'Readiness',
@@ -67,29 +68,32 @@ function formatCitation(s: IrgSubmissionSighting): string {
   if (s.author) parts.push(s.author)
   if (s.title) parts.push(s.title)
   else if (s.place) parts.push(s.place)
-  const pubDate = [s.publisher, s.original_date ?? s.report_date].filter(Boolean).join(', ')
+  const pubDate = [s.publisher, s.original_date || s.report_date].filter(Boolean).join(', ')
   if (pubDate) parts.push(pubDate)
   if (s.page) parts.push(`p. ${s.page}`)
   if (s.url && /^https?:\/\//i.test(s.url)) parts.push(s.url)
   return parts.join('; ')
 }
 
-function resolveKangxiRadical(ids: string | null, stated: string | null): { number: number | null; glyph: string | null } {
+function resolveKangxiRadical(
+  ids: string | null,
+  stated: string | null,
+): { number: number | null; glyph: string | null; exactBaseForm: boolean } {
   const cleanStated = stated?.trim() || null
   if (cleanStated) {
     const base = radicalBase(cleanStated)
     if (base) {
       const idx = KANGXI.indexOf(base)
-      if (idx >= 0) return { number: idx + 1, glyph: base }
+      if (idx >= 0) return { number: idx + 1, glyph: base, exactBaseForm: cleanStated === base }
     }
   }
   const filed = fileRecord(ids, cleanStated)
   const head = filed?.path[0] ?? null
   if (head) {
     const idx = KANGXI.indexOf(head)
-    if (idx >= 0) return { number: idx + 1, glyph: head }
+    if (idx >= 0) return { number: idx + 1, glyph: head, exactBaseForm: false }
   }
-  return { number: null, glyph: cleanStated }
+  return { number: null, glyph: cleanStated, exactBaseForm: false }
 }
 
 /** Builds a structured IRG submission row from a record, its claims, and its visible sightings. */
@@ -99,11 +103,14 @@ export function buildIrgSubmission(
   sightings: readonly IrgSubmissionSighting[],
   options: { recordUrl?: string | null } = {},
 ): IrgSubmissionRow {
-  const allIds = valuesOf(claims, 'ids')
+  const claimIds = valuesOf(claims, 'ids')
   const ids = primaryIdsOf(claims) ?? entry.ids ?? ''
+  const allIds = claimIds.length ? claimIds : ids ? [ids] : []
   const radical = resolveKangxiRadical(ids || null, entry.radical)
   const totalStrokes = entry.strokes != null && Number.isInteger(entry.strokes) && entry.strokes >= 0 ? entry.strokes : null
-  const radStrokes = radical.glyph ? radicalStrokes(radical.glyph) : null
+  // Residual strokes depend on the written radical's stroke count, which differs from the base form on
+  // reduced variants (e.g. 氵 3 vs 水 4, 艹 3/4 vs 艸 6). Compute only when the unmodified Kangxi base is stated.
+  const radStrokes = radical.exactBaseForm && radical.glyph ? radicalStrokes(radical.glyph) : null
   const residualStrokes = totalStrokes != null && radStrokes != null && totalStrokes >= radStrokes
     ? totalStrokes - radStrokes
     : null
@@ -160,8 +167,9 @@ export function sanitizeTsvCell(value: string): string {
   return /^[=+\-@]/.test(flat) ? `'${flat}` : flat
 }
 
-/** Formats an IRG submission row as a header + data TSV block ready to paste into a spreadsheet. */
-export function formatIrgSubmissionTsv(row: IrgSubmissionRow): string {
+/** Formats an IRG submission row as TSV (with or without the column header row). */
+export function formatIrgSubmissionTsv(row: IrgSubmissionRow, options: { includeHeader?: boolean } = {}): string {
+  const includeHeader = options.includeHeader ?? true
   const radicalCell = row.kangxiRadicalNumber != null && row.kangxiRadical
     ? `${row.kangxiRadicalNumber} ${row.kangxiRadical}`
     : (row.kangxiRadical ?? '')
@@ -174,12 +182,14 @@ export function formatIrgSubmissionTsv(row: IrgSubmissionRow): string {
     row.readings.join('; '),
     row.meanings.join('; '),
     row.related.join('; '),
+    row.encodings.join('; '),
     row.documents.join('; '),
     row.evidence.map(e => e.citation).filter(Boolean).join(' | '),
     `${row.readiness.passed}/${row.readiness.total}`,
     row.recordUrl ?? '',
   ].map(sanitizeTsvCell)
-  return `${IRG_SUBMISSION_COLUMNS.join('\t')}\n${cells.join('\t')}\n`
+  const dataLine = cells.join('\t')
+  return includeHeader ? `${IRG_SUBMISSION_COLUMNS.join('\t')}\n${dataLine}\n` : dataLine
 }
 
 /** Formats an IRG submission row as pretty-printed JSON. */
