@@ -50,13 +50,17 @@ export const POST: RequestHandler = async (event) => {
   if (limit === undefined) return json({ error: 'invalid_limit' }, { status: 400 })
   const maxPerEntry = body.maxPerEntry === undefined ? IRG_ORT_SIGHTINGS_MAX : boundedInt(body.maxPerEntry, 1, SIGHTINGS_MAX)
   if (maxPerEntry === undefined) return json({ error: 'invalid_maxPerEntry' }, { status: 400 })
+  if (body.dryRun !== undefined && typeof body.dryRun !== 'boolean') {
+    return json({ error: 'invalid_dryRun' }, { status: 400 })
+  }
+  const dryRun = body.dryRun ?? false
 
   const result = await syncOrtBatch(
     { DB: bindings.DB, ASSETS: bindings.ASSETS, origin: event.url.origin },
-    { entryId, afterId, limit, maxPerEntry, dryRun: body.dryRun === true },
+    { entryId, afterId, limit, maxPerEntry, dryRun },
   )
 
-  if (!body.dryRun) {
+  if (!dryRun) {
     const changed = result.results.filter(item => item.added > 0).map(item => item.entryId)
     if (changed.length) notifyIndexNow(event, { entries: changed })
   }

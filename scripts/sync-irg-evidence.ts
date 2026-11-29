@@ -46,7 +46,7 @@ let afterId = 0
 let totalLimit = 200
 let batchSize = 20
 let maxPerEntry = IRG_ORT_SIGHTINGS_MAX
-let token = process.env.IRG_SYNC_TOKEN
+const token = process.env.IRG_SYNC_TOKEN
 let dryRun = false
 let delayMs = 250
 
@@ -59,7 +59,6 @@ for (let i = 0; i < args.length; i++) {
   if (flag === '--limit') { totalLimit = positiveInt(args[++i], '--limit'); continue }
   if (flag === '--batch') { batchSize = Math.min(IRG_ORT_BATCH_MAX, positiveInt(args[++i], '--batch')); continue }
   if (flag === '--per-entry') { maxPerEntry = positiveInt(args[++i], '--per-entry'); continue }
-  if (flag === '--token') { token = args[++i] ?? ''; continue }
   if (flag === '--delay-ms') { delayMs = nonNegativeInt(args[++i], '--delay-ms'); continue }
   if (flag === '--dry-run') { dryRun = true; continue }
   usage(`Unknown option: ${flag}`)
@@ -73,7 +72,7 @@ if (mode === 'remote') {
   if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && loopback)) {
     usage('--remote requires https:// (http:// is allowed only for loopback hosts)')
   }
-  if (!token) usage('--remote requires IRG_SYNC_TOKEN or --token')
+  if (!token) usage('--remote requires IRG_SYNC_TOKEN')
 }
 
 const unihanDir = join(import.meta.dir, '../static/unihan')
@@ -122,7 +121,7 @@ if (mode === 'local') {
       const limit = Math.min(batchSize, target - totalScanned)
       const batch = await syncOrtBatch(
         { DB: proxy.env.DB, unihanSourcesFor: localUnihanSources },
-        { entryId, afterId: cursor, limit, maxPerEntry, dryRun },
+        { entryId, afterId: cursor, limit, maxPerEntry, delayMs, dryRun },
       )
       logBatch(batch)
       totalScanned += batch.scanned
@@ -141,20 +140,26 @@ if (mode === 'local') {
   const target = entryId !== undefined ? 1 : totalLimit
   while (totalScanned < target) {
     const limit = Math.min(batchSize, target - totalScanned)
-    const response = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        authorization: `Bearer ${token}`,
-        'content-type': 'application/json',
-      },
-      body: JSON.stringify({ entryId, afterId: cursor, limit, maxPerEntry, dryRun }),
-      signal: AbortSignal.timeout(120_000),
-    })
-    if (!response.ok) {
-      const body = await response.text().catch(() => '')
-      throw new Error(`Sync endpoint returned ${response.status}: ${body.slice(0, 500)}`)
+    let batch: OrtBatchResult
+    try {
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${token}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ entryId, afterId: cursor, limit, maxPerEntry, dryRun }),
+        signal: AbortSignal.timeout(120_000),
+      })
+      if (!response.ok) {
+        const body = await response.text().catch(() => '')
+        throw new Error(`Sync endpoint returned ${response.status}: ${body.slice(0, 500)}`)
+      }
+      batch = await response.json() as OrtBatchResult
+    } catch (err) {
+      if (entryId === undefined) console.error(`Interrupted before batch; resume with: --after ${cursor}`)
+      throw err
     }
-    const batch = await response.json() as OrtBatchResult
     logBatch(batch)
     totalScanned += batch.scanned
     totalProcessed += batch.processed
