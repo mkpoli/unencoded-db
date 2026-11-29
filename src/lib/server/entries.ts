@@ -1,6 +1,7 @@
 import { error } from '@sveltejs/kit'
 import { quotations, QUOTATIONS_MAX } from '../quotations'
 import { sampledSightings } from './source-sightings'
+import { sourceCitationsRefreshStatements } from './source-graph'
 import { sourceMatches, sourceMatchParams } from './source-aliases'
 import { authorKeys, nameKey, nameLabel, sourceKeys, sourceNameKey } from '../name-key'
 // The store of records: an entry is a character, a claim is one thing the record states about it, a
@@ -715,6 +716,7 @@ export async function createEntry(db: D1Database, fields: EntryFields, sighting:
       ...formRows(db, ENTRY_SEQ, formsOf(claims)),
       ...partRoleRows(db, ENTRY_SEQ, partRoleRowsOf(primaryIdsOf(claims), compositionOf(claims))),
       recount(db, ENTRY_SEQ),
+      ...(drafts.some(draft => (draft.fields.cites ?? []).length > 0) ? sourceCitationsRefreshStatements(db, ENTRY_SEQ) : []),
       ...dates.reindex,
     ])
     return results[0].results[0].id
@@ -853,6 +855,7 @@ export async function addSighting(db: D1Database, id: number, fields: SightingFi
           .bind(id, sightingSnapshot(fields, media), who.actor, at, who.ip),
         ...index,
         recount(db, id),
+        ...((fields.cites ?? []).length > 0 ? sourceCitationsRefreshStatements(db, id) : []),
         ...dates.reindex,
       ])
       return results[before.length].results[0].id
@@ -981,8 +984,9 @@ async function writeSighting(db: D1Database, id: number, baseRev: number, sent: 
         ...insertVias(db, id, source.vias),
         db.prepare('DELETE FROM sighting_cites WHERE sighting_id = ?').bind(id),
         ...insertCites(db, id, source.cites),
+        ...sourceCitationsRefreshStatements(db, current.entry_id),
         // A source no sighting cites any more, as its work, as a via, or as a named older work, is not kept.
-        ...[...new Set(oldSources)].filter(sourceId => sourceId !== null).map(sourceId => db.prepare('DELETE FROM sources WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM sightings WHERE source_id = ?1) AND NOT EXISTS (SELECT 1 FROM sighting_vias WHERE source_id = ?1) AND NOT EXISTS (SELECT 1 FROM sighting_cites WHERE source_id = ?1) AND NOT EXISTS (SELECT 1 FROM source_aliases WHERE source_id = ?1) AND NOT EXISTS (SELECT 1 FROM source_alias_changes WHERE source_id = ?1) AND NOT EXISTS (SELECT 1 FROM source_archives WHERE source_id = ?1) AND NOT EXISTS (SELECT 1 FROM source_archive_changes WHERE source_id = ?1)').bind(sourceId)),
+        ...[...new Set(oldSources)].filter(sourceId => sourceId !== null).map(sourceId => db.prepare('DELETE FROM sources WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM sightings WHERE source_id = ?1) AND NOT EXISTS (SELECT 1 FROM sighting_vias WHERE source_id = ?1) AND NOT EXISTS (SELECT 1 FROM sighting_cites WHERE source_id = ?1) AND NOT EXISTS (SELECT 1 FROM source_citation_edges WHERE citing_source_id = ?1) AND NOT EXISTS (SELECT 1 FROM source_citations WHERE citing_source_id = ?1) AND NOT EXISTS (SELECT 1 FROM source_citations WHERE cited_source_id = ?1) AND NOT EXISTS (SELECT 1 FROM source_aliases WHERE source_id = ?1) AND NOT EXISTS (SELECT 1 FROM source_alias_changes WHERE source_id = ?1) AND NOT EXISTS (SELECT 1 FROM source_archives WHERE source_id = ?1) AND NOT EXISTS (SELECT 1 FROM source_archive_changes WHERE source_id = ?1)').bind(sourceId)),
         ...(media ? [db.prepare('DELETE FROM sighting_media WHERE sighting_id = ?').bind(id), insertMedia(db, id, media)] : []),
         db.prepare('UPDATE entries SET updated_at = ? WHERE id = ?').bind(now(), current.entry_id),
         revision(db, who, { entry: current.entry_id, sighting: id, kind: 'sighting_edit', rev, snapshot: sightingSnapshot(fields, kept), summary }),
@@ -1265,6 +1269,8 @@ async function relocate(db: D1Database, from: number, id: number, baseRev: numbe
         ...indexes,
         recount(db, from, [sighting.source_id, ...sighting.vias.map(via => via.id), ...sighting.cites.map(cite => cite.source_id)]),
         recount(db, into),
+        ...sourceCitationsRefreshStatements(db, from),
+        ...sourceCitationsRefreshStatements(db, into),
       ])
       return { id: into }
     } catch (error) {
@@ -1306,6 +1312,7 @@ async function setVisible<R>(db: D1Database, target: { entry: number; sighting?:
         revision(db, who, { entry: target.entry, sighting: target.sighting, kind: hidden ? 'hide' : 'unhide', rev: 0, snapshot: removed ? '{"removed":true}' : '{}', summary }),
         ...index,
         recount(db, target.entry),
+        ...sourceCitationsRefreshStatements(db, target.entry),
       ])
       return 'done'
     } catch (error) {
@@ -1344,7 +1351,7 @@ export const putBackSighting = (db: D1Database, entryId: number, id: number, who
 export async function refresh(db: D1Database, id: number) {
   await withDateIndex(db, async guard => {
     const entry = await getEntryRow(db, id)
-    if (entry) await db.batch([guard, ...await reindex(db, id, entry, await claimRows(db, id), await sightingRows(db, id)), recount(db, id)])
+    if (entry) await db.batch([guard, ...await reindex(db, id, entry, await claimRows(db, id), await sightingRows(db, id)), recount(db, id), ...sourceCitationsRefreshStatements(db, id)])
   })
 }
 
@@ -1568,7 +1575,7 @@ export async function mediaVisible(db: D1Database, key: string) {
     UNION ALL SELECT 1 FROM sighting_via_media x INDEXED BY sighting_via_media_by_image ${live} AND x.image_key = ?1 UNION ALL SELECT 1 FROM sighting_via_media x INDEXED BY sighting_via_media_by_thumb ${live} AND x.thumb_key = ?1 LIMIT 1`).bind(key).first())
 }
 
-export type Listing = { filter?: string | null; facet?: string | null; creator?: string | null; radical?: string | null; decade?: string | null; within?: readonly string[]; without?: readonly string[]; query?: string | null; also?: readonly string[]; order?: Order; seed?: number | null; after?: string | null; limit?: number }
+export type Listing = { filter?: string | null; facet?: string | null; excludeTags?: readonly string[]; creator?: string | null; radical?: string | null; decade?: string | null; yearFrom?: number | null; yearTo?: number | null; within?: readonly string[]; without?: readonly string[]; query?: string | null; also?: readonly string[]; order?: Order; seed?: number | null; after?: string | null; limit?: number }
 // The candidates one read of a search tests: more than the largest page, so one read can fill a page.
 export const SEARCH_WINDOW = 288
 
@@ -1681,11 +1688,33 @@ export function alsoSearchParts(query: string, values: readonly string[] = []) {
 /** The other spellings a search is made under: of a whole description, or of a query that is parts alone. */
 export const alsoSearch = (query: string, values: readonly string[] = []) => exactSearchIds(query) ? alsoSearchIds(query, values) : alsoSearchParts(query, values)
 
+// Tags excluded from a listing (`t:`), or null when any name is malformed or too many are given.
+export function excludeFacetTags(tags: readonly string[] = []) {
+  if (tags.length > 10) return null
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const raw of tags) {
+    const key = facetTag(`t:${raw}`)
+    if (!key) return null
+    if (!seen.has(key)) { seen.add(key); out.push(key) }
+  }
+  return out
+}
+
+// Year bounds for a listing: each null or an integer in [-9999, 9999], with from <= to.
+export function yearRangeOf(from?: number | null, to?: number | null) {
+  const valid = (v: number | null | undefined) => v === null || v === undefined || (Number.isInteger(v) && v >= -9999 && v <= 9999)
+  if (!valid(from) || !valid(to)) return null
+  const f = from ?? null, t = to ?? null
+  if (f !== null && t !== null && f > t) return null
+  return { yearFrom: f, yearTo: t }
+}
+
 // The keys every row of a listing holds and the words it is searched for. Each word is the rows any of which
 // holds it; `spelt` are the other spellings of a query of parts, each the rows of its parts. Null names a listing that is not one.
-function listPlan({ filter, facet, creator, radical, decade, within, without, query, also }: Listing) {
-  const base = listTag(filter), own = facetTag(facet), maker = creatorTag(creator), filed = radicalTag(radical), period = decadeTag(decade), marks = markTags(within, without)
-  if (!base || own === undefined || maker === undefined || filed === undefined || period === undefined || !marks) return null
+function listPlan({ filter, facet, excludeTags, creator, radical, decade, yearFrom, yearTo, within, without, query, also }: Listing) {
+  const base = listTag(filter), own = facetTag(facet), exclude = excludeFacetTags(excludeTags), years = yearRangeOf(yearFrom, yearTo), maker = creatorTag(creator), filed = radicalTag(radical), period = decadeTag(decade), marks = markTags(within, without)
+  if (!base || own === undefined || !exclude || !years || maker === undefined || filed === undefined || period === undefined || !marks) return null
   if (searchProblem(query ?? '')) return null
   const { structures, words } = readQuery(query ?? '')
   // A whole description is found under its other spellings too, each one structure of its own.
@@ -1695,7 +1724,7 @@ function listPlan({ filter, facet, creator, radical, decade, within, without, qu
   // A spelling that is one character, the one the parts make, is found wherever a record names it: as a
   // part, a related character, a code, or a word of its notes and sources.
   const spelt = alsoSearchParts(query ?? '', also).map(run => [...run]).map(run => run.map(part => run.length === 1 ? [`w:${part}`, ...partRows(part)] : partRows(part)))
-  return { keys, words: [...held, ...words.map(word => [`w:${word}`, ...(isPart(word) ? partRows(word) : [])])], spelt }
+  return { keys, exclude, yearFrom: years.yearFrom, yearTo: years.yearTo, words: [...held, ...words.map(word => [`w:${word}`, ...(isPart(word) ? partRows(word) : [])])], spelt }
 }
 type Plan = NonNullable<ReturnType<typeof listPlan>>
 
@@ -1711,8 +1740,16 @@ function wordsTest(plan: Plan, from: 't' | 'd', given?: readonly string[]) {
 // One key is the range read and the others are tested on each row of it, with the words.
 function listRead(plan: Plan, range = plan.keys[0] ?? 'all') {
   const words = wordsTest(plan, 't'), keys = plan.keys.filter(key => key !== range)
-  const tests = [...words.tests, ...keys.map(() => 'EXISTS (SELECT 1 FROM entry_tags w WHERE w.tag = ? AND w.entry_id = t.entry_id)')]
-  return { tag: range, tests, values: [...words.values, ...keys], searching: tests.length > 0 }
+  const yearTests: string[] = [], yearValues: number[] = []
+  if (plan.yearFrom !== null) { yearTests.push('t.year >= ?'); yearValues.push(plan.yearFrom) }
+  if (plan.yearTo !== null) { yearTests.push('t.year <= ?'); yearValues.push(plan.yearTo) }
+  const tests = [
+    ...words.tests,
+    ...keys.map(() => 'EXISTS (SELECT 1 FROM entry_tags w WHERE w.tag = ? AND w.entry_id = t.entry_id)'),
+    ...plan.exclude.map(() => 'NOT EXISTS (SELECT 1 FROM entry_tags x WHERE x.tag = ? AND x.entry_id = t.entry_id)'),
+    ...yearTests,
+  ]
+  return { tag: range, tests, values: [...words.values, ...keys, ...plan.exclude, ...yearValues], searching: tests.length > 0 }
 }
 
 export const TILE_COLUMNS = 'e.id, e.ids, e.layout, e.cover_key, e.sightings, e.status, e.types, e.first_year, e.first_year_kind, e.marks'
@@ -1858,9 +1895,15 @@ function rangeFound(plan: Plan, from: TotalRange, newest = false) {
   const read = from.words ?? [from.tag]
   const given = from.words && !plan.spelt.length ? plan.words.find(rows => rows.length === read.length && rows.every((row, i) => row === read[i])) : undefined
   const words = wordsTest(plan, 'd', given)
+  const yearPreds: string[] = [], yearValues: number[] = []
+  if (plan.yearFrom !== null) { yearPreds.push('y.year >= ?'); yearValues.push(plan.yearFrom) }
+  if (plan.yearTo !== null) { yearPreds.push('y.year <= ?'); yearValues.push(plan.yearTo) }
+  const yearTest = yearPreds.length ? [`EXISTS (SELECT 1 FROM entry_tags y WHERE y.tag = 'all' AND y.entry_id = d.entry_id AND ${yearPreds.join(' AND ')})`] : []
   const tests = [
     ...words.tests,
     ...tags.map(() => 'EXISTS (SELECT 1 FROM entry_tags w WHERE w.tag = ? AND w.entry_id = d.entry_id)'),
+    ...plan.exclude.map(() => 'NOT EXISTS (SELECT 1 FROM entry_tags x WHERE x.tag = ? AND x.entry_id = d.entry_id)'),
+    ...yearTest,
   ].join(' AND ') || '1'
   // Several spellings or rows are read unordered, since none of them is one range of the index.
   const each = Math.ceil(TOTAL_READ / read.length)
@@ -1868,7 +1911,7 @@ function rangeFound(plan: Plan, from: TotalRange, newest = false) {
   const range = newest ? read.map(() => `SELECT entry_id FROM (${one})`).join(' UNION ALL ')
     : read.length > 1 ? `SELECT entry_id FROM entry_tags WHERE tag ${rowsIn(read.length)} LIMIT ${TOTAL_READ}`
     : `SELECT entry_id FROM entry_tags WHERE tag = ? ORDER BY entry_id LIMIT ${TOTAL_READ}`
-  return { range, tests, values: [...read, ...words.values, ...tags] }
+  return { range, tests, values: [...read, ...words.values, ...tags, ...plan.exclude, ...yearValues] }
 }
 export function totalStatement(db: D1Database, listing: Listing, from: TotalRange) {
   const plan = listPlan(listing)
@@ -1884,7 +1927,7 @@ export function totalStatement(db: D1Database, listing: Listing, from: TotalRang
 async function searchRange(db: D1Database, listing: Listing) {
   const plan = listPlan(listing)
   const keys = plan?.keys.length ? plan.keys : ['all']
-  if (!plan || (!plan.words.length && keys.length < 2)) return null
+  if (!plan || (!plan.words.length && keys.length < 2 && !plan.exclude.length && plan.yearFrom === null && plan.yearTo === null)) return null
   const spellings = [plan.words, ...plan.spelt].filter(spelling => spelling.length), words = spellings.flat()
   const [known, ...read] = await db.batch<{ tag: string; n: number }>([
     db.prepare('SELECT tag, n FROM tag_counts WHERE tag IN (SELECT value FROM json_each(?))').bind(JSON.stringify(keys)),

@@ -68,7 +68,7 @@
 </FactLine>
 <FactLine label={t('field.encodings')} stated={encoded.length > 0} bind:open={encodedOpen}>
   {#snippet value()}{#each encoded as item}<span class="tag">{item}</span>{/each}{/snippet}
-  <EncodingFields values={encodingsOf(claims)} code={fill?.code} bind:stated={codes} />
+  <EncodingFields values={encodingsOf(claims)} code={fill?.code} charset={fill?.charset} bind:stated={codes} />
   <div class="pair">
     <div class="field">
       <label for="{uid}-ivd">{t('field.ivd')}</label>
