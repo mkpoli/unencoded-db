@@ -1,6 +1,7 @@
 import { isLocale } from './i18n'
 import { ORDER, PAGE, orderOf, pageSizeOf, seedOf, type Order } from './order'
 import { NEEDS } from './scripts'
+import { cleanExcludeTags, parseYearBound } from './browse-prefs'
 
 export interface BrowseState {
   query?: string | null
@@ -8,9 +9,12 @@ export interface BrowseState {
   filter?: string | null
   collection?: string | null
   tag?: string | null
+  excludeTags?: readonly string[]
   creator?: string | null
   radical?: string | null
   decade?: string | null
+  yearFrom?: number | string | null
+  yearTo?: number | string | null
   within?: readonly string[]
   without?: readonly string[]
   order?: Order | string | null
@@ -50,12 +54,19 @@ export function browseSearchParams(state: BrowseState): URLSearchParams {
   const tag = state.tag?.trim() ?? ''
   if (collection) params.set('collection', collection)
   else if (tag) params.set('tag', tag)
+  for (const excluded of cleanExcludeTags(state.excludeTags)) params.append('not', excluded)
   const creator = state.creator?.trim() ?? ''
   if (creator) params.set('creator', creator)
   const radical = state.radical?.trim() ?? ''
   if (radical) params.set('radical', radical)
   const decade = state.decade?.trim() ?? ''
   if (decade) params.set('decade', decade)
+  const yearFrom = parseYearBound(state.yearFrom) ?? null
+  const yearTo = parseYearBound(state.yearTo) ?? null
+  if (yearFrom === null || yearTo === null || yearFrom <= yearTo) {
+    if (yearFrom !== null) params.set('from', String(yearFrom))
+    if (yearTo !== null) params.set('to', String(yearTo))
+  }
   for (const id of uniqueNonEmpty(state.within)) params.append('in', id)
   for (const id of uniqueNonEmpty(state.without)) params.append('out', id)
 
@@ -100,9 +111,12 @@ export function cleanBrowseSearch(search: string | URLSearchParams): string {
     filter: input.get('filter'),
     collection: input.get('collection'),
     tag: rawTag?.normalize('NFC') ?? null,
+    excludeTags: input.getAll('not'),
     creator: input.get('creator')?.normalize('NFC') ?? null,
     radical: input.get('radical')?.normalize('NFC') ?? null,
     decade: input.get('decade'),
+    yearFrom: input.get('from'),
+    yearTo: input.get('to'),
     within: input.getAll('in'),
     without: input.getAll('out'),
     order: input.get('sort'),

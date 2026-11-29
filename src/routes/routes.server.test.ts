@@ -371,3 +371,42 @@ test('the chronology starts at the first decade, and answers a start that is no 
   expect(await chronologyLoad(event('?before=1935.4'))).toMatchObject({ entries: [], earlier: null, later: null })
   for (const query of ['?from=1935', '?from=x', '?from=05', '?at=1935', '?at=1935.0', '?before=x']) await expect(chronologyLoad(event(query))).rejects.toMatchObject({ status: 404 })
 })
+
+test('browse excludes tags (including implied tags), filters by year range, and restores remembered preferences', async () => {
+  const { db } = openTestDb()
+  const make = async (place: string, date: string, tag?: string) => {
+    const form = new FormData()
+    form.set('place', place); form.set('url', `https://example.test/${encodeURIComponent(place)}`); form.set('report_date', date)
+    if (tag) form.append('tag', tag)
+    const create = { request: { formData: async () => form }, url: new URL('https://example.test/en'), params: { locale: 'en' }, locals: {}, platform: { env: { DB: db, MEDIA: {} } }, cookies: { set() {} }, getClientAddress: () => '127.0.0.1' } as any
+    await expect(createActions.default(create)).rejects.toMatchObject({ status: 303 })
+  }
+  await make('Ming book', '1610年', '俗字')
+  await make('Modern coined', '2024年', '擬造字')
+  await make('Qing book', '1850年')
+
+  const event = (query: string, cookie?: string) => ({
+    url: new URL(`https://example.test/en${query ? `?${query}` : ''}`),
+    locals: { glyphStyle: 'sans' },
+    cookies: { get: (name: string) => name === 'ug.browse' ? cookie : undefined },
+    platform: { env: { DB: db } },
+  }) as any
+
+  // Excluding a tag hides matching records and leaves others intact.
+  const withoutCoined = await browseLoad(event('not=擬造字')) as any
+  expect(withoutCoined.excludeTags).toEqual(['擬造字'])
+  expect(withoutCoined.tiles.map((t: any) => t.id).sort()).toEqual([1, 3])
+  expect(withoutCoined.total).toMatchObject({ n: 2, floor: false })
+
+  // Year range narrows to inclusive bounds, and rejects invalid/inverted bounds.
+  expect(((await browseLoad(event('from=1600&to=1900'))) as any).tiles.map((t: any) => t.id).sort()).toEqual([1, 3])
+  expect(((await browseLoad(event('from=1900'))) as any).tiles.map((t: any) => t.id)).toEqual([2])
+  expect(((await browseLoad(event('to=1700'))) as any).tiles.map((t: any) => t.id)).toEqual([1])
+  for (const bad of ['from=abc', 'to=10000', 'from=1950&to=1900']) await expect(browseLoad(event(bad))).rejects.toMatchObject({ status: 404 })
+
+  // Remembered cookie preference redirects bare browse root, but does not override an explicit filter URL.
+  const saved = await Promise.resolve(browseLoad(event('', 'not=%E6%93%AC%E9%80%A0%E5%AD%97&to=1949'))).catch((thrown: any) => thrown)
+  expect(saved).toMatchObject({ status: 302, location: '/en?not=%E6%93%AC%E9%80%A0%E5%AD%97&to=1949' })
+  const explicit = await browseLoad(event('tag=擬造字', 'not=%E6%93%AC%E9%80%A0%E5%AD%97')) as any
+  expect(explicit.tiles.map((t: any) => t.id)).toEqual([2])
+})
