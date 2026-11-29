@@ -36,7 +36,7 @@ ${tools}
 - [Browse records](${origin}/en): Search by IDS, character, reading, meaning, tag, or source
 - [About](${origin}/en/about): Project scope and community links
 - [PUA fonts](${origin}/en/fonts): Preview and download generated TTF/OTF fonts
-- [Radicals](${origin}/en/radicals): Browse records by radical
+- [Parts and radicals](${origin}/en/radicals): Browse records by radical and component function
 - [Tags](${origin}/en/tags): Typed tag taxonomy
 - [Sources](${origin}/en/sources): Cited works and digitized copies
 - [Source quotation graph](${origin}/en/sources/graph): Work-to-work quotation lineage across cited sources

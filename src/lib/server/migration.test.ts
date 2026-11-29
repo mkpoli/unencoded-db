@@ -736,11 +736,11 @@ test('0068 migrates record scripts, custom scripts and revision snapshots into s
   raw.close()
 })
 
-test('0070 backfills source_citations from visible sightings and ignores hidden or merged entries', () => {
+test('0071 backfills source_citations from visible sightings and ignores hidden or merged entries', () => {
   const all = readdirSync(join(import.meta.dir, '../../../migrations')).filter(name => name.endsWith('.sql')).sort()
   const raw = new Database(':memory:')
   raw.exec('PRAGMA foreign_keys = ON')
-  for (const name of all.filter(name => name < '0070')) raw.exec(migration(name))
+  for (const name of all.filter(name => name < '0071')) raw.exec(migration(name))
   raw.exec("INSERT INTO people(id, name, created_at) VALUES ('p', 'Person', '2026')")
   raw.exec(`INSERT INTO sources(id, hash, title, records) VALUES
     (1, 'h1', '字彙補', 2),
@@ -765,7 +765,7 @@ test('0070 backfills source_citations from visible sightings and ignores hidden 
     (5, 0, 'quotes', 3, NULL),
     (6, 0, 'quotes', 3, NULL)`)
 
-  for (const name of all.filter(name => name >= '0070')) raw.exec(migration(name))
+  for (const name of all.filter(name => name >= '0071')) raw.exec(migration(name))
 
   expect(raw.query('PRAGMA foreign_key_check').all()).toEqual([])
   expect(raw.query('SELECT citing_source_id, cited_source_id, records, quotes_count, edition_count, derived_count FROM source_citations ORDER BY citing_source_id, cited_source_id').all()).toEqual([
