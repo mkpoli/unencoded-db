@@ -21,11 +21,11 @@ function fixture() {
     put: async (name: string, value: string) => { drawings.set(name, value) },
   }
   const event = (query: string) => ({ url: new URL(`https://example.test/api/glyph?${query}`), platform: { env: { DB: db, MEDIA: bucket } } }) as any
-  const cache = async (name: string, style: GlyphStyle = 'sans') => drawings.set(`glyphs/${composerDrawing(style, name.includes('\n'))}/${await hashHex(name)}.txt`, 'M0 0')
+  const cache = async (name: string, style: GlyphStyle = 'sans', parts = false) => drawings.set(`glyphs/${composerDrawing(style, name.includes('\n') || parts, parts)}/${await hashHex(name)}.txt`, parts ? '<g data-part="0"/>' : 'M0 0')
   return { raw, event, cache }
 }
 
-const ask = (ids: string, layout = '', style: GlyphStyle = 'sans') => `ids=${encodeURIComponent(ids)}&style=${style}&v=${encodeURIComponent(composerDrawing(style, Boolean(layout)))}${layout ? `&layout=${encodeURIComponent(layout)}` : ''}`
+const ask = (ids: string, layout = '', style: GlyphStyle = 'sans', parts = false) => `ids=${encodeURIComponent(ids)}&style=${style}&v=${encodeURIComponent(composerDrawing(style, Boolean(layout) || parts, parts))}${layout ? `&layout=${encodeURIComponent(layout)}` : ''}${parts ? '&parts=1' : ''}`
 
 test('the first description of a visible record draws', async () => {
   const { event, cache } = fixture()
@@ -33,6 +33,17 @@ test('the first description of a visible record draws', async () => {
   const response = await glyph(event(ask(first)))
   expect(response.status).toBe(200)
   expect(await response.json()).toEqual({ d: 'M0 0' })
+})
+
+test('parts=1 serves layered markup under its version and rejects bad parts params', async () => {
+  const { event, cache } = fixture()
+  await cache(first, 'sans', true)
+  const response = await glyph(event(ask(first, '', 'sans', true)))
+  expect(response.status).toBe(200)
+  expect(await response.json()).toEqual({ d: '<g data-part="0"/>' })
+  // Mismatched version or unexpected parts value is refused.
+  expect((await glyph(event(`${ask(first)}&parts=1`))).status).toBe(404)
+  expect((await glyph(event(`${ask(first)}&parts=2`))).status).toBe(404)
 })
 
 test('another description the record states draws with its own layout', async () => {

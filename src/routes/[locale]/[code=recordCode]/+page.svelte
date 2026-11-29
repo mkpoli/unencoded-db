@@ -36,15 +36,16 @@
   import ArchiveLinks from '$lib/components/ArchiveLinks.svelte'
   import type { Fill } from '$lib/encoded'
   import { compositionOf, documentsOf, encodingsOf, idsForms, primaryLayoutOf, supportedBy, valuesOf } from '$lib/claims'
-  import { analyze, partKey, validPartKey } from '$lib/composition'
-  import { formationLabel, roleLabel } from '$lib/composition-labels'
+  import { analyze, partKey, partRoleTones, validPartKey } from '$lib/composition'
+  import { formationLabel, roleLabel, roleTone } from '$lib/composition-labels'
   import { codePage, marksOf, registryLabel } from '$lib/registries'
   import { documentUrl, formatDocumentPage } from '$lib/unicode-docs'
   import { COLLECTIONS, TAG_TYPES, implicationClosure, localized, tagLabels, tagLookup } from '$lib/tags'
   import { boxesOf, evidenceFile, pictureAlt } from '$lib/picture'
   import { CHECKS, IRG_REFERENCES, readiness } from '$lib/readiness'
+  import { buildIrgSubmission, formatIrgSubmissionJson, formatIrgSubmissionTsv } from '$lib/irg-submission'
   import { parseContexts, parseSightingTypes } from '$lib/scripts'
-  import { snippet } from '$lib/seo'
+  import { SITE_ORIGIN, snippet } from '$lib/seo'
   import { recordData } from '$lib/structured-data'
   import type { Sighting, StoredImage } from '$lib/server/entries'
   import { href, locale, media, t, day, yearName } from '$lib/t'
@@ -179,6 +180,8 @@
   })
   const others = $derived(spellings.filter(spelling => !sequences.some(held => cleanIds(held) === spelling)))
   const analysis = $derived(sequences[0] ? analyze(sequences[0], compositionOf(claims)) : null)
+  const roleColors = $derived(partRoleTones(sequences[0], analysis))
+  let colorParts = $state(true)
   const ivd = $derived(valuesOf(claims, 'ivd')[0] ?? null)
   const encodings = $derived(encodingsOf(claims))
   const documents = $derived(documentsOf(claims))
@@ -222,7 +225,40 @@
 
   let preparing = $state<Record<string, boolean>>({})
   let favError = $state('')
-  $effect(() => { void entry.id; favError = '' })
+  let irgCopied = $state(false)
+  let irgCopyTimer: ReturnType<typeof setTimeout> | undefined
+  $effect(() => {
+    void entry.id
+    favError = ''
+    irgCopied = false
+    clearTimeout(irgCopyTimer)
+    return () => clearTimeout(irgCopyTimer)
+  })
+  const irgSubmission = $derived(
+    entry.status !== 'encoded'
+      ? buildIrgSubmission(entry, claims, data.sightings, { recordUrl: `${SITE_ORIGIN}${href(`/${recordCode(entry.id)}`)}` })
+      : null,
+  )
+  async function copyIrgRow() {
+    if (!irgSubmission || typeof navigator === 'undefined' || !navigator.clipboard) return
+    const id = entry.id
+    try { await navigator.clipboard.writeText(formatIrgSubmissionTsv(irgSubmission, { includeHeader: false })) } catch { return }
+    if (entry.id !== id) return
+    irgCopied = true
+    clearTimeout(irgCopyTimer)
+    irgCopyTimer = setTimeout(() => { irgCopied = false }, 1500)
+  }
+  function downloadIrg(format: 'tsv' | 'json') {
+    if (!irgSubmission) return
+    const text = format === 'tsv' ? `\uFEFF${formatIrgSubmissionTsv(irgSubmission)}` : formatIrgSubmissionJson(irgSubmission)
+    const mime = format === 'tsv' ? 'text/tab-separated-values;charset=utf-8' : 'application/json;charset=utf-8'
+    const blob = new Blob([text], { type: mime })
+    const link = document.createElement('a')
+    link.href = URL.createObjectURL(blob)
+    link.download = `${recordCode(entry.id)}-irg.${format}`
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+  }
   async function download(sighting: Sighting, picture: StoredImage, position: number) {
     const key = `${sighting.id}:${position}`
     if (preparing[key]) return
@@ -259,7 +295,7 @@
     <div class="head"><h2>{t('entry.structure')}</h2><a class="button small" href="#edit-ids" data-edit="ids" aria-label={t('entry.editField', { field: t('entry.structure') })}>{t('entry.edit')}</a></div>
     {#if sequences.length}
       <div class="identity">
-        <ul class="forms">{#each groups as group, position (group.ids)}<li class="form" bind:this={formsShown[position]}><ul class="styles">{#each GLYPH_STYLES as style (style)}<li><GlyphFace {style}><IdsGlyph ids={group.ids} layout={group.layout} {style} /></GlyphFace></li>{/each}</ul><p class="sequence">{#each group.spellings as spelling, index (spelling)}<span class="ids" class:secondary={index > 0}>{spelling}</span><CopyButton text={spelling} />{/each}</p><SpellingReport record={entry.id} sequence={group.ids} layout={group.layout} drawing={style => formsShown[position]?.querySelector(`.styles > li:nth-child(${GLYPH_STYLES.indexOf(style) + 1}) svg`) ?? null} /></li>{/each}</ul>
+        <ul class="forms">{#each groups as group, position (group.ids)}<li class="form" bind:this={formsShown[position]}><ul class="styles">{#each GLYPH_STYLES as style (style)}<li><GlyphFace {style}><IdsGlyph ids={group.ids} layout={group.layout} {style} partRoles={group.ids === sequences[0] ? roleColors : null} colorRoles={colorParts} /></GlyphFace></li>{/each}</ul><p class="sequence">{#each group.spellings as spelling, index (spelling)}<span class="ids" class:secondary={index > 0}>{spelling}</span><CopyButton text={spelling} />{/each}</p><SpellingReport record={entry.id} sequence={group.ids} layout={group.layout} drawing={style => formsShown[position]?.querySelector(`.styles > li:nth-child(${GLYPH_STYLES.indexOf(style) + 1}) svg`) ?? null} /></li>{/each}</ul>
         <EditLink field="ids" name={t('field.ids')} />
         <div class="others">
           {#each others as spelling (spelling)}<button type="button" class="alt" onclick={() => addIds(spelling)}><span class="ids-text">{spelling}</span><span class="alt-add">+ {t('entry.idsAlternateAdd')}</span></button>{/each}
@@ -275,7 +311,7 @@
       </div>
     {/if}
     {#if analysis?.tagged}
-      <p class="formation"><span class="label">{t('field.formation')}</span><span class="method">{formationLabel(at, analysis.formation)}</span>{#each analysis.parts.filter(part => part.role || part.func) as part, index (index)}{@const key = partKey(part.part)}{#if validPartKey(key)}<a class="part part-link" href={href(`/part/${encodeURIComponent(key)}`)}><span class="part-glyph">{part.part}</span>{#if part.role}<span class="part-role">· {roleLabel(at, part.role)}</span>{/if}{#if part.func}<span class="part-func">{part.func}</span>{/if}</a>{:else}<span class="part"><span class="part-glyph">{part.part}</span>{#if part.role}<span class="part-role">· {roleLabel(at, part.role)}</span>{/if}{#if part.func}<span class="part-func">{part.func}</span>{/if}</span>{/if}{/each}<EditLink field="composition" name={t('field.formation')} /></p>
+      <p class="formation"><span class="label">{t('field.formation')}</span><span class="method">{formationLabel(at, analysis.formation)}</span>{#each analysis.parts.filter(part => part.role || part.func) as part, index (index)}{@const key = partKey(part.part)}{@const tone = roleTone(part.role)}{#if validPartKey(key)}<a class="part part-link" data-role={tone ?? undefined} href={href(`/part/${encodeURIComponent(key)}`)}><span class="part-glyph">{part.part}</span>{#if part.role}<span class="part-role">· {roleLabel(at, part.role)}</span>{/if}{#if part.func}<span class="part-func">{part.func}</span>{/if}</a>{:else}<span class="part" data-role={tone ?? undefined}><span class="part-glyph">{part.part}</span>{#if part.role}<span class="part-role">· {roleLabel(at, part.role)}</span>{/if}{#if part.func}<span class="part-func">{part.func}</span>{/if}</span>{/if}{/each}{#if roleColors}<button type="button" class="color-toggle" aria-pressed={colorParts} onclick={() => colorParts = !colorParts}><span class="color-swatch" aria-hidden="true"></span>{t('entry.colorRoles')}</button>{/if}<EditLink field="composition" name={t('field.formation')} /></p>
     {:else if analysis}
       <p class="formation"><span class="label">{t('field.formation')}</span><EditLink field="composition" name={t('entry.addFormation')} add /></p>
     {/if}
@@ -371,10 +407,18 @@
     <h2>{t('ready.title')}</h2>
     <ul class="checks">{#each CHECKS as check}<li class:done={ready[check]}><span class="tick" aria-hidden="true">{ready[check] ? '✓' : '○'}</span>{t(`ready.${check}`)}</li>{/each}</ul>
     <p class="sites">{#each IRG_REFERENCES as ref (ref.id)}<a class="text-link small" href={ref.href} target="_blank" rel="noopener" title="{ref.doc} ({ref.date})">{t(ref.labelKey)} ↗</a>{/each}</p>
+    <div class="row ready-actions">
+      <button type="button" class="button small" onclick={copyIrgRow}>{irgCopied ? `✓ ${t('entry.copied')}` : t('ready.copyTsv')}</button>
+      <button type="button" class="button small" onclick={() => downloadIrg('tsv')}>{t('ready.downloadTsv')}</button>
+      <button type="button" class="button small" onclick={() => downloadIrg('json')}>{t('ready.downloadJson')}</button>
+    </div>
   </section>
   {/if}
   <section class="stack">
-    <div class="row"><h2>{t('entry.sightings')}</h2>{#if derivedCount > 0}<span class="badge">{t('entry.derivedCount', { derived: derivedCount, total: data.sightings.length })}</span>{/if}</div>
+    <div class="row sightings-head">
+      <div class="row"><h2>{t('entry.sightings')}</h2>{#if derivedCount > 0}<span class="badge">{t('entry.derivedCount', { derived: derivedCount, total: data.sightings.length })}</span>{/if}</div>
+      {#if !stemma && data.sightings.length >= 2}<a class="text-link small" href={href(`/${recordCode(entry.id)}/links`)}>{t('links.edit')}</a>{/if}
+    </div>
     {#if stemma}
       <div class="panel stemma-strip">
         <div class="row stemma-head">
@@ -382,7 +426,10 @@
             <h3>{t('stemma.title')}</h3>
             {#if stemma.unlinkedCount > 0}<span class="badge">{t('stemma.unlinked', { count: stemma.unlinkedCount })}</span>{/if}
           </div>
-          <a class="text-link small" href={href(`/${recordCode(entry.id)}/stemma`)}>{t('stemma.full')} →</a>
+          <div class="row stemma-actions">
+            <a class="text-link small" href={href(`/${recordCode(entry.id)}/links`)}>{t('links.edit')}</a>
+            <a class="text-link small" href={href(`/${recordCode(entry.id)}/stemma`)}>{t('stemma.full')} →</a>
+          </div>
         </div>
         <StemmaGraph graph={stemma} mode="strip" dates={data.dates} activeSightingId={activeSighting} />
       </div>
@@ -465,10 +512,27 @@
   .alt:hover, .alt:focus-visible { border-color:var(--accent); color:var(--accent) }
   .ids-text { overflow-wrap:anywhere } .alt-add { flex:none; color:var(--muted) } .alt:hover .alt-add { color:inherit }
   .formation { display:flex; flex-wrap:wrap; align-items:center; gap:6px 8px } .formation .label { color:var(--muted); font-size:12px; font-weight:400 }
-  .method { font-weight:600 } .part { display:inline-flex; flex-wrap:wrap; align-items:center; gap:4px; padding:1px 8px; border:1px solid var(--line); border-radius:999px; color:var(--muted); font-size:12.5px }
-  .part-link:hover, .part-link:focus-visible { border-color:var(--accent); color:var(--accent) }
-  .part-glyph { color:var(--ink); font-weight:500 } .part-link:hover .part-glyph { color:inherit }
-  .part-func { padding:0 6px; border-radius:999px; background:var(--accent-light); color:var(--accent); font-size:11.5px }
+  .method { font-weight:600 }
+  .part { display:inline-flex; flex-wrap:wrap; align-items:center; gap:4px; padding:1px 8px; border:1px solid var(--role-line, var(--line)); border-radius:999px; background:var(--role-bg, transparent); color:var(--role-ink, var(--muted)); font-size:12.5px }
+  .part[data-role="semantic"] { --role-ink:var(--role-semantic-ink); --role-bg:var(--role-semantic-bg); --role-line:var(--role-semantic-line) }
+  .part[data-role="phonetic"] { --role-ink:var(--role-phonetic-ink); --role-bg:var(--role-phonetic-bg); --role-line:var(--role-phonetic-line) }
+  .part[data-role="symbol"] { --role-ink:var(--role-symbol-ink); --role-bg:var(--role-symbol-bg); --role-line:var(--role-symbol-line) }
+  .part[data-role="initial"] { --role-ink:var(--role-initial-ink); --role-bg:var(--role-initial-bg); --role-line:var(--role-initial-line) }
+  .part[data-role="final"] { --role-ink:var(--role-final-ink); --role-bg:var(--role-final-bg); --role-line:var(--role-final-line) }
+  .part[data-role="custom"] { --role-ink:var(--role-custom-ink); --role-bg:var(--role-custom-bg); --role-line:var(--role-custom-line) }
+  .part-link:hover, .part-link:focus-visible { border-color:var(--role-ink, var(--accent)); color:var(--role-ink, var(--accent)); box-shadow:inset 0 0 0 1px var(--role-ink, var(--accent)) }
+  .part-glyph { color:var(--role-ink, var(--ink)); font-weight:600 }
+  .part-func { padding:0 6px; border-radius:999px; background:var(--surface); color:var(--role-ink, var(--accent)); font-size:11.5px }
+  .color-toggle { display:inline-flex; align-items:center; gap:5px; min-block-size:26px; padding:1px 9px; border:1px solid var(--line); border-radius:999px; background:var(--surface); color:var(--muted); font-size:12px; cursor:pointer }
+  .color-toggle:hover { border-color:var(--line-strong); color:var(--ink) }
+  .color-toggle[aria-pressed="true"] { border-color:var(--line-strong); background:var(--surface-selected); color:var(--ink) }
+  .color-swatch { inline-size:10px; block-size:10px; border-radius:50%; background:linear-gradient(135deg, var(--role-semantic-ink) 50%, var(--role-phonetic-ink) 50%); flex:none }
+  .color-toggle[aria-pressed="false"] .color-swatch { background:var(--muted) }
+  @media (forced-colors: active) {
+    .color-toggle[aria-pressed="true"] { border:2px solid Highlight; outline:1px solid Highlight }
+    .color-swatch { forced-color-adjust:none; border:1px solid CanvasText; background:Canvas }
+    .color-toggle[aria-pressed="true"] .color-swatch { background:Highlight }
+  }
   .description { white-space:pre-wrap; overflow-wrap:anywhere } .badges { gap:6px }
   .chips { display:flex; flex-wrap:wrap; align-items:center; gap:6px } .chip-link { padding:2px 10px; border:1px solid var(--line); border-radius:999px; font-size:13px } .chip-link:hover { border-color:var(--accent); color:var(--accent) } .chips .tag-chip:hover { filter: brightness(0.95) }
   .marks { display:flex; flex-wrap:wrap; gap:6px; margin:0; padding:0; list-style:none } .marks a:hover { text-decoration:underline }
@@ -493,7 +557,8 @@
   .badge.earliest { background:var(--accent-light); color:var(--accent) }
   .badge.closeness { background:none; box-shadow:inset 0 0 0 1px var(--line) }
   .attribution { display:flex; flex-wrap:wrap; align-items:center; gap:6px }
+  .sightings-head { justify-content:space-between; align-items:baseline }
   .stemma-strip { display:flex; flex-direction:column; gap:10px; padding:14px 16px }
   .stemma-head { justify-content:space-between; align-items:baseline }
-  .stemma-meta { gap:8px }
+  .stemma-meta, .stemma-actions { gap:10px }
 </style>

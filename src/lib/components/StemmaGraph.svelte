@@ -48,7 +48,17 @@
         ? `#sighting-${node.sightingId}`
         : href(`/${recordCode(node.entryId)}#sighting-${node.sightingId}`)
     }
-    if (node.kind === 'unseen' && node.sourceId !== null) return href(`/source/${node.sourceId}`)
+    if (node.kind === 'unseen' && node.sourceId !== null) {
+      const citingEntries = new Set(
+        graph.edges
+          .filter(edge => edge.from === node.id)
+          .map(edge => nodeById.get(edge.to)?.entryId)
+          .filter((entryId): entryId is number => entryId !== null && entryId !== undefined),
+      )
+      if (citingEntries.has(graph.entryId)) return href(`/${recordCode(graph.entryId)}/sighting/new?fulfills=${node.sourceId}`)
+      if (citingEntries.size === 1) return href(`/${recordCode([...citingEntries][0])}/sighting/new?fulfills=${node.sourceId}`)
+      return href(`/source/${node.sourceId}`)
+    }
     if (node.kind === 'removed' && node.entryId !== null) return href(`/${recordCode(node.entryId)}/history`)
     return null
   }

@@ -25,6 +25,7 @@
         {#if data.graph.truncated}
           <span class="badge" title={t('stemma.truncated', data.limits)}>{t('stemma.limit', data.limits)}</span>
         {/if}
+        <a class="button small" href={href(`/${code}/links`)}>{t('links.edit')}</a>
       </div>
     </div>
   </div>
