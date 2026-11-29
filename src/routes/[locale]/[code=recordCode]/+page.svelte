@@ -372,7 +372,10 @@
   </section>
   {/if}
   <section class="stack">
-    <div class="row"><h2>{t('entry.sightings')}</h2>{#if derivedCount > 0}<span class="badge">{t('entry.derivedCount', { derived: derivedCount, total: data.sightings.length })}</span>{/if}</div>
+    <div class="row sightings-head">
+      <div class="row"><h2>{t('entry.sightings')}</h2>{#if derivedCount > 0}<span class="badge">{t('entry.derivedCount', { derived: derivedCount, total: data.sightings.length })}</span>{/if}</div>
+      {#if !stemma && data.sightings.length >= 2}<a class="text-link small" href={href(`/${recordCode(entry.id)}/links`)}>{t('links.edit')}</a>{/if}
+    </div>
     {#if stemma}
       <div class="panel stemma-strip">
         <div class="row stemma-head">
@@ -380,7 +383,10 @@
             <h3>{t('stemma.title')}</h3>
             {#if stemma.unlinkedCount > 0}<span class="badge">{t('stemma.unlinked', { count: stemma.unlinkedCount })}</span>{/if}
           </div>
-          <a class="text-link small" href={href(`/${recordCode(entry.id)}/stemma`)}>{t('stemma.full')} →</a>
+          <div class="row stemma-actions">
+            <a class="text-link small" href={href(`/${recordCode(entry.id)}/links`)}>{t('links.edit')}</a>
+            <a class="text-link small" href={href(`/${recordCode(entry.id)}/stemma`)}>{t('stemma.full')} →</a>
+          </div>
         </div>
         <StemmaGraph graph={stemma} mode="strip" dates={data.dates} activeSightingId={activeSighting} />
       </div>
@@ -490,7 +496,8 @@
   .badge.earliest { background:var(--accent-light); color:var(--accent) }
   .badge.closeness { background:none; box-shadow:inset 0 0 0 1px var(--line) }
   .attribution { display:flex; flex-wrap:wrap; align-items:center; gap:6px }
+  .sightings-head { justify-content:space-between; align-items:baseline }
   .stemma-strip { display:flex; flex-direction:column; gap:10px; padding:14px 16px }
   .stemma-head { justify-content:space-between; align-items:baseline }
-  .stemma-meta { gap:8px }
+  .stemma-meta, .stemma-actions { gap:10px }
 </style>

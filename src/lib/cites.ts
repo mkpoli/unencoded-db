@@ -13,6 +13,16 @@ export function parseYear(text: string | null | undefined, book?: DateLookup): n
   return reading ? yearOfDay(reading.start) : null
 }
 
+/** Parses a sighting reference from `#12`, `12`, or a URL ending in `#sighting-12`. */
+export function parseSightingRef(raw: unknown): number | null {
+  const trimmed = String(raw ?? '').trim()
+  const hashMatch = /#sighting-([1-9]\d{0,15})$/.exec(trimmed)
+  const value = hashMatch ? hashMatch[1] : trimmed.replace(/^#/, '')
+  if (!/^[1-9]\d{0,15}$/.test(value)) return null
+  const id = Number(value)
+  return Number.isSafeInteger(id) && id > 0 ? id : null
+}
+
 /**
  * Checks whether any discovery relay (`via`) predates the sighting's work or any cited older work
  * (`cite`) postdates it. Returns advisory warnings; callers never refuse a write for date order.
