@@ -64,7 +64,7 @@
                   <span class="tag">{t('cite.unseen')}</span>
                 </span>
               {/if}
-              <a class="text-link small add-link" href={href(`/${recordCode(entryId)}/sighting/new`)}>{t('cite.addWitness')}</a>
+              <a class="text-link small add-link" href={href(cite.source_id ? `/${recordCode(entryId)}/sighting/new?fulfills=${cite.source_id}` : `/${recordCode(entryId)}/sighting/new`)}>{t('cite.addWitness')}</a>
             {:else if cite.status === 'removed' && cite.target}
               <a class="pill removed" href={href(`/${recordCode(cite.target.entry_id)}/history`)}>
                 <span class="name">{named || cite.target.title || cite.target.place || `#${cite.target.id}`}</span>
