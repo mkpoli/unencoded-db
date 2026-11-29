@@ -175,6 +175,7 @@
   "field.citeQuote": "Đoạn trích dẫn",
   "field.citeNote": "Lý do phụ thuộc",
   "field.citeAdd": "Thêm tài liệu cũ hơn",
+  "field.citeSuggest": "Thêm vào tài liệu cũ hơn",
   "field.viaDateEarlier": "Niên đại {viaYear}, sớm hơn tài liệu này ({workYear}).",
   "field.citeDateLater": "Niên đại {citeYear}, muộn hơn tài liệu này ({workYear}).",
   "field.moveToCite": "Chuyển sang tài liệu cũ hơn",

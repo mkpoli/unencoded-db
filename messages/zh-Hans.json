@@ -175,6 +175,7 @@
   "field.citeQuote": "引用段落",
   "field.citeNote": "依存关系的理由",
   "field.citeAdd": "添加早期文献",
+  "field.citeSuggest": "加入早期文献",
   "field.viaDateEarlier": "年代为{viaYear}，早于本文献（{workYear}）。",
   "field.citeDateLater": "年代为{citeYear}，晚于本文献（{workYear}）。",
   "field.moveToCite": "移至所引早期文献",

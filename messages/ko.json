@@ -175,6 +175,7 @@
   "field.citeQuote": "인용 구절",
   "field.citeNote": "의존 관계의 근거",
   "field.citeAdd": "선행 문헌 추가",
+  "field.citeSuggest": "선행 문헌에 추가",
   "field.viaDateEarlier": "연대는 {viaYear}년으로, 이 문헌({workYear}년)보다 앞섭니다.",
   "field.citeDateLater": "연대는 {citeYear}년으로, 이 문헌({workYear}년)보다 늦습니다.",
   "field.moveToCite": "선행 문헌으로 이동",
