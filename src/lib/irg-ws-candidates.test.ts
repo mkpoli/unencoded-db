@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
-import { buildWsIndex, lookupWs, parseWs2024ChartHtml, parseWs2024Tsv, serializeWs2024Tsv } from './irg-ws-candidates'
+import { buildWsIndex, lookupWs, parseWs2024ChartHtml, parseWs2024Tsv, parseWsArchiveTsv, parseWsChartHtml, serializeWs2024Tsv, serializeWsArchiveTsv } from './irg-ws-candidates'
 
 const SAMPLE_HTML = `
 <tr class="sheet-0">
@@ -146,4 +146,29 @@ test('static/irg-ws2024.tsv parses cleanly with complete radical and stroke cove
   const index = buildWsIndex(entries, data)
   const hits = lookupWs(index, '⿰㐅丂', data)
   expect(hits[0]?.entry.code).toBe('WS2024-00003')
+})
+
+test('parseWsChartHtml and static/irg-ws-archive.tsv cover WS2017/WS2021 unified, withdrawn, and pending entries without serial collisions', () => {
+  const ws2021Rows = parseWsChartHtml(SAMPLE_HTML, 'ws2021')
+  expect(ws2021Rows[2]).toMatchObject({
+    ws: 'ws2021',
+    code: 'WS2021-00169',
+    status: 'unified',
+    unifiedTo: 'WS2021-00168',
+    href: 'https://hc.jsecs.org/irg/ws2021/app/index.php?id=00169',
+  })
+  const archived = ws2021Rows.filter(r => r.status !== 'active')
+  expect(parseWsArchiveTsv(serializeWsArchiveTsv(archived, '2026-11-30'))).toEqual(archived)
+
+  // Same serial in two working sets stays distinct in lookupWs.
+  const combined = [...parseWs2024ChartHtml(SAMPLE_HTML), ...archived]
+  const data = { described: new Map<string, string>() }
+  const index = buildWsIndex(combined, data)
+  const hits = lookupWs(index, '⿰亻路', data)
+  expect(hits.map(h => h.entry.code).sort()).toEqual(['WS2021-00169', 'WS2024-00169'])
+
+  const archiveTsv = readFileSync(new URL('../../static/irg-ws-archive.tsv', import.meta.url), 'utf8')
+  const archiveEntries = parseWsArchiveTsv(archiveTsv)
+  expect(archiveEntries.length).toBeGreaterThan(1000)
+  expect(archiveEntries.every(e => (e.ws === 'ws2017' || e.ws === 'ws2021') && e.status !== 'active')).toBe(true)
 })
