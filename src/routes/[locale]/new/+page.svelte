@@ -231,7 +231,7 @@
   <form class="form" method="POST" enctype="multipart/form-data" bind:this={formEl} onsubmit={weigh} oninvalidcapture={invalid} oninput={clearInvalid} onchange={clearInvalid}>
     {#if data.seed}<input type="hidden" name="seed" value={data.seed.id} />{/if}
     <section class="panel character">
-      <CharacterFields values={descriptions} {layout} bind:primary seed={data.seed ? { id: data.seed.id, entry: data.seed.entry } : null} onfill={facts => filled = facts}>
+      <CharacterFields values={descriptions} {layout} glyph={values?.glyph ?? null} bind:primary seed={data.seed ? { id: data.seed.id, entry: data.seed.entry } : null} onfill={facts => filled = facts}>
         <div class="sheet">
           <CompositionField ids={primary} value={composition} />
           <IdentityFields {claims} radical={values?.radical} strokes={values?.strokes} fill={filled} ids={primary} />

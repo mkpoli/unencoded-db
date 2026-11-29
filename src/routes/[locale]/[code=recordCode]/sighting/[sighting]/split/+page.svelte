@@ -36,7 +36,7 @@
     <form method="POST" class="stack">
       <input type="hidden" name="rev" value={data.sighting.rev} />
       <section class="panel">
-        <CharacterFields values={descriptions} {layout} bind:primary exclude={data.id} placed={id => href(`/${recordCode(data.id)}/sighting/${data.sighting.id}/move?to=${id}`)} onfill={facts => filled = facts}>
+        <CharacterFields values={descriptions} {layout} glyph={form?.values.glyph ?? null} bind:primary exclude={data.id} placed={id => href(`/${recordCode(data.id)}/sighting/${data.sighting.id}/move?to=${id}`)} onfill={facts => filled = facts}>
           <div class="sheet">
             <IdentityFields claims={form?.values.claims ?? []} radical={form?.values.radical ?? null} strokes={form?.values.strokes ?? null} fill={filled} ids={primary} />
           </div>
