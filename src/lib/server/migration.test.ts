@@ -825,11 +825,11 @@ test('0071 backfills source_citations from visible sightings and ignores hidden 
   raw.close()
 })
 
-test('0073 backfills n:unseen and n:derived provenance needs tags and counts', () => {
+test('0074 backfills n:unseen and n:derived provenance needs tags and counts', () => {
   const all = readdirSync(join(import.meta.dir, '../../../migrations')).filter(name => name.endsWith('.sql')).sort()
   const raw = new Database(':memory:')
   raw.exec('PRAGMA foreign_keys = ON')
-  for (const name of all.filter(name => name < '0073')) raw.exec(migration(name))
+  for (const name of all.filter(name => name < '0074')) raw.exec(migration(name))
   raw.exec("INSERT INTO people(id, name, created_at) VALUES ('p', 'Person', '2026')")
   raw.exec(`INSERT INTO sources(id, hash, title, records) VALUES
     (1, 'h1', '字彙補', 1),
@@ -863,7 +863,7 @@ test('0073 backfills n:unseen and n:derived provenance needs tags and counts', (
     (7, 0, 'quotes', 3, NULL),
     (8, 0, 'quotes', 3, 6)`)
 
-  for (const name of all.filter(name => name >= '0073')) raw.exec(migration(name))
+  for (const name of all.filter(name => name >= '0074')) raw.exec(migration(name))
 
   expect(raw.query("SELECT tag, entry_id, sightings, year FROM entry_tags WHERE tag IN ('n:unseen', 'n:derived') ORDER BY tag, entry_id").all()).toEqual([
     { tag: 'n:derived', entry_id: 2, sightings: 1, year: 1716 },
