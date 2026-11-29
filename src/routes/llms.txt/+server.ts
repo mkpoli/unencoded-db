@@ -39,6 +39,7 @@ ${tools}
 - [Parts and radicals](${origin}/en/radicals): Browse records by radical and component function
 - [Tags](${origin}/en/tags): Typed tag taxonomy
 - [Sources](${origin}/en/sources): Cited works and digitized copies
+- [Source quotation graph](${origin}/en/sources/graph): Work-to-work quotation lineage across cited sources
 - [Timeline](${origin}/en/chronology): Records ordered by earliest attestation
 `
 

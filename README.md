@@ -51,9 +51,10 @@ Bibliographic citations and IRG discussion records from [hc.jsecs.org](https://h
 ```sh
 bun scripts/sync-irg-evidence.ts --local --dry-run
 bun scripts/sync-irg-evidence.ts --local --entry 1
+IRG_SYNC_TOKEN=<secret> bun scripts/sync-irg-evidence.ts --remote https://rare.glyphatlas.org --dry-run
 ```
 
-Each imported sighting cites the original work, places the ORT entry in `via`, links the ORT evidence scans in `note` without mirroring copyrighted scans into `MEDIA`, and stays omitted if a contributor later removes it.
+`IRG_SYNC_TOKEN` authorizes `POST /api/sync/irg` for remote backfills (the endpoint hides behind 404 when unset). Each imported sighting cites the original work, places the ORT entry in `via`, links the ORT evidence scans in `note` without mirroring copyrighted scans into `MEDIA`, and stays omitted if a contributor later removes it.
 
 ## Evidence dates
 
@@ -207,6 +208,8 @@ The list of Japanese era names used to disambiguate HuTime responses is adapted 
 The IDS editor uses separately licensed data and fonts. See the [third-party notices](static/third-party/ids-input/NOTICE.md); redistribution rights for some materials remain unverified.
 
 `static/unihan/` holds the radical, total stroke count, definition, readings, variants and IRG source references of each ideograph, taken from `kRSUnicode`, `kTotalStrokes`, `kDefinition`, `kMandarin`, `kCantonese`, `kJapanese`, `kHangul`, `kVietnamese`, the variant fields and the `kIRG_*Source` fields of [Unihan 18.0.0](https://www.unicode.org/Public/18.0.0/ucd/Unihan.zip) (Copyright Unicode, Inc., [Unicode License v3](https://www.unicode.org/license.txt)). `bun scripts/build-unihan.ts <Unihan.zip>` rebuilds it.
+
+`static/irg-ws2024.tsv` holds a dated snapshot of the serial number, IDS, radical, total strokes, source references and review status of each IRG Working Set 2024 character from `hc.jsecs.org/irg/ws2024/app/chart.php` (metadata and links only, no evidence images) for client-side duplicate and status checking when adding or editing a record. `bun scripts/build-irg-ws2024.ts` rebuilds it with the fetch date recorded in its header.
 
 `src/lib/radical-tables.ts` holds what files a description under a radical: the radical of each ideograph and the forms of each radical from `kRSUnicode`, the radicals' stroke counts from `kTotalStrokes` (both Unihan 18.0.0), the ideograph each radical and stroke character stands for from [EquivalentUnifiedIdeograph 18.0.0](https://www.unicode.org/Public/18.0.0/ucd/EquivalentUnifiedIdeograph.txt) (Copyright Unicode, Inc., [Unicode License v3](https://www.unicode.org/license.txt)), and counts over BabelStone's IDS table of how often each part of a description holds the radical. `bun scripts/build-radicals.ts <Unihan.zip> <EquivalentUnifiedIdeograph.txt>` rebuilds it.
 

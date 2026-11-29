@@ -38,7 +38,7 @@ export const handle: Handle = async ({ event, resolve }) => {
         headers: { 'content-type': 'application/json', upgrade: 'TLS/1.2' },
       })
     }
-    if ((event.route.id === '/api/sync/atlas' || pathname === '/api/sync/atlas') && event.request.headers.has('authorization')) {
+    if ((event.route.id === '/api/sync/atlas' || pathname === '/api/sync/atlas' || event.route.id === '/api/sync/irg' || pathname === '/api/sync/irg') && event.request.headers.has('authorization')) {
       return new Response(JSON.stringify({ error: 'HTTPS is required' }), {
         status: 426,
         headers: { 'content-type': 'application/json', upgrade: 'TLS/1.2' },
@@ -68,7 +68,7 @@ export const handle: Handle = async ({ event, resolve }) => {
   // A browser names itself by its cookie. An agent names itself by the token it signed in for, or else by
   // its connection's own.
   const agent = event.route.id === '/mcp'
-  const syncApi = event.route.id === '/api/sync/atlas'
+  const syncApi = event.route.id === '/api/sync/atlas' || event.route.id === '/api/sync/irg'
   // A request that claims a token is that token's person or no one, never its connection's.
   const claims = agent && event.request.headers.has('authorization')
   event.locals.person = !db || pathname.startsWith('/media/') || pathname.startsWith('/api/composer/') || syncApi ? null : claims ? await tokenPerson(db, bearerOf(event.request)) : await personOf(db, agent ? agentToken(event.request) : event.cookies.get(sessionName(event)))
