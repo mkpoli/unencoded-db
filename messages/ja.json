@@ -196,6 +196,7 @@
   "cite.unnamed": "名称不明の資料",
   "cite.unseen": "未見",
   "cite.addWitness": "証拠を追加",
+  "cite.fulfill": "{citers}が引用する「{work}」として紐付ける",
   "cite.removed": "除外済み",
   "cite.citedBy": "後の証拠からの引用",
   "cite.moreInbound": "ほか{count}件",

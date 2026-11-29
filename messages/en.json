@@ -196,6 +196,7 @@
   "cite.unnamed": "Unnamed work",
   "cite.unseen": "not yet seen",
   "cite.addWitness": "Add evidence",
+  "cite.fulfill": "Link as {work} cited by {citers}",
   "cite.removed": "removed",
   "cite.citedBy": "Cited by",
   "cite.moreInbound": "+{count} more",

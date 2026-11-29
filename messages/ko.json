@@ -196,6 +196,7 @@
   "cite.unnamed": "이름 없는 문헌",
   "cite.unseen": "미확인",
   "cite.addWitness": "용례 추가",
+  "cite.fulfill": "{citers}에서 인용한 {work}(으)로 연결",
   "cite.removed": "삭제됨",
   "cite.citedBy": "피인용",
   "cite.moreInbound": "외 {count}건",

@@ -196,6 +196,7 @@
   "cite.unnamed": "未具名文獻",
   "cite.unseen": "尚未得見",
   "cite.addWitness": "新增證據",
+  "cite.fulfill": "連結為{citers}所引的{work}",
   "cite.removed": "已移除",
   "cite.citedBy": "被引用於",
   "cite.moreInbound": "另有{count}筆",
