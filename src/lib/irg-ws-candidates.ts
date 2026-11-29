@@ -1,7 +1,6 @@
 // IRG Working Set 2024 candidate lookup: parses the static WS2024 index (built from hc.jsecs.org/irg/ws2024)
 // and matches an IDS being typed against active, pending, unified, and withdrawn WS2024 characters using
 // the same three-tier matcher as records and encoded ideographs.
-import { keepBest } from './encoded-index'
 import { ortSerialUrl } from './irg-ws'
 import { retrying } from './retrying'
 import { forgetExpansions, looseTier, nearer, plain, prepare, prepareLoose, tierOf, type Data, type Hit, type Tier } from './similar'
@@ -30,8 +29,9 @@ export type WsIndex = {
   byKey: Map<string, number[]>
 }
 
-const VALID_WS = new Set<IrgWsSlug>(['ws2017', 'ws2021', 'ws2024'])
+const ARCHIVE_WS = new Set<IrgWsSlug>(['ws2017', 'ws2021'])
 const VALID_STATUS = new Set<IrgWsStatus>(['active', 'pending', 'unified', 'withdrawn'])
+const ARCHIVE_STATUS = new Set<IrgWsStatus>(['pending', 'unified', 'withdrawn'])
 
 function decodeEntities(text: string): string {
   return text
@@ -136,8 +136,8 @@ export function parseWsChartHtml(html: string, ws: IrgWsSlug = 'ws2024'): IrgWsE
       if (unified) {
         status = 'unified'
         const cp = /(?<!\bnot\s+)\bunified\s+to\b[^.,;\n]*(U\+[0-9A-F]{4,6})/i.exec(discussion)
-        const sn = !cp ? /(?<!\bnot\s+)\bunified\s+to\s+(?:WS(?:2017|2021|2024)-)?(\d{5})\b/i.exec(discussion) : null
-        unifiedTo = cp ? cp[1].toUpperCase() : sn ? `${wsPrefix}-${sn[1]}` : null
+        const sn = !cp ? /(?<!\bnot\s+)\bunified\s+to\s+(?:(WS(?:2017|2021|2024))-)?(\d{5})\b/i.exec(discussion) : null
+        unifiedTo = cp ? cp[1].toUpperCase() : sn ? `${(sn[1] ?? wsPrefix).toUpperCase()}-${sn[2]}` : null
       } else {
         status = 'withdrawn'
       }
@@ -222,14 +222,14 @@ export function parseWsArchiveTsv(text: string): IrgWsEntry[] {
   for (const line of text.split('\n')) {
     if (!line || line.startsWith('#')) continue
     const [wsStr, serial, ids, radStr, strStr, srcStr, statusStr, unifiedStr] = line.split('\t')
-    if (!VALID_WS.has(wsStr as IrgWsSlug) || !serial || !/^\d{5}$/.test(serial) || !ids) continue
+    if (!ARCHIVE_WS.has(wsStr as IrgWsSlug) || !ARCHIVE_STATUS.has(statusStr as IrgWsStatus) || !serial || !/^\d{5}$/.test(serial) || !ids) continue
     const ws = wsStr as IrgWsSlug
     const rad = radStr && /^\d+$/.test(radStr) ? Number(radStr) : null
     const radical = rad && rad >= 1 && rad <= 214 ? rad : null
     const str = strStr && /^\d+$/.test(strStr) ? Number(strStr) : null
     const strokes = str && str > 0 && str < 200 ? str : null
     const sources = srcStr ? srcStr.split(' ').filter(Boolean) : []
-    const status: IrgWsStatus = VALID_STATUS.has(statusStr as IrgWsStatus) ? (statusStr as IrgWsStatus) : 'withdrawn'
+    const status = statusStr as IrgWsStatus
     const unifiedClean = unifiedStr?.trim() ?? ''
     const unifiedTo = /^(?:U\+[0-9A-F]{4,6}|WS(?:2017|2021|2024)-\d{5})$/i.test(unifiedClean) ? unifiedClean.toUpperCase() : null
     out.push(makeEntry(ws, serial, ids, radical, strokes, sources, status, unifiedTo))
@@ -260,6 +260,30 @@ export function buildWsIndex(entries: readonly IrgWsEntry[], data: Data): WsInde
 }
 
 const WS_TIER_MAX = 4
+const TIER_ORDER: readonly Tier[] = ['same', 'probable', 'similar']
+
+function wsPriority(entry: IrgWsEntry): number {
+  if (entry.ws === 'ws2024') return entry.status === 'active' || entry.status === 'pending' ? 0 : 1
+  if (entry.ws === 'ws2021') return 2
+  return 3
+}
+
+/** Merges and caps working-set hits per tier, preferring live WS2024 hits ahead of older archive hits on ties. */
+export function rankWsHits(hits: readonly WsHit[]): WsHit[] {
+  const byKey = new Map<string, WsHit>()
+  for (const hit of hits) {
+    const key = `${hit.entry.ws}:${hit.entry.serial}`
+    const held = byKey.get(key)
+    if (!held || nearer(hit, held) !== held) byKey.set(key, hit)
+  }
+  const all = [...byKey.values()]
+  return TIER_ORDER.flatMap(tier =>
+    all
+      .filter(hit => hit.tier === tier)
+      .sort((a, b) => b.score - a.score || wsPriority(a.entry) - wsPriority(b.entry) || a.entry.serial.localeCompare(b.entry.serial))
+      .slice(0, WS_TIER_MAX),
+  )
+}
 
 /** Looks up WS2024 entries matching an IDS or loose component sequence across same/probable/similar tiers. */
 export function lookupWs(index: WsIndex, ids: string, data: Data): WsHit[] {
@@ -304,14 +328,7 @@ export function lookupWs(index: WsIndex, ids: string, data: Data): WsHit[] {
   }
   forgetExpansions()
 
-  const best = keepBest([...found.values()])
-  const perTier = new Map<Tier, number>()
-  return best.filter(hit => {
-    const count = perTier.get(hit.tier) ?? 0
-    if (count >= WS_TIER_MAX) return false
-    perTier.set(hit.tier, count + 1)
-    return true
-  })
+  return rankWsHits([...found.values()])
 }
 
 /** Lazy-loaded WS2024 table read once in the browser; retries on the next query if a fetch failed. */

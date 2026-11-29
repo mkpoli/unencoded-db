@@ -49,7 +49,7 @@ for (const ws of ARCHIVE_SETS) {
   collected.push(...sorted)
 }
 
-if (collected.length < 500) throw new Error(`Expected >= 500 archived WS2017/WS2021 entries, got ${collected.length}`)
+if (collected.length < 1000) throw new Error(`Expected >= 1000 archived WS2017/WS2021 entries, got ${collected.length}`)
 
 const outPath = join(import.meta.dir, '../static/irg-ws-archive.tsv')
 const tsv = serializeWsArchiveTsv(collected, new Date().toISOString().slice(0, 10))
