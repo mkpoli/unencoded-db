@@ -16,9 +16,9 @@ export type CharacterFacts = {
   sources: string[]
 }
 
-/** What a form takes from an encoded character. For a different character of the same form (`homograph`)
- * that is only what belongs to the form: its description, radical and strokes. */
-export type Fill = CharacterFacts & { homograph: boolean }
+/** What a form takes from an encoded or working-set character. For a different character of the same form
+ * (`homograph`) that is only what belongs to the form: its description, radical and strokes. */
+export type Fill = CharacterFacts & { homograph: boolean; charset?: string }
 export const fillOf = (facts: CharacterFacts, homograph: boolean): Fill =>
   homograph ? { ...facts, code: '', meaning: null, readings: [], variants: [], sources: [], homograph } : { ...facts, homograph }
 

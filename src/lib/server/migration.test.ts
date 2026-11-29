@@ -184,7 +184,7 @@ test('0005 gives every claim a key, a list of sightings and a scope, in claims a
   expect(journal.filter(row => !versions.some(version => version.id === row.id)).map(row => row.snapshot)).toEqual([sighting, '{}', '{"revision":4}', '{}', '{"from":3}'])
 
   // An old version is restored through the store, with its keys and the sighting it rested on.
-  for (const name of ['0006_registry_tags.sql', '0007_entry_marks.sql', '0010_entry_layout.sql', '0011_no_default_status.sql', '0012_tag_sightings.sql', '0013_tag_shuffle.sql', '0014_source_order.sql', '0019_via_chain.sql', '0016_tag_year.sql', '0018_first_sighting.sql', '0023_categories.sql', '0024_category_rows.sql', '0026_typed_tags.sql', '0027_date_readings.sql', '0028_publishers.sql', '0029_via_quote.sql', '0031_sighting_quotations.sql', '0041_source_container.sql', '0048_source_kind.sql', '0045_tag_aliases.sql', '0056_forms.sql', '0055_via_pictures.sql', '0058_agent_attribution.sql', '0060_agent_model.sql', '0065_sighting_cites.sql', '0066_sighting_closeness.sql', '0067_part_functions.sql', '0069_part_role_as_function.sql']) raw.exec(migration(name))
+  for (const name of ['0006_registry_tags.sql', '0007_entry_marks.sql', '0010_entry_layout.sql', '0011_no_default_status.sql', '0012_tag_sightings.sql', '0013_tag_shuffle.sql', '0014_source_order.sql', '0019_via_chain.sql', '0016_tag_year.sql', '0018_first_sighting.sql', '0023_categories.sql', '0024_category_rows.sql', '0026_typed_tags.sql', '0027_date_readings.sql', '0028_publishers.sql', '0029_via_quote.sql', '0031_sighting_quotations.sql', '0041_source_container.sql', '0048_source_kind.sql', '0045_tag_aliases.sql', '0056_forms.sql', '0055_via_pictures.sql', '0058_agent_attribution.sql', '0060_agent_model.sql', '0065_sighting_cites.sql', '0066_sighting_closeness.sql', '0067_part_functions.sql', '0069_part_role_as_function.sql', '0071_source_citations.sql', '0072_irg_ws_mark.sql']) raw.exec(migration(name))
   const db = d1Over(raw)
   expect(await revertEntry(db, 1, 1, { actor: 'p', ip: null })).toEqual({ ok: true, rev: 5 })
   expect((await getEntry(db, 1))!.claims).toEqual(first)
@@ -219,10 +219,60 @@ test('0006 counts every listed record in or out of each marked work, as the app 
     counts: raw.query("SELECT tag, n FROM tag_counts WHERE (tag GLOB 'r:*' OR tag GLOB 'x:*') AND n > 0 ORDER BY tag").all(),
   })
   const written = marks()
-  expect(written.tags).toHaveLength((codes.length - 1) * 5)
+  expect(written.tags).toHaveLength((codes.length - 1) * 6)
   raw.exec("DELETE FROM entry_tags WHERE tag GLOB 'r:*' OR tag GLOB 'x:*'; DELETE FROM tag_counts WHERE tag GLOB 'r:*' OR tag GLOB 'x:*'")
   raw.exec(migration('0006_registry_tags.sql'))
+  raw.exec(migration('0072_irg_ws_mark.sql'))
   expect(marks()).toEqual(written)
+})
+
+test('0072 backfills irg-ws tags, counts, and entries.marks matching the app', async () => {
+  const { db, raw } = openTestDb()
+  const who = { actor: (await createPerson(db)).id, ip: null }
+  const seen = { place: 'A shop sign in Tainan', closeness: null, url: null, title: null, author: null, publisher: null, report_date: null, container: null, source_kind: null, vias: [], original_date: null, page: null, contexts: null, style: null, types: null, quotes: null, note: null }
+  const cases = [
+    [['irg-ws', 'WS2024-00001']],
+    [['unicode', 'U+30000'], ['irg-ws', 'WS2015-00010']],
+    [['irg-ws', 'WS2017-99999']],
+    [['irg-ws', 'pending'], ['irg-ws', 'WS2021-00042']],
+    [['irg-ws', 'WS2024-00000']],
+    [['irg-ws', 'WS2024-1']],
+    [['irg-ws', 'ws2024-00001']],
+    [['irg-ws', 'WS2019-00001']],
+    [['irg-ws', 'pending']],
+    [['irg-ws', 'WS2024-00009']],
+  ]
+  let last = 0
+  for (const rows of cases) last = await createEntry(db, { description: null, radical: null, strokes: null, claims: rows.map(([charset, code]) => newClaim('encoding', code, { charset })) }, seen, [], who)
+  await setHidden(db, { entry: last }, true, who, null)
+
+  const snapshot = () => ({
+    tags: raw.query("SELECT tag, entry_id FROM entry_tags WHERE tag IN ('r:irg-ws', 'x:irg-ws') ORDER BY tag, entry_id").all(),
+    counts: raw.query("SELECT tag, n FROM tag_counts WHERE tag IN ('r:irg-ws', 'x:irg-ws') ORDER BY tag").all(),
+    marks: (raw.query('SELECT id, marks FROM entries WHERE hidden_at IS NULL ORDER BY id').all() as { id: number; marks: string | null }[]),
+  })
+  const expected = snapshot()
+  expect(expected.counts).toEqual([{ tag: 'r:irg-ws', n: 4 }, { tag: 'x:irg-ws', n: 5 }])
+  expect(raw.query("SELECT tag FROM entry_tags WHERE entry_id = ? AND tag IN ('r:irg-ws', 'x:irg-ws')").all(last)).toEqual([])
+  expect(expected.marks.map(row => row.marks)).toEqual([
+    '["irg-ws"]',
+    '["unicode","zitools","yedict","glyphwiki","irg-ws"]',
+    '["irg-ws"]',
+    '["irg-ws"]',
+    null,
+    null,
+    null,
+    null,
+    null,
+  ])
+
+  raw.exec("DELETE FROM entry_tags WHERE tag IN ('r:irg-ws', 'x:irg-ws'); DELETE FROM tag_counts WHERE tag IN ('r:irg-ws', 'x:irg-ws')")
+  raw.exec("UPDATE entries SET marks = CASE id WHEN 2 THEN '[\"unicode\",\"zitools\",\"yedict\",\"glyphwiki\"]' ELSE NULL END")
+  raw.exec(migration('0072_irg_ws_mark.sql'))
+  expect(snapshot()).toEqual(expected)
+  // Re-running over existing tags stays idempotent with no duplicate r:/x: rows.
+  raw.exec(migration('0072_irg_ws_mark.sql'))
+  expect(snapshot()).toEqual(expected)
 })
 
 test('0007 gives each record the marked works it is in, as the app writes them', async () => {

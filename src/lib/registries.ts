@@ -55,7 +55,7 @@ export const REGISTRIES: readonly Registry[] = [
     page: code => /^MJ\d{6}$/.test(code) ? `https://moji.or.jp/mojikibansearch/info?${encodeURIComponent('MJ文字図形名')}=${code}` : null,
   },
   {
-    id: 'irg-ws', label: 'IRG Working Set', example: 'WS2024-00001',
+    id: 'irg-ws', label: 'IRG Working Set', mark: 'WS', example: 'WS2024-00001',
     names: code => Boolean(parseWorkingSetCode(code)),
     page: workingSetPage,
   },

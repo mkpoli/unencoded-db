@@ -188,7 +188,7 @@
           </div>
           {#if item.quote}<blockquote class="named-quote">{item.quote}</blockquote>{/if}
           {#if item.note}<p class="note">{item.note}</p>{/if}
-          <div class="row"><a class="button small" href={href(`/${recordCode(item.entry_id)}/sighting/new`)}>{t('entry.addSighting')}</a></div>
+          <div class="row"><a class="button small" href={href(`/${recordCode(item.entry_id)}/sighting/new?fulfills=${source.id}`)}>{t('entry.addSighting')}</a></div>
         </div>
       </article>
     {/each}

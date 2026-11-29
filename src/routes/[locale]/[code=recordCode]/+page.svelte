@@ -42,8 +42,9 @@
   import { COLLECTIONS, TAG_TYPES, implicationClosure, localized, tagLabels, tagLookup } from '$lib/tags'
   import { boxesOf, evidenceFile, pictureAlt } from '$lib/picture'
   import { CHECKS, IRG_REFERENCES, readiness } from '$lib/readiness'
+  import { buildIrgSubmission, formatIrgSubmissionJson, formatIrgSubmissionTsv } from '$lib/irg-submission'
   import { parseContexts, parseSightingTypes } from '$lib/scripts'
-  import { snippet } from '$lib/seo'
+  import { SITE_ORIGIN, snippet } from '$lib/seo'
   import { recordData } from '$lib/structured-data'
   import type { Sighting, StoredImage } from '$lib/server/entries'
   import { href, locale, media, t, day, yearName } from '$lib/t'
@@ -221,7 +222,40 @@
 
   let preparing = $state<Record<string, boolean>>({})
   let favError = $state('')
-  $effect(() => { void entry.id; favError = '' })
+  let irgCopied = $state(false)
+  let irgCopyTimer: ReturnType<typeof setTimeout> | undefined
+  $effect(() => {
+    void entry.id
+    favError = ''
+    irgCopied = false
+    clearTimeout(irgCopyTimer)
+    return () => clearTimeout(irgCopyTimer)
+  })
+  const irgSubmission = $derived(
+    entry.status !== 'encoded'
+      ? buildIrgSubmission(entry, claims, data.sightings, { recordUrl: `${SITE_ORIGIN}${href(`/${recordCode(entry.id)}`)}` })
+      : null,
+  )
+  async function copyIrgRow() {
+    if (!irgSubmission || typeof navigator === 'undefined' || !navigator.clipboard) return
+    const id = entry.id
+    try { await navigator.clipboard.writeText(formatIrgSubmissionTsv(irgSubmission, { includeHeader: false })) } catch { return }
+    if (entry.id !== id) return
+    irgCopied = true
+    clearTimeout(irgCopyTimer)
+    irgCopyTimer = setTimeout(() => { irgCopied = false }, 1500)
+  }
+  function downloadIrg(format: 'tsv' | 'json') {
+    if (!irgSubmission) return
+    const text = format === 'tsv' ? `\uFEFF${formatIrgSubmissionTsv(irgSubmission)}` : formatIrgSubmissionJson(irgSubmission)
+    const mime = format === 'tsv' ? 'text/tab-separated-values;charset=utf-8' : 'application/json;charset=utf-8'
+    const blob = new Blob([text], { type: mime })
+    const link = document.createElement('a')
+    link.href = URL.createObjectURL(blob)
+    link.download = `${recordCode(entry.id)}-irg.${format}`
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+  }
   async function download(sighting: Sighting, picture: StoredImage, position: number) {
     const key = `${sighting.id}:${position}`
     if (preparing[key]) return
@@ -369,10 +403,18 @@
     <h2>{t('ready.title')}</h2>
     <ul class="checks">{#each CHECKS as check}<li class:done={ready[check]}><span class="tick" aria-hidden="true">{ready[check] ? '✓' : '○'}</span>{t(`ready.${check}`)}</li>{/each}</ul>
     <p class="sites">{#each IRG_REFERENCES as ref (ref.id)}<a class="text-link small" href={ref.href} target="_blank" rel="noopener" title="{ref.doc} ({ref.date})">{t(ref.labelKey)} ↗</a>{/each}</p>
+    <div class="row ready-actions">
+      <button type="button" class="button small" onclick={copyIrgRow}>{irgCopied ? `✓ ${t('entry.copied')}` : t('ready.copyTsv')}</button>
+      <button type="button" class="button small" onclick={() => downloadIrg('tsv')}>{t('ready.downloadTsv')}</button>
+      <button type="button" class="button small" onclick={() => downloadIrg('json')}>{t('ready.downloadJson')}</button>
+    </div>
   </section>
   {/if}
   <section class="stack">
-    <div class="row"><h2>{t('entry.sightings')}</h2>{#if derivedCount > 0}<span class="badge">{t('entry.derivedCount', { derived: derivedCount, total: data.sightings.length })}</span>{/if}</div>
+    <div class="row sightings-head">
+      <div class="row"><h2>{t('entry.sightings')}</h2>{#if derivedCount > 0}<span class="badge">{t('entry.derivedCount', { derived: derivedCount, total: data.sightings.length })}</span>{/if}</div>
+      {#if !stemma && data.sightings.length >= 2}<a class="text-link small" href={href(`/${recordCode(entry.id)}/links`)}>{t('links.edit')}</a>{/if}
+    </div>
     {#if stemma}
       <div class="panel stemma-strip">
         <div class="row stemma-head">
@@ -380,7 +422,10 @@
             <h3>{t('stemma.title')}</h3>
             {#if stemma.unlinkedCount > 0}<span class="badge">{t('stemma.unlinked', { count: stemma.unlinkedCount })}</span>{/if}
           </div>
-          <a class="text-link small" href={href(`/${recordCode(entry.id)}/stemma`)}>{t('stemma.full')} →</a>
+          <div class="row stemma-actions">
+            <a class="text-link small" href={href(`/${recordCode(entry.id)}/links`)}>{t('links.edit')}</a>
+            <a class="text-link small" href={href(`/${recordCode(entry.id)}/stemma`)}>{t('stemma.full')} →</a>
+          </div>
         </div>
         <StemmaGraph graph={stemma} mode="strip" dates={data.dates} activeSightingId={activeSighting} />
       </div>
@@ -490,7 +535,8 @@
   .badge.earliest { background:var(--accent-light); color:var(--accent) }
   .badge.closeness { background:none; box-shadow:inset 0 0 0 1px var(--line) }
   .attribution { display:flex; flex-wrap:wrap; align-items:center; gap:6px }
+  .sightings-head { justify-content:space-between; align-items:baseline }
   .stemma-strip { display:flex; flex-direction:column; gap:10px; padding:14px 16px }
   .stemma-head { justify-content:space-between; align-items:baseline }
-  .stemma-meta { gap:8px }
+  .stemma-meta, .stemma-actions { gap:10px }
 </style>

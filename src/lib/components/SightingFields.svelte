@@ -12,6 +12,7 @@
   import { flip } from 'svelte/animate'
   import { CITE_KINDS, CITES_MAX, CLOSENESS, CONTEXTS, SIGHTING_TYPES, SOURCE_KINDS, STYLES, parseContexts, parseSightingTypes, type CiteKind } from '$lib/scripts'
   import { dateOrderWarnings } from '$lib/cites'
+  import { extractQuoteBookSuggestions, type CiteSuggestion } from '$lib/cite-suggestions'
   import { cleanLinkInput } from '$lib/link-input'
   import { fetchPost, postId, type PostInfo } from '$lib/source-url'
   import { westernDate } from '$lib/dates'
@@ -116,6 +117,35 @@
   $effect(() => {
     ondates?.({ report_date: reportDate || null, original_date: originalDate || null })
   })
+  const quoteSuggestions = $derived.by(() => {
+    const usedSlots = cites.filter(row => !blankCite(row)).length
+    const remaining = CITES_MAX - usedSlots
+    if (remaining <= 0) return []
+    const existingTitles = new Set(cites.map(row => row.title).filter(Boolean))
+    const existingSightings = new Set(
+      cites.map(row => Number(row.sighting.trim().replace(/^#/, ''))).filter(id => Number.isSafeInteger(id) && id > 0),
+    )
+    return extractQuoteBookSuggestions(
+      passages.map(row => row.text),
+      { selfTitle: title, existingTitles, existingSightings, siblings, limit: remaining },
+    )
+  })
+  function acceptQuoteSuggestion(suggestion: CiteSuggestion) {
+    const normalized = suggestion.title.normalize('NFC').replace(/\s+/gu, ' ').trim().toLowerCase()
+    if (cites.some(row => row.title.normalize('NFC').replace(/\s+/gu, ' ').trim().toLowerCase() === normalized)) return
+    if (suggestion.sibling && cites.some(row => row.sighting.trim().replace(/^#/, '') === String(suggestion.sibling!.id))) return
+    const emptyIndex = cites.findIndex(blankCite)
+    if (emptyIndex < 0 && cites.length >= CITES_MAX) return
+    const next = makeCite({
+      kind: 'quotes',
+      sighting: suggestion.sibling?.id ?? null,
+      title: suggestion.title,
+      quote: suggestion.quote,
+    })
+    if (emptyIndex >= 0) cites[emptyIndex] = next
+    else cites.push(next)
+    citesOpen = true
+  }
   const siblingById = $derived(new Map(siblings.map(item => [String(item.id), item])))
   const batchByRef = $derived(new Map(batchSiblings.map(item => [`@${item.place}`, item])))
   const dateWarnings = $derived.by(() => {
@@ -399,6 +429,20 @@
     <div class="field"><label for="{uid}-locator-{row.key}">{t('field.quoteLocator')}</label><input id="{uid}-locator-{row.key}" class="input" name="quote_locator" maxlength="300" bind:value={row.locator} /></div>
   {/each}
   <button type="button" class="button small" disabled={passages.length >= QUOTATIONS_MAX} onclick={() => passages.push(passage())}>{t('field.addQuote')}</button>
+  {#if quoteSuggestions.length}
+    <div class="quote-suggest" role="group" aria-label={t('field.citeSuggest')}>
+      <span class="hint">{t('field.citeSuggest')}</span>
+      <div class="sibling-picks">
+        {#each quoteSuggestions as item (item.key)}
+          <button type="button" class="sibling-chip" title={item.quote} aria-label="{t('field.citeSuggest')}: {item.title}" onclick={() => acceptQuoteSuggestion(item)}>
+            <span aria-hidden="true">+</span>
+            <span>{item.title}</span>
+            {#if item.sibling}<span class="muted">#{item.sibling.id}</span>{/if}
+          </button>
+        {/each}
+      </div>
+    </div>
+  {/if}
   <div class="field"><label for="{uid}-note">{t('field.note')}</label><textarea id="{uid}-note" class="input" name="note" rows="2" maxlength="5000">{values.note ?? ''}</textarea></div>
 </details>
 <details class="more" bind:open={citesOpen}>
@@ -583,6 +627,7 @@
   .kind-pill:has(input:checked) { border-color: var(--accent); background: var(--accent-light); color: var(--accent); font-weight: 500 }
   .kind-pill input { margin: 0; accent-color: var(--accent) }
   .sibling-picks { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px }
+  .quote-suggest { display: flex; flex-direction: column; gap: 4px }
   .sibling-chip { display: inline-flex; align-items: center; gap: 6px; min-block-size: max(30px, var(--target-size)); padding: 2px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface-sunken); font-size: 12.5px; cursor: pointer }
   .sibling-chip:hover { border-color: var(--line-strong) }
   .sibling-chip.picked { border-color: var(--accent); background: var(--accent-light); color: var(--accent) }

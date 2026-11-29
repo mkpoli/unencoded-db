@@ -12,6 +12,7 @@ import {
   getVisibleSource,
   history,
   linkSightings,
+  loadFulfillTarget,
   mergeEntry,
   moveSighting,
   preserveHiddenCites,
@@ -306,23 +307,31 @@ test('EXPLAIN QUERY PLAN verifies all new cite reads use indexes with no temp so
 
   await getEntry(traced, entry)
   await sourcePage(traced, stubSourceId)
+  const fulfillStart = plans.length
+  await loadFulfillTarget(traced, entry, stubSourceId)
+  const fulfillPlan = plans.slice(fulfillStart).map(p => p.detail.join('\n')).join('\n---\n')
+  expect(fulfillPlan).not.toMatch(/USE TEMP B-TREE FOR ORDER BY/)
+  expect(fulfillPlan).not.toMatch(/SCAN (?:sighting_cites|sc|sightings|s|t|sources|entries|e|c|ss|cs|ce)\b/)
+  expect(fulfillPlan).toContain('sightings_by_entry')
   await exportPage(traced, 0, 10)
   const citeReadPlans = plans.filter(p => p.sql.includes('sighting_cites'))
-  expect(citeReadPlans.length).toBeGreaterThanOrEqual(4)
+  expect(citeReadPlans.length).toBeGreaterThanOrEqual(5)
   const readPlans = citeReadPlans.map(p => p.detail.join('\n')).join('\n---\n')
   expect(readPlans).not.toMatch(/USE TEMP B-TREE FOR ORDER BY/)
   expect(readPlans).not.toMatch(/SCAN (?:sighting_cites|sc|sightings|s|t|sources|entries|e)\b/)
   expect(readPlans).toContain('sighting_cites_by_cited')
   expect(readPlans).toContain('sighting_cites_by_source')
+  expect(readPlans).toContain('sightings_by_entry')
 
   // Prove the index pins are load-bearing: dropping either index makes the pinned queries fail.
-  for (const idx of ['sighting_cites_by_cited', 'sighting_cites_by_source']) {
+  for (const idx of ['sighting_cites_by_cited', 'sighting_cites_by_source', 'sightings_by_entry']) {
     const broken = setup()
     const eid = await createEntry(broken.db, makeEntry(), makeSighting({ cites: [makeCite({ kind: 'quotes', title: '龍龕手鑑' })] }), [], who)
     const sid = (await getEntry(broken.db, eid))!.sightings[0].cites[0].source_id!
     broken.raw.exec(`DROP INDEX ${idx}`)
     if (idx === 'sighting_cites_by_cited') await expect(getEntry(broken.db, eid)).rejects.toThrow()
-    else await expect(sourcePage(broken.db, sid)).rejects.toThrow()
+    else if (idx === 'sighting_cites_by_source') await expect(sourcePage(broken.db, sid)).rejects.toThrow()
+    else await expect(loadFulfillTarget(broken.db, eid, sid)).rejects.toThrow()
   }
 })
 
@@ -387,4 +396,98 @@ test('createEntry resolves backward and forward intra-batch draft cites, updates
   const pairs = raw.query('SELECT citing_source_id, cited_source_id, records FROM source_citations ORDER BY citing_source_id, cited_source_id').all()
   expect(pairs).toContainEqual({ citing_source_id: s1.source_id!, cited_source_id: s2.source_id!, records: 1 })
   expect(pairs).toContainEqual({ citing_source_id: s3.source_id!, cited_source_id: s1.source_id!, records: 1 })
+})
+
+test('addSighting with fulfillSourceId atomically links all matching unseen stubs on the record, preserves snapshots, updates source_citations, and guards against cycles', async () => {
+  const { db, raw } = setup()
+  const entry = await createEntry(db, makeEntry(), makeSighting({
+    title: '康熙字典',
+    url: 'https://example.test/kx',
+    cites: [makeCite({ kind: 'quotes', title: '龍龕手鑑', report_date: '997', quote: '《龍龕》音某' })],
+  }), [], who)
+  const citer1 = (await getEntry(db, entry))!.sightings[0].id
+  const stubSourceId = (await getSighting(db, citer1))!.cites[0].source_id!
+  const citer2 = (await addSighting(db, entry, makeSighting({
+    title: '中華字海',
+    url: 'https://example.test/zzh',
+    cites: [makeCite({ kind: 'quotes', title: '龍龕手鑑', report_date: '997', quote: '引《龍龕》' })],
+  }), [], who))!
+
+  // Another record citing the same unseen stub must NOT be silently mutated.
+  const otherEntry = await createEntry(db, makeEntry('⿱山東'), makeSighting({
+    title: '漢語大字典',
+    url: 'https://example.test/hydzd',
+    cites: [makeCite({ kind: 'quotes', title: '龍龕手鑑', report_date: '997' })],
+  }), [], who)
+  const otherCiter = (await getEntry(db, otherEntry))!.sightings[0].id
+
+  const target = await loadFulfillTarget(db, entry, stubSourceId)
+  expect(target).not.toBeNull()
+  expect(target!.source.title).toBe('龍龕手鑑')
+  expect(target!.source.report_date).toBe('997')
+  expect(target!.citers.map(c => c.sighting_id)).toEqual([citer1, citer2])
+  expect(target!.citers.map(c => c.quote)).toEqual(['《龍龕》音某', '引《龍龕》'])
+
+  // Direct 2-cycle rejected before inserting anything.
+  await expect(addSighting(db, entry, makeSighting({
+    title: '龍龕手鑑',
+    url: 'https://example.test/lk-scan',
+    cites: [makeCite({ kind: 'quotes', sighting: citer1 })],
+  }), [], who, { fulfillSourceId: stubSourceId })).rejects.toThrow(CiteValidationError)
+  expect((await getEntry(db, entry))!.sightings).toHaveLength(2)
+
+  // Indirect 3-cycle (citer1 -> new witness -> bridge -> citer1) also rejected.
+  const bridge = (await addSighting(db, entry, makeSighting({
+    title: '玉篇',
+    url: 'https://example.test/yp-bridge',
+    cites: [makeCite({ kind: 'quotes', sighting: citer1 })],
+  }), [], who))!
+  await expect(addSighting(db, entry, makeSighting({
+    title: '龍龕手鑑',
+    url: 'https://example.test/lk-scan',
+    cites: [makeCite({ kind: 'quotes', sighting: bridge })],
+  }), [], who, { fulfillSourceId: stubSourceId })).rejects.toThrow(CiteValidationError)
+  expect((await getEntry(db, entry))!.sightings).toHaveLength(3)
+
+  // Fulfill with a witness whose own source row differs (added URL) — attested source_id stays on the cite,
+  // while source_citations updates to the new witness's source_id!
+  const witnessId = (await addSighting(db, entry, makeSighting({
+    title: '龍龕手鑑',
+    report_date: '997',
+    url: 'https://example.test/lk-scan',
+    place: '卷一',
+  }), [], who, { fulfillSourceId: stubSourceId }))!
+  const witness = (await getSighting(db, witnessId))!
+  expect(witness.source_id).not.toBe(stubSourceId)
+
+  // Both citers in this entry upgraded atomically, keeping attested source_id + quote.
+  const after1 = (await getSighting(db, citer1))!
+  const after2 = (await getSighting(db, citer2))!
+  expect(after1.rev).toBe(2)
+  expect(after2.rev).toBe(2)
+  expect(after1.cites[0]).toMatchObject({ status: 'witness', sighting: witnessId, source_id: stubSourceId, quote: '《龍龕》音某' })
+  expect(after2.cites[0]).toMatchObject({ status: 'witness', sighting: witnessId, source_id: stubSourceId, quote: '引《龍龕》' })
+
+  // Citer in otherEntry remained untouched as unseen stub.
+  const otherAfter = (await getSighting(db, otherCiter))!
+  expect(otherAfter.cites[0]).toMatchObject({ status: 'unseen', sighting: null, source_id: stubSourceId })
+  expect(await loadFulfillTarget(db, entry, stubSourceId)).toBeNull()
+  expect((await sourcePage(db, stubSourceId))!.namedIn.map(item => item.entry_id)).toEqual([otherEntry])
+
+  // Revision snapshots for citer1 and citer2 record the real integer witnessId.
+  const revs = (await history(db, entry)).filter(row => row.kind === 'sighting_edit')
+  expect(revs).toHaveLength(2)
+  for (const rev of revs) {
+    const snap = sightingSnapshot(rev.snapshot)!
+    expect(snap.cites?.[0]?.sighting).toBe(witnessId)
+    expect(snap.cites?.[0]?.title).toBe('龍龕手鑑')
+  }
+
+  // source_citations migrated from stubSourceId to witness.source_id for this entry's citers.
+  const pairs = raw.query('SELECT citing_source_id, cited_source_id, records FROM source_citations ORDER BY citing_source_id, cited_source_id').all() as { citing_source_id: number; cited_source_id: number; records: number }[]
+  expect(pairs).toContainEqual({ citing_source_id: after1.source_id!, cited_source_id: witness.source_id!, records: 1 })
+  expect(pairs).toContainEqual({ citing_source_id: after2.source_id!, cited_source_id: witness.source_id!, records: 1 })
+  expect(pairs.find(pair => pair.citing_source_id === after1.source_id! && pair.cited_source_id === stubSourceId)).toBeUndefined()
+  // Other entry's unseen cite still counts against stubSourceId.
+  expect(pairs).toContainEqual({ citing_source_id: otherAfter.source_id!, cited_source_id: stubSourceId, records: 1 })
 })
