@@ -42,8 +42,9 @@
   import { COLLECTIONS, TAG_TYPES, implicationClosure, localized, tagLabels, tagLookup } from '$lib/tags'
   import { boxesOf, evidenceFile, pictureAlt } from '$lib/picture'
   import { CHECKS, IRG_REFERENCES, readiness } from '$lib/readiness'
+  import { buildIrgSubmission, formatIrgSubmissionJson, formatIrgSubmissionTsv } from '$lib/irg-submission'
   import { parseContexts, parseSightingTypes } from '$lib/scripts'
-  import { snippet } from '$lib/seo'
+  import { SITE_ORIGIN, snippet } from '$lib/seo'
   import { recordData } from '$lib/structured-data'
   import type { Sighting, StoredImage } from '$lib/server/entries'
   import { href, locale, media, t, day, yearName } from '$lib/t'
@@ -221,7 +222,32 @@
 
   let preparing = $state<Record<string, boolean>>({})
   let favError = $state('')
-  $effect(() => { void entry.id; favError = '' })
+  let irgCopied = $state(false)
+  let irgCopyTimer: ReturnType<typeof setTimeout> | undefined
+  $effect(() => { void entry.id; favError = ''; irgCopied = false; clearTimeout(irgCopyTimer) })
+  const irgSubmission = $derived(
+    entry.status !== 'encoded'
+      ? buildIrgSubmission(entry, claims, data.sightings, { recordUrl: `${SITE_ORIGIN}${href(`/${recordCode(entry.id)}`)}` })
+      : null,
+  )
+  async function copyIrgRow() {
+    if (!irgSubmission) return
+    try { await navigator.clipboard.writeText(formatIrgSubmissionTsv(irgSubmission)) } catch { return }
+    irgCopied = true
+    clearTimeout(irgCopyTimer)
+    irgCopyTimer = setTimeout(() => { irgCopied = false }, 1500)
+  }
+  function downloadIrg(format: 'tsv' | 'json') {
+    if (!irgSubmission) return
+    const text = format === 'tsv' ? formatIrgSubmissionTsv(irgSubmission) : formatIrgSubmissionJson(irgSubmission)
+    const mime = format === 'tsv' ? 'text/tab-separated-values;charset=utf-8' : 'application/json;charset=utf-8'
+    const blob = new Blob([text], { type: mime })
+    const link = document.createElement('a')
+    link.href = URL.createObjectURL(blob)
+    link.download = `${recordCode(entry.id)}-irg.${format}`
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+  }
   async function download(sighting: Sighting, picture: StoredImage, position: number) {
     const key = `${sighting.id}:${position}`
     if (preparing[key]) return
@@ -369,6 +395,11 @@
     <h2>{t('ready.title')}</h2>
     <ul class="checks">{#each CHECKS as check}<li class:done={ready[check]}><span class="tick" aria-hidden="true">{ready[check] ? '✓' : '○'}</span>{t(`ready.${check}`)}</li>{/each}</ul>
     <p class="sites">{#each IRG_REFERENCES as ref (ref.id)}<a class="text-link small" href={ref.href} target="_blank" rel="noopener" title="{ref.doc} ({ref.date})">{t(ref.labelKey)} ↗</a>{/each}</p>
+    <div class="row ready-actions">
+      <button type="button" class="button small" onclick={copyIrgRow}>{irgCopied ? `✓ ${t('entry.copied')}` : t('ready.copyTsv')}</button>
+      <button type="button" class="button small" onclick={() => downloadIrg('tsv')}>{t('ready.downloadTsv')}</button>
+      <button type="button" class="button small" onclick={() => downloadIrg('json')}>{t('ready.downloadJson')}</button>
+    </div>
   </section>
   {/if}
   <section class="stack">
