@@ -13,6 +13,7 @@ import * as tagsApi from './api/tags/+server'
 import { tagList } from '$lib/server/tags'
 import { load as radicalsLoad } from './[locale]/radicals/+page.server'
 import { load as chronologyLoad } from './[locale]/chronology/+page.server'
+import { load as mapLoad } from './[locale]/map/+page.server'
 
 const png = new Uint8Array([137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,10,0,0,0,10,8,6,0,0,0,0,0,0,0])
 
@@ -423,4 +424,25 @@ test('a record without IDS stores and serves a validated hand-drawn glyph on bro
 
   const listed = await browseLoad({ url: new URL('https://example.test/en'), locals: { glyphStyle: 'sans' }, platform: { env: { DB: db } } } as any) as any
   expect(listed.tiles[0]).toMatchObject({ id: 1, ids: null, glyph: path })
+})
+
+test('located sightings appear on /map while unlocated records stay off', async () => {
+  const { db } = openTestDb()
+  const submit = (fields: Record<string, string>) => {
+    const form = new FormData()
+    for (const [k, v] of Object.entries(fields)) form.set(k, v)
+    return createActions.default({
+      request: { formData: async () => form }, url: new URL('https://example.test/en'),
+      params: { locale: 'en' }, locals: {}, platform: { env: { DB: db, MEDIA: {} } },
+      cookies: { set() {} }, getClientAddress: () => '127.0.0.1',
+    } as any)
+  }
+  await expect(submit({ place: 'Shop sign', url: 'https://example.test/shantou', location: '汕頭', lat: '23.3541', lng: '116.682' })).rejects.toMatchObject({ status: 303 })
+  await expect(submit({ place: 'Unlocated book', url: 'https://example.test/book' })).rejects.toMatchObject({ status: 303 })
+
+  const mapped = await mapLoad({ url: new URL('https://example.test/en/map'), locals: { glyphStyle: 'sans' }, platform: { env: { DB: db } } } as any) as any
+  expect(mapped.located).toBe(1)
+  expect(mapped.unlocated).toBe(1)
+  expect(mapped.items).toHaveLength(1)
+  expect(mapped.items[0]).toMatchObject({ location: '汕頭', lat: 23.3541, lng: 116.682, tile: { id: 1 } })
 })
