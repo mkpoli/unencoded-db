@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { newClaim, readClaims, type Claim } from '$lib/claims'
-import { analyze, composeValue, parseComposition, partKey, partRoleRowsOf } from '$lib/composition'
+import { analyze, composeValue, parseComposition, partKey, partRoleRowsOf, partRoleTones, roleTone } from '$lib/composition'
 import { createEntry, editEntry, mergeEntry, setHidden, type EntryFields, type SightingFields } from './entries'
 import { listParts, parsePartCursor, partCountsByKeysStatement, partCountsStatement, partEntries, partEntriesStatement, partFunctionCountsStatement, partFunctionSuggestionsStatement, partSuggestions, partSummary, radicalRecordCountStatement, relatedPartsStatement } from './parts'
 import { openTestDb } from './testdb'
@@ -55,6 +55,26 @@ describe('part functions', () => {
       roles: ['semantic', 'phonetic'],
       formation: null,
     })
+
+    // Role tones align to top-level IDS parts (including compound parts, reordered lists, and custom roles).
+    expect(roleTone('semantic')).toBe('semantic')
+    expect(roleTone('借形')).toBe('custom')
+    expect(roleTone('')).toBeNull()
+    expect(partRoleTones('⿰亻汝', analysis)).toEqual(['semantic', 'phonetic'])
+    expect(partRoleTones('⿰氵⿱艹男', analyze('⿰氵⿱艹男', {
+      ids: '⿰氵⿱艹男',
+      parts: ['⿱艹男', '氵'],
+      roles: ['phonetic', 'semantic'],
+      formation: null,
+    }))).toEqual(['semantic', 'phonetic'])
+    // Duplicated parts in a reordered list consume each entry once without reusing the first role.
+    expect(partRoleTones('⿰木木', analyze('⿰木木', {
+      ids: '⿰木木',
+      parts: ['extra', '木', '木'],
+      roles: ['', 'semantic', 'phonetic'],
+      formation: null,
+    }))).toEqual(['semantic', 'phonetic'])
+    expect(partRoleTones('⿰亻汝', analyze('⿰亻汝', null))).toBeNull()
   })
 
   test('create, edit, hide, and merge keep entry_part_roles, part_function_counts, and part_counts in sync', async () => {

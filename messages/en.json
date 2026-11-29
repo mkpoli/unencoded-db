@@ -554,6 +554,7 @@
   "about.source.babelstone": "BabelStone IDS (Andrew West, file date 27 June 2025), through ids-input. The check of a description against encoded characters. It compares exact text, so a match is only a hint.",
   "about.source.ids": "IDS Workshop and ids-input (mkpoli). The IDS editor on this site.",
   "field.formation": "Formation",
+  "entry.colorRoles": "Color parts",
   "field.notSet": "Not set",
   "form.edit": "Edit",
   "field.formationOverride": "Custom formation",

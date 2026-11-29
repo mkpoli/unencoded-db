@@ -554,6 +554,7 @@
   "about.source.babelstone": "BabelStone IDS（Andrew West，文件日期为2025年6月27日），通过ids-input使用。用于将描述与已编码字符比较；比较的是完全相同的文本，因此匹配仅供参考。",
   "about.source.ids": "IDS Workshop和ids-input（mkpoli）。本站使用的IDS编辑器。",
   "field.formation": "构字方式",
+  "entry.colorRoles": "部件分色",
   "field.notSet": "未设置",
   "form.edit": "编辑",
   "field.formationOverride": "自定义构字方式",

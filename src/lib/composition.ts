@@ -7,8 +7,8 @@ import { isNode, parse, write, type IdsPart } from 'ids-input'
 import { IDS_LENGTH_MAX, splitIds } from './ids'
 import { radicalEquivalent } from './radicals'
 
-import { FORMATIONS, FORMATION_MAX, ROLES, ROLE_MAX, type Formation, type Role } from './composition-labels'
-export { FORMATIONS, FORMATION_MAX, ROLES, ROLE_MAX, type Formation, type Role }
+import { FORMATIONS, FORMATION_MAX, ROLES, ROLE_MAX, roleTone, type Formation, type Role, type RoleTone } from './composition-labels'
+export { FORMATIONS, FORMATION_MAX, ROLES, ROLE_MAX, roleTone, type Formation, type Role, type RoleTone }
 
 export const PARTS_MAX = 8
 export const PART_MAX = 200
@@ -178,4 +178,36 @@ export function partRoleRowsOf(ids: string | null | undefined, composition: Comp
     out.push({ part: key, role: row.role, func: row.func })
   }
   return out
+}
+
+/**
+ * Role color tones aligned to the top-level children of `ids` (for coloring a layered glyph SVG),
+ * or null when no top-level part of `ids` carries a role in `analysis`.
+ */
+export function partRoleTones(ids: string | null | undefined, analysis: Analysis | null): (RoleTone | null)[] | null {
+  if (!analysis?.tagged) return null
+  const sequence = splitIds(ids)[0]
+  if (!sequence || analysis.ids !== sequence) return null
+  const parsed = parse(sequence, { open: true })
+  if (parsed.problem || parsed.tree === undefined) return null
+  let tree = parsed.tree
+  while (isNode(tree) && tree.parts.length === 1) tree = tree.parts[0] ?? null
+  if (!isNode(tree) || tree.parts.length < 2 || !complete(tree)) return null
+  const parsedKeys = tree.parts.map(part => partKey(write(part)))
+  let tones: (RoleTone | null)[]
+  if (
+    analysis.parts.length === parsedKeys.length
+    && analysis.parts.every((row, index) => partKey(row.part) === parsedKeys[index])
+  ) {
+    tones = analysis.parts.map(row => roleTone(row.role))
+  } else {
+    const used = new Set<number>()
+    tones = parsedKeys.map(key => {
+      const match = analysis.parts.findIndex((row, index) => !used.has(index) && row.role && partKey(row.part) === key)
+      if (match < 0) return null
+      used.add(match)
+      return roleTone(analysis.parts[match].role)
+    })
+  }
+  return tones.some(Boolean) ? tones : null
 }

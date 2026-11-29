@@ -554,6 +554,7 @@
   "about.source.babelstone": "BabelStone IDS（Andrew West、ファイル日付：2025年6月27日）。ids-inputを通じて、構成記述と収録済み文字の照合に使用しています。文字列の完全一致による照合のため、結果は参考情報です。",
   "about.source.ids": "IDS Workshopとids-input（mkpoli）。このサイトのIDSエディター。",
   "field.formation": "造字法",
+  "entry.colorRoles": "部品色分け",
   "field.notSet": "未設定",
   "form.edit": "編集",
   "field.formationOverride": "造字法を指定",

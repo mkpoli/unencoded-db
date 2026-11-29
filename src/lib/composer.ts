@@ -23,7 +23,7 @@ export const isComposerVersion = (version: string) => KNOWN_VERSIONS.has(version
 // The code draws the glyph too, so an engine of another han-compose commit gives its drawings a new
 // address even when the export stays the same.
 export const composerRevision = gitHead.slice(0, 12)
-export const composerDrawing = (style: GlyphStyle, adjusted = false) => `${VERSIONS[style]}-${composerRevision}${style === 'sans' && adjusted ? '-width1' : ''}`
+export const composerDrawing = (style: GlyphStyle, adjusted = false, parts = false) => `${VERSIONS[style]}-${composerRevision}${style === 'sans' && adjusted ? '-width1' : ''}${parts ? '-parts' : ''}`
 export const composerUrl = (style: GlyphStyle) => `${COMPOSER_ORIGIN}/${VERSIONS[style]}`
 export const composerUpstreamUrl = (version: string, file: string) => `${COMPOSER_ORIGIN}/${version}/${file}`
 /** Same-origin path for browser-side composer requests, backed by R2 and edge caching. */
