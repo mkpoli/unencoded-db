@@ -1,6 +1,9 @@
 -- Count every listed record in or out of IRG Working Set (`r:irg-ws` / `x:irg-ws`) and append
 -- `irg-ws` to `entries.marks` for records carrying a canonical `WS(2015|2017|2021|2024)-NNNNN`
 -- serial (00001..99999), matching `parseWorkingSetCode` in `src/lib/irg-ws.ts`.
+DELETE FROM entry_tags WHERE tag IN ('r:irg-ws', 'x:irg-ws');
+DELETE FROM tag_counts WHERE tag IN ('r:irg-ws', 'x:irg-ws');
+
 INSERT OR IGNORE INTO entry_tags(tag, entry_id)
 SELECT CASE WHEN EXISTS (
   SELECT 1 FROM claims k

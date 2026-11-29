@@ -234,9 +234,10 @@ test('0071 backfills irg-ws tags, counts, and entries.marks matching the app', a
     [['irg-ws', 'WS2024-00001']],
     [['unicode', 'U+30000'], ['irg-ws', 'WS2015-00010']],
     [['irg-ws', 'WS2017-99999']],
-    [['irg-ws', 'WS2021-00042']],
+    [['irg-ws', 'pending'], ['irg-ws', 'WS2021-00042']],
     [['irg-ws', 'WS2024-00000']],
     [['irg-ws', 'WS2024-1']],
+    [['irg-ws', 'ws2024-00001']],
     [['irg-ws', 'WS2019-00001']],
     [['irg-ws', 'pending']],
     [['irg-ws', 'WS2024-00009']],
@@ -251,7 +252,8 @@ test('0071 backfills irg-ws tags, counts, and entries.marks matching the app', a
     marks: (raw.query('SELECT id, marks FROM entries WHERE hidden_at IS NULL ORDER BY id').all() as { id: number; marks: string | null }[]),
   })
   const expected = snapshot()
-  expect(expected.counts).toEqual([{ tag: 'r:irg-ws', n: 4 }, { tag: 'x:irg-ws', n: 4 }])
+  expect(expected.counts).toEqual([{ tag: 'r:irg-ws', n: 4 }, { tag: 'x:irg-ws', n: 5 }])
+  expect(raw.query("SELECT tag FROM entry_tags WHERE entry_id = ? AND tag IN ('r:irg-ws', 'x:irg-ws')").all(last)).toEqual([])
   expect(expected.marks.map(row => row.marks)).toEqual([
     '["irg-ws"]',
     '["unicode","zitools","yedict","glyphwiki","irg-ws"]',
@@ -261,10 +263,14 @@ test('0071 backfills irg-ws tags, counts, and entries.marks matching the app', a
     null,
     null,
     null,
+    null,
   ])
 
   raw.exec("DELETE FROM entry_tags WHERE tag IN ('r:irg-ws', 'x:irg-ws'); DELETE FROM tag_counts WHERE tag IN ('r:irg-ws', 'x:irg-ws')")
   raw.exec("UPDATE entries SET marks = CASE id WHEN 2 THEN '[\"unicode\",\"zitools\",\"yedict\",\"glyphwiki\"]' ELSE NULL END")
+  raw.exec(migration('0071_irg_ws_mark.sql'))
+  expect(snapshot()).toEqual(expected)
+  // Re-running over existing tags stays idempotent with no duplicate r:/x: rows.
   raw.exec(migration('0071_irg_ws_mark.sql'))
   expect(snapshot()).toEqual(expected)
 })
