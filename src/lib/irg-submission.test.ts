@@ -104,4 +104,12 @@ test('sanitizeTsvCell flattens tabs/newlines and neutralizes spreadsheet formula
   expect(sanitizeTsvCell('-cmd')).toBe(`'-cmd`)
   expect(sanitizeTsvCell('@SUM(A1)')).toBe(`'@SUM(A1)`)
   expect(sanitizeTsvCell('a\tb\nc\rd')).toBe('a b c d')
+
+  const quotedRow = buildIrgSubmission(
+    { id: 9, ids: '⿰口一', radical: null, strokes: null },
+    [newClaim('ids', '⿰口一'), newClaim('meaning', '"place name"')],
+    [],
+  )
+  const cols = formatIrgSubmissionTsv(quotedRow, { includeHeader: false }).split('\t')
+  expect(cols[6]).toBe('"""place name"""')
 })

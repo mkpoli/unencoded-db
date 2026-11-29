@@ -167,6 +167,10 @@ export function sanitizeTsvCell(value: string): string {
   return /^[=+\-@]/.test(flat) ? `'${flat}` : flat
 }
 
+function quoteTsvField(value: string): string {
+  return value.startsWith('"') ? `"${value.replace(/"/g, '""')}"` : value
+}
+
 /** Formats an IRG submission row as TSV (with or without the column header row). */
 export function formatIrgSubmissionTsv(row: IrgSubmissionRow, options: { includeHeader?: boolean } = {}): string {
   const includeHeader = options.includeHeader ?? true
@@ -188,7 +192,7 @@ export function formatIrgSubmissionTsv(row: IrgSubmissionRow, options: { include
     `${row.readiness.passed}/${row.readiness.total}`,
     row.recordUrl ?? '',
   ].map(sanitizeTsvCell)
-  const dataLine = cells.join('\t')
+  const dataLine = cells.map(quoteTsvField).join('\t')
   return includeHeader ? `${IRG_SUBMISSION_COLUMNS.join('\t')}\n${dataLine}\n` : dataLine
 }
 
