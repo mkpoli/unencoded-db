@@ -35,6 +35,9 @@ async function undrawable(event: RequestEvent) {
 // answers 503, which is never remembered, so the next request draws.
 export const GET: RequestHandler = async (event) => {
   const raw = event.url.searchParams.get('ids') ?? '', given = event.url.searchParams.get('layout') ?? ''
+  const rawParts = event.url.searchParams.get('parts')
+  if (rawParts !== null && rawParts !== '1') return new Response(null, { status: 404 })
+  const parts = rawParts === '1'
   const asked = event.url.searchParams.get('style'), style = glyphStyleOf(asked)
   if (asked !== null && asked !== style) return new Response(null, { status: 404 })
   const ids = cleanIds(raw)
@@ -43,7 +46,7 @@ export const GET: RequestHandler = async (event) => {
   if (given && !layout) return new Response(null, { status: 404 })
   // The address names the export and the composer, and the answer is cached for a year: a drawing
   // made by another of either must not answer for this one.
-  if (event.url.searchParams.get('v') !== composerDrawing(style, Boolean(layout))) return new Response(null, { status: 404 })
+  if (event.url.searchParams.get('v') !== composerDrawing(style, Boolean(layout) || parts, parts)) return new Response(null, { status: 404 })
   const bindings = env(event)
   // Match the layout of this face on a visible claim. An empty face map can explicitly
   // override a legacy shared layout, so test for its presence before looking at the shared map.
@@ -61,7 +64,7 @@ export const GET: RequestHandler = async (event) => {
   if (!visible) return new Response(null, { status: 404 })
   let path
   try {
-    path = await drawGlyph(bindings.MEDIA, { ids, layout }, { assets: bindings.ASSETS, origin: event.url.origin, style })
+    path = await drawGlyph(bindings.MEDIA, { ids, layout, parts }, { assets: bindings.ASSETS, origin: event.url.origin, style })
   } catch (error) {
     if (error instanceof UndrawableError) return undrawable(event)
     return new Response(null, { status: 503, headers: { 'cache-control': 'no-store' } })

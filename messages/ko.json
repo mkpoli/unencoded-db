@@ -570,6 +570,7 @@
   "about.source.babelstone": "BabelStone IDS (Andrew West, 파일 날짜: 2025년 6월 27일), ids-input을 통해 사용. 구성 설명과 등재된 문자를 대조합니다. 텍스트를 그대로 비교하므로 일치 여부는 참고 사항입니다.",
   "about.source.ids": "IDS Workshop 및 ids-input (mkpoli). 이 사이트의 IDS 편집기입니다.",
   "field.formation": "조자법",
+  "entry.colorRoles": "부품 색 구분",
   "field.notSet": "설정 안 됨",
   "form.edit": "편집",
   "field.formationOverride": "조자법 직접 입력",

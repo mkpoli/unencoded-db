@@ -570,6 +570,7 @@
   "about.source.babelstone": "BabelStone IDS (Andrew West, tệp ngày 27 tháng 6 năm 2025), thông qua ids-input. Nguồn đối chiếu mô tả với chữ đã mã hóa. Việc đối chiếu dựa trên văn bản khớp chính xác, nên kết quả chỉ mang tính gợi ý.",
   "about.source.ids": "IDS Workshop và ids-input (mkpoli). Trình soạn IDS trên trang này.",
   "field.formation": "Cách cấu tạo",
+  "entry.colorRoles": "Tô màu bộ phận",
   "field.notSet": "Chưa đặt",
   "form.edit": "Sửa",
   "field.formationOverride": "Cách cấu tạo tùy chỉnh",

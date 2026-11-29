@@ -117,7 +117,7 @@ declare module 'ids-input/document' {
   /** How a document is drawn over a composer's drawing; the composer's document view takes these two. */
   export type Renderer = { layerFrames: (...given: never[]) => unknown; renderScopes: (...given: never[]) => unknown }
   export function documentRenderer(stroke?: number[] | null): Renderer
-  export function scopesMarkup(drawing: ScopeTree, options?: { ink?: string; idPrefix?: string; emoji?: unknown[] | null; cut?: string | null; cutLeaf?: number | null }): { defs: string; body: string }
+  export function scopesMarkup(drawing: ScopeTree, options?: { ink?: string; idPrefix?: string; emoji?: unknown[] | null; cut?: string | null; cutLeaf?: number | null; layers?: boolean }): { defs: string; body: string }
 }
 
 declare module 'han-compose' {

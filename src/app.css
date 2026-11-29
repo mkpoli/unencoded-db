@@ -72,6 +72,25 @@
   --tag-meta-ink: light-dark(#872748, #f48eae);
   --tag-meta-bg: light-dark(#fdebf1, #381825);
   --tag-meta-line: light-dark(#eab5c6, #6b2f45);
+  /* Component role colors: Okabe-Ito-inspired blue/orange pair for semantic vs phonetic. */
+  --role-semantic-ink: light-dark(#1554a6, #78b7ff);
+  --role-semantic-bg: light-dark(#e8f2ff, #16283e);
+  --role-semantic-line: light-dark(#9fc4f0, #2c517c);
+  --role-phonetic-ink: light-dark(#b4480c, #ffa05c);
+  --role-phonetic-bg: light-dark(#fff0e3, #3a2210);
+  --role-phonetic-line: light-dark(#edb98f, #73441f);
+  --role-symbol-ink: light-dark(#6734a3, #c79bff);
+  --role-symbol-bg: light-dark(#f3ecff, #271b3b);
+  --role-symbol-line: light-dark(#cbb4f0, #513878);
+  --role-initial-ink: light-dark(#0e636b, #5fd0da);
+  --role-initial-bg: light-dark(#e6f6f7, #112d31);
+  --role-initial-line: light-dark(#9ad3d8, #245b62);
+  --role-final-ink: light-dark(#19663d, #73d39a);
+  --role-final-bg: light-dark(#e9f8ee, #142f20);
+  --role-final-line: light-dark(#a4dbb8, #285b3f);
+  --role-custom-ink: light-dark(#99284f, #f48eae);
+  --role-custom-bg: light-dark(#fdebf1, #381825);
+  --role-custom-line: light-dark(#eab5c6, #6b2f45);
   --page-gutter: clamp(1rem, 5vi - .65rem, 3.5rem);
   --target-size: 24px;
   --tile-size: 145px;

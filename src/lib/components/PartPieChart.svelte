@@ -3,7 +3,7 @@
   // Clicking any slice or legend row filters `/part/<part>` to that function; clicking the active
   // one clears the filter. Both the SVG and the legend carry full accessible labels and contrast.
   import type { FunctionSlice } from '$lib/server/parts'
-  import { roleLabel } from '$lib/composition-labels'
+  import { roleLabel, ROLES } from '$lib/composition-labels'
   import { locale, t } from '$lib/t'
 
   let {
@@ -24,15 +24,17 @@
   const at = locale()
 
   // High-contrast light/dark adaptive slice palette matching the site's semantic color families.
-  const PALETTE = [
-    'var(--slice-1)',
-    'var(--slice-2)',
-    'var(--slice-3)',
-    'var(--slice-4)',
-    'var(--slice-5)',
-    'var(--slice-6)',
-    'var(--slice-7)',
-  ] as const
+  // Each entry optionally names the standard role whose hue it shares so custom slices skip hues
+  // already claimed by a role slice in the same chart.
+  const PALETTE: readonly { color: string; role?: string }[] = [
+    { color: 'var(--slice-1)' },
+    { color: 'var(--slice-2)', role: 'phonetic' },
+    { color: 'var(--slice-3)', role: 'semantic' },
+    { color: 'var(--slice-4)', role: 'final' },
+    { color: 'var(--slice-5)' },
+    { color: 'var(--slice-6)', role: 'initial' },
+    { color: 'var(--slice-7)', role: 'symbol' },
+  ]
   const UNLABELED_COLOR = 'var(--slice-muted)'
 
   const RADIUS = 62
@@ -70,6 +72,9 @@
   const segments = $derived.by((): Segment[] => {
     const sum = sliceSum
     if (!sum) return []
+    const claimedRoles = new Set(slices.map(item => item.func).filter(func => (ROLES as readonly string[]).includes(func)))
+    const freePalette = PALETTE.filter(entry => !entry.role || !claimedRoles.has(entry.role)).map(entry => entry.color)
+    const customPalette = freePalette.length ? freePalette : PALETTE.map(entry => entry.color)
     let cursor = -Math.PI / 2
     let colorIndex = 0
     return slices.map(item => {
@@ -78,7 +83,12 @@
       const end = cursor + share * Math.PI * 2
       cursor = end
       const unlabeled = item.func === ''
-      const color = unlabeled ? UNLABELED_COLOR : PALETTE[colorIndex++ % PALETTE.length]
+      const standardRole = claimedRoles.has(item.func)
+      const color = unlabeled
+        ? UNLABELED_COLOR
+        : standardRole
+          ? `var(--role-${item.func}-ink)`
+          : customPalette[colorIndex++ % customPalette.length]
       const label = unlabeled ? t('part.unlabeled') : roleLabel(at, item.func)
       const active = selected === item.func
       return {

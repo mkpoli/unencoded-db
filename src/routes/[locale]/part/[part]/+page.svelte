@@ -3,7 +3,7 @@
   import PartPieChart from '$lib/components/PartPieChart.svelte'
   import Tile from '$lib/components/Tile.svelte'
   import { browseHref } from '$lib/browse-params'
-  import { roleLabel } from '$lib/composition-labels'
+  import { roleLabel, roleTone } from '$lib/composition-labels'
   import { partData } from '$lib/structured-data'
   import { href, locale, t } from '$lib/t'
 
@@ -97,7 +97,7 @@
           <li class="item">
             <Tile tile={item.tile} glyph={data.glyphs[item.tile.id] ?? null} />
             <div class="part-meta">
-              {#if item.role}<span class="role-tag">{roleLabel(at, item.role)}</span>{/if}
+              {#if item.role}<span class="role-tag" data-role={roleTone(item.role) ?? undefined}>{roleLabel(at, item.role)}</span>{/if}
               {#if item.func}<span class="func-tag">{item.func}</span>{/if}
             </div>
           </li>
@@ -138,7 +138,13 @@
   .item { display: flex; flex-direction: column; gap: 5px; min-width: 0 }
   .part-meta { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0 }
   .role-tag, .func-tag { max-width: 100%; padding: 1px 6px; border-radius: 4px; font-size: 11px; line-height: 1.5; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
-  .role-tag { background: var(--surface-sunken); color: var(--muted) }
+  .role-tag { background: var(--role-bg, var(--surface-sunken)); color: var(--role-ink, var(--muted)) }
+  .role-tag[data-role="semantic"] { --role-ink: var(--role-semantic-ink); --role-bg: var(--role-semantic-bg) }
+  .role-tag[data-role="phonetic"] { --role-ink: var(--role-phonetic-ink); --role-bg: var(--role-phonetic-bg) }
+  .role-tag[data-role="symbol"] { --role-ink: var(--role-symbol-ink); --role-bg: var(--role-symbol-bg) }
+  .role-tag[data-role="initial"] { --role-ink: var(--role-initial-ink); --role-bg: var(--role-initial-bg) }
+  .role-tag[data-role="final"] { --role-ink: var(--role-final-ink); --role-bg: var(--role-final-bg) }
+  .role-tag[data-role="custom"] { --role-ink: var(--role-custom-ink); --role-bg: var(--role-custom-bg) }
   .func-tag { background: var(--accent-light); color: var(--accent) }
   .more-row { display: flex; justify-content: center; padding-top: 8px }
   .empty { padding: 40px 16px; text-align: center }
