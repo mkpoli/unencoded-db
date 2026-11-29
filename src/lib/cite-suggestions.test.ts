@@ -45,12 +45,20 @@ test('skips self title symmetrically, already cited titles, already linked sibli
 
   const reverseSelf = extractQuoteBookSuggestions(['《康熙字典》引《廣韻》。'], { selfTitle: '康熙' })
   expect(reverseSelf.map(item => item.title)).toEqual(['廣韻'])
+
+  // If a full sibling title is already cited without a sighting id, a short prefix mentioning it is also skipped.
+  const citedSiblingTitle = extractQuoteBookSuggestions(['《龍龕》音某；《廣韻》音某。'], {
+    existingTitles: new Set(['龍龕手鑑']),
+    siblings,
+  })
+  expect(citedSiblingTitle.map(item => item.title)).toEqual(['廣韻'])
 })
 
-test('caps extracted clause length for long unpunctuated passages', () => {
-  const longText = `${'甲'.repeat(200)}《切韻》${'乙'.repeat(200)}`
+test('caps extracted clause length without crossing detected clause boundaries', () => {
+  const longText = `前句。${'《切韻》'}${'乙'.repeat(300)}`
   const [item] = extractQuoteBookSuggestions([longText])
   expect(item.title).toBe('切韻')
   expect([...item.quote].length).toBeLessThanOrEqual(240)
   expect(item.quote).toContain('《切韻》')
+  expect(item.quote).not.toContain('前句')
 })

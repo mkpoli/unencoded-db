@@ -67,8 +67,8 @@ function extractClause(text: string, start: number, end: number): string {
   let clause = text.slice(left, right).replace(/\s+/gu, ' ').trim()
   const chars = [...clause]
   if (chars.length > CLAUSE_MAX) {
-    // Center a bounded window around the matched book title when a passage lacks punctuation.
-    const rawSnippet = text.slice(Math.max(0, start - 60), Math.min(text.length, end + 120)).replace(/\s+/gu, ' ').trim()
+    // Center a bounded window around the matched book title without crossing the detected clause bounds.
+    const rawSnippet = text.slice(Math.max(left, start - 60), Math.min(right, end + 120)).replace(/\s+/gu, ' ').trim()
     clause = [...rawSnippet].slice(0, CLAUSE_MAX).join('').trim()
   }
   return clause
@@ -124,7 +124,7 @@ export function extractQuoteBookSuggestions(
         || (norm.startsWith(selfNorm) && [...selfNorm].length >= 2)
       )) continue
       const sibling = matchSibling(norm, siblings)
-      if (sibling && existingSightings.has(sibling.id)) continue
+      if (sibling && (existingSightings.has(sibling.id) || (sibling.title && existingTitles.has(normalizeTitle(sibling.title))))) continue
       seen.add(norm)
       const start = match.index ?? 0
       const quote = extractClause(passage, start, start + match[0].length)
