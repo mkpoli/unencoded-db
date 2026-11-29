@@ -49,6 +49,12 @@ test('browseSearchParams omits empty and default values and preserves active fil
   expect(full.get('seed')).toBe('42')
   expect(full.get('per')).toBe('96')
   expect(full.get('page')).toBe('3')
+
+  const filtered = browseSearchParams({ excludeTags: ['擬造字', '擬造字', '网络生造字'], yearFrom: 1600, yearTo: 1949 })
+  expect(filtered.getAll('not')).toEqual(['擬造字', '网络生造字'])
+  expect(filtered.get('from')).toBe('1600')
+  expect(filtered.get('to')).toBe('1949')
+  expect(cleanBrowseSearch('?not=%E6%93%AC%E9%80%A0%E5%AD%97&from=1600&to=1949')).toBe('?not=%E6%93%AC%E9%80%A0%E5%AD%97&from=1600&to=1949')
 })
 
 test('browseSearchParams prefers collection over tag and after over page', () => {

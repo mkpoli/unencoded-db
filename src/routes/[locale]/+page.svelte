@@ -23,6 +23,7 @@
   import { TILE_SIZE_COOKIE, TILE_SIZES, pageColumns, tileSizeOf } from '$lib/tile-size'
   import { LIST_VIEW_COOKIE, LIST_VIEWS, listViewOf, type ListView } from '$lib/list-view'
   import { browseHref, browseSearchParams, mergeFilter, toggleMark, type BrowseState } from '$lib/browse-params'
+  import { BROWSE_PREFS_COOKIE, EXCLUDE_TAGS_MAX, formatBrowsePrefs, parseYearBound } from '$lib/browse-prefs'
   import { consumeReturningEntry, rememberBrowse } from '$lib/browse-return.svelte'
   import { parseRecordCode } from '$lib/code'
   import type { Snapshot } from './$types'
@@ -30,15 +31,19 @@
   const tagSections = $derived(arrangeTags(localized(data.tags, locale()), localized(data.groups, locale())))
   // A tag under another is indented under it in the menu.
   const tagIndent = $derived.by(() => { const depths = tagDepths(data.tags, tagParents(data.tags)); return (name: string) => '\u3000'.repeat(depths.get(name) ?? 0) })
+  const tagLabels = $derived(new Map(localized(data.tags, locale()).map(item => [item.name, item.label])))
   const currentState = $derived<BrowseState>({
     query: data.query,
     also: data.also,
     filter: data.filter,
     collection: data.collection,
     tag: data.tag,
+    excludeTags: data.excludeTags,
     creator: data.creator,
     radical: data.radical,
     decade: data.decade,
+    yearFrom: data.yearFrom,
+    yearTo: data.yearTo,
     within: data.within,
     without: data.without,
     order: data.order,
@@ -122,15 +127,40 @@
   let tag = $state(untrack(() => data.tag ?? ''))
   let creator = $state(untrack(() => data.creator ?? ''))
   let decade = $state(untrack(() => data.decade ?? ''))
+  let yearFrom = $state(untrack(() => data.yearFrom === null ? '' : String(data.yearFrom)))
+  let yearTo = $state(untrack(() => data.yearTo === null ? '' : String(data.yearTo)))
+  let excludePick = $state('')
   const searchInvalid = $derived(Boolean(data.searchError && query.trim() === data.query))
-  const hasFilters = $derived(Boolean(data.query || data.filter || data.collection || data.tag || data.creator || data.radical || data.decade || data.within.length || data.without.length))
+  const hasFilters = $derived(Boolean(data.query || data.filter || data.collection || data.tag || data.excludeTags.length || data.creator || data.radical || data.decade || data.yearFrom !== null || data.yearTo !== null || data.within.length || data.without.length))
   const clearedFilters = $derived(browseHref(href(), { order: data.order, seed: data.seed, per: data.per }))
+  function saveBrowsePrefs(excludeTags: readonly string[], from: number | null, to: number | null) {
+    if (!browser) return
+    const encoded = formatBrowsePrefs({ excludeTags, yearFrom: from, yearTo: to })
+    document.cookie = encoded
+      ? `${BROWSE_PREFS_COOKIE}=${encodeURIComponent(encoded)};path=/;max-age=31536000;samesite=lax`
+      : `${BROWSE_PREFS_COOKIE}=;path=/;max-age=0;samesite=lax`
+  }
+  function addExcludedTag() {
+    const picked = excludePick.trim()
+    excludePick = ''
+    if (!picked || data.excludeTags.includes(picked) || data.excludeTags.length >= EXCLUDE_TAGS_MAX) return
+    const next = [...data.excludeTags, picked]
+    saveBrowsePrefs(next, parseYearBound(yearFrom) ?? null, parseYearBound(yearTo) ?? null)
+    void applyFilters({ noScroll: true, keepFocus: true }, { excludeTags: next })
+  }
+  function removeExcludedTag(name: string) {
+    const next = data.excludeTags.filter(item => item !== name)
+    saveBrowsePrefs(next, parseYearBound(yearFrom) ?? null, parseYearBound(yearTo) ?? null)
+    void applyFilters({ noScroll: true }, { excludeTags: next })
+  }
   function syncControls() {
     query = data.query ?? ''
     need = NEEDS.includes(data.filter as never) ? (data.filter ?? '') : ''
     tag = data.tag ?? ''
     creator = data.creator ?? ''
     decade = data.decade ?? ''
+    yearFrom = data.yearFrom === null ? '' : String(data.yearFrom)
+    yearTo = data.yearTo === null ? '' : String(data.yearTo)
   }
   // Returning to the list brings back the pages read so far; a reload starts again from the first.
   // SvelteKit scrolls before it restores them, so the place is set again once they are drawn. Drawings
@@ -267,15 +297,22 @@
       }
     }
     if (!alive || ticket !== filterTicket) return
+    const nextExcluded = overrides.excludeTags ?? data.excludeTags
+    const nextFrom = overrides.yearFrom !== undefined ? parseYearBound(overrides.yearFrom) ?? null : parseYearBound(yearFrom) ?? null
+    const nextTo = overrides.yearTo !== undefined ? parseYearBound(overrides.yearTo) ?? null : parseYearBound(yearTo) ?? null
+    saveBrowsePrefs(nextExcluded, nextFrom, nextTo)
     const target = browseHref(href(), {
       query: trimmed,
       also: spellings,
       filter: mergeFilter(need, data.filter),
       collection: pinned?.name === 'collection' ? pinned.value : null,
       tag: pinned?.name === 'tag' ? pinned.value : pinned ? null : tag,
+      excludeTags: nextExcluded,
       creator,
       radical: data.radical,
       decade,
+      yearFrom: nextFrom,
+      yearTo: nextTo,
       within: data.within,
       without: data.without,
       order: data.order,
@@ -301,7 +338,9 @@
     need !== (NEEDS.includes(data.filter as never) ? (data.filter ?? '') : '') ||
     (!pinned && tag !== (data.tag ?? '')) ||
     creator !== (data.creator ?? '') ||
-    decade !== (data.decade ?? '')
+    decade !== (data.decade ?? '') ||
+    yearFrom !== (data.yearFrom === null ? '' : String(data.yearFrom)) ||
+    yearTo !== (data.yearTo === null ? '' : String(data.yearTo))
   function search(event: SubmitEvent) {
     event.preventDefault()
     void applyFilters({ noScroll: true, keepFocus: true })
@@ -467,16 +506,32 @@
       <option value="">{t('browse.all')}</option>
       {#each centuries as [century, decades] (century)}<optgroup label={century}>{#each decades as item (item)}<option value={String(item)}>{decadeName(item)} ({count(`y:${item}`)})</option>{/each}</optgroup>{/each}
     </select></div>
+    <div class="field years"><span class="label" id="years-label">{t('browse.yearRange')}</span><div class="year-inputs"><input class="input" class:active={Boolean(yearFrom)} name="from" inputmode="numeric" pattern={'-?[0-9]{1,4}'} autocomplete="off" placeholder={t('browse.yearFrom')} aria-label="{t('browse.yearRange')} {t('browse.yearFrom')}" bind:value={yearFrom} onchange={() => applyFilters({ noScroll: true, keepFocus: true })} /><span aria-hidden="true">–</span><input class="input" class:active={Boolean(yearTo)} name="to" inputmode="numeric" pattern={'-?[0-9]{1,4}'} autocomplete="off" placeholder={t('browse.yearTo')} aria-label="{t('browse.yearRange')} {t('browse.yearTo')}" bind:value={yearTo} onchange={() => applyFilters({ noScroll: true, keepFocus: true })} /></div></div>
+    {#if data.excludeTags.length < EXCLUDE_TAGS_MAX}
+      <div class="field"><label for="exclude-tag">{t('browse.excludeTag')}</label><select class="input" class:active={data.excludeTags.length > 0} id="exclude-tag" bind:value={excludePick} onchange={addExcludedTag}>
+        <option value="">{t('browse.excludeNone')}</option>
+        {#each tagSections as section (section.type)}{#each section.shelves as shelf (shelf.group?.id ?? 0)}<optgroup label={shelf.group ? `${t(`tagType.${section.type}`)} › ${shelf.group.label}` : t(`tagType.${section.type}`)}>{#each shelf.tags as item (item.name)}{#if !data.excludeTags.includes(item.name)}<option value={item.name}>{tagIndent(item.name)}{item.label} ({item.n})</option>{/if}{/each}</optgroup>{/each}{/each}
+      </select></div>
+    {/if}
     <div class="field radical"><span class="label" id="radical-label">{t('field.radical')}</span>{#if data.radical}{@const radical = [...data.radical].at(-1)}<input type="hidden" name="radical" value={data.radical} /><a class="pinned" href={unfiled} aria-label="{t('field.radical')} {radical} ×"><span class="glyph">{radical}</span> <span aria-hidden="true">×</span></a>{:else}<a class="input choose" id="radical-choice" href={href('/radicals')} aria-labelledby="radical-label radical-choice">{t('browse.all')}<span aria-hidden="true">›</span></a>{/if}</div>
     {#if data.order !== ORDER}<input type="hidden" name="sort" value={data.order} />{/if}
     {#if data.seed !== null}<input type="hidden" name="seed" value={data.seed} />{/if}
     {#if data.per !== PAGE}<input type="hidden" name="per" value={data.per} />{/if}
+    {#each data.excludeTags as item}<input type="hidden" name="not" value={item} />{/each}
     {#each data.within as id}<input type="hidden" name="in" value={id} />{/each}{#each data.without as id}<input type="hidden" name="out" value={id} />{/each}
     <div class="filter-actions">
       <button class="button" type="submit" aria-busy={filtering || undefined}>{t('browse.filter')}</button>
-      {#if hasFilters}<a class="text-link clear-filters" href={clearedFilters}>{t('sources.clear')}</a>{/if}
+      {#if hasFilters}<a class="text-link clear-filters" href={clearedFilters} onclick={() => saveBrowsePrefs([], null, null)}>{t('sources.clear')}</a>{/if}
     </div>
   </form>
+  {#if data.excludeTags.length}
+    <div class="exclusions" role="group" aria-label={t('browse.excludeTag')}>
+      {#each data.excludeTags as item (item)}
+        {@const label = tagLabels.get(item) ?? item}
+        <button type="button" class="chip on" aria-label="{t('browse.excludeTag')} {label} ×" onclick={() => removeExcludedTag(item)}>− {label} <span aria-hidden="true">×</span></button>
+      {/each}
+    </div>
+  {/if}
   <div id="search-tools" hidden={!tooling}>
     {#if tooling}{#if tools}<tools.Tools messages={tools.messages} locale={locale()} onpick={put} />{:else}<p class="muted">{t('field.idsLoading')}</p>{/if}{/if}
   </div>
@@ -565,7 +620,11 @@
   .intro { gap:8px; max-width:720px }
   search { display:flex; flex-direction:column; gap:8px }
   .filters { display:flex; flex-wrap:wrap; align-items:end; gap:12px; padding:16px; border:1px solid var(--line); border-radius:9px; background:var(--surface) }
-  .filters .field { flex:1 1 140px } .filters .search { flex:2 1 220px } .filters .radical { flex:0 1 120px } .filters .decade { flex:1 1 140px }
+  .filters .field { flex:1 1 140px } .filters .search { flex:2 1 220px } .filters .radical { flex:0 1 120px } .filters .decade { flex:1 1 140px } .filters .years { flex:1 1 150px }
+  .year-inputs { display:flex; align-items:center; gap:6px }
+  .year-inputs .input { min-inline-size:0; width:100%; text-align:center; font-variant-numeric:tabular-nums }
+  .exclusions { display:flex; flex-wrap:wrap; gap:6px }
+  .exclusions button.chip { font:inherit; cursor:pointer }
   .search:has([aria-invalid="true"]) > label { color:var(--wrong) }
   .search-row { display:flex; align-items:center; gap:6px }
   .search-box { position:relative; display:flex; align-items:center; flex:1 1 auto; min-inline-size:0 }
@@ -576,7 +635,7 @@
   .search-box input[type="search"]::-webkit-search-cancel-button { display:none }
   .clear-input { position:absolute; inset-inline-end:4px; display:inline-flex; align-items:center; justify-content:center; inline-size:32px; block-size:32px; border:0; border-radius:6px; background:none; color:var(--muted); font-size:18px; line-height:1; cursor:pointer }
   .clear-input:hover { color:var(--ink); background:var(--surface-sunken) }
-  .filters select.active { border-color:var(--accent) }
+  .filters select.active, .filters .year-inputs .input.active { border-color:var(--accent) }
   .filter-actions { display:flex; align-items:center; gap:10px; min-block-size:max(42px,var(--target-size)) }
   .clear-filters { display:inline-flex; align-items:center; min-block-size:max(36px,var(--target-size)); padding-inline:4px; color:var(--muted); white-space:nowrap }
   .results { transition:opacity 140ms ease }
