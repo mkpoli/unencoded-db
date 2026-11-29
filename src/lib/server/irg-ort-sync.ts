@@ -8,11 +8,14 @@ import { mapOrtSourceToSighting, parseOrtPage, type OrtWorkingSet } from '$lib/i
 import { irgLinks } from '$lib/irg-ws'
 import { boundedBody } from './body-limit'
 import { addSighting, getEntry, SIGHTINGS_MAX, SightingLimitError, type Sighting } from './entries'
+import { irgSourcesFor, type UnihanAssets } from './unihan'
 
 /** Fixed 12-hex person id (matching `PERSON_ID`) for automated IRG Working Set bibliographic imports. */
 export const IRG_ORT_ACTOR_ID = '000000001260'
 export const IRG_ORT_ACTOR_NAME = 'IRG Working Set'
 export const IRG_ORT_SIGHTINGS_MAX = 5
+export const IRG_ORT_BATCH_DEFAULT = 10
+export const IRG_ORT_BATCH_MAX = 50
 
 const ORT_HOST = 'hc.jsecs.org'
 const ORT_PATH = /^\/irg\/(ws2015|ws2017|ws2021|ws2024)\/app\/index\.php$/
@@ -30,6 +33,23 @@ export type OrtSyncResult = {
   added: number
   skipped: number
   refs: string[]
+}
+
+export type OrtBatchResult = {
+  processed: number
+  scanned: number
+  added: number
+  nextAfter: number | null
+  results: OrtSyncResult[]
+  errors: { entryId: number; message: string }[]
+}
+
+export type OrtBatchEnv = {
+  DB: D1Database
+  ASSETS?: UnihanAssets
+  origin?: string
+  unihanSourcesFor?: (chars: readonly string[]) => Promise<Record<string, string[]>> | Record<string, string[]>
+  fetcher?: OrtFetch
 }
 
 export async function ensureIrgOrtActor(db: D1Database, now = () => Date.now()): Promise<string> {
@@ -237,4 +257,83 @@ export async function syncOrtEntry(
   }
 
   return { entryId, targets: targets.length, added, skipped, refs }
+}
+
+function parseEncodingClaim(value: string, rawData: string | null): Claim | null {
+  if (!rawData) return null
+  try {
+    const data = JSON.parse(rawData)
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return null
+    return { key: '00000000', kind: 'encoding', value, data: data as Record<string, unknown>, sightings: [], under: [] }
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Runs a bounded cursor batch of IRG ORT citation syncs over live records carrying `encoding` claims.
+ * Uses `ASSETS` (or an injected reader) to resolve Unihan IRG sources and skips `getEntry()` when a
+ * record has no IRG Working Set targets.
+ */
+export async function syncOrtBatch(
+  env: OrtBatchEnv,
+  options: {
+    entryId?: number
+    afterId?: number
+    limit?: number
+    maxPerEntry?: number
+    dryRun?: boolean
+    now?: () => number
+  } = {},
+): Promise<OrtBatchResult> {
+  const limit = Math.max(1, Math.min(options.limit ?? IRG_ORT_BATCH_DEFAULT, IRG_ORT_BATCH_MAX))
+  const afterId = Math.max(0, options.afterId ?? 0)
+  const rows = options.entryId !== undefined
+    ? [{ id: options.entryId }]
+    : (await env.DB.prepare(
+      `SELECT DISTINCT e.id FROM entries e
+       JOIN claims c ON c.entry_id = e.id
+       WHERE e.hidden_at IS NULL AND e.merged_into IS NULL AND e.id > ? AND c.kind = 'encoding'
+       ORDER BY e.id ASC LIMIT ?`,
+    ).bind(afterId, limit).all<{ id: number }>()).results
+
+  const readUnihan = env.unihanSourcesFor
+    ?? ((chars: readonly string[]) => irgSourcesFor(chars, { assets: env.ASSETS, origin: env.origin }))
+
+  const results: OrtSyncResult[] = []
+  const errors: { entryId: number; message: string }[] = []
+  let processed = 0
+  let added = 0
+
+  for (const row of rows) {
+    try {
+      const claimRows = (await env.DB.prepare(
+        `SELECT value, data FROM claims WHERE entry_id = ? AND kind = 'encoding'`,
+      ).bind(row.id).all<{ value: string; data: string | null }>()).results
+      const claims = claimRows
+        .map(c => parseEncodingClaim(c.value, c.data))
+        .filter((c): c is Claim => c !== null)
+      const unicodeChars = claims
+        .filter(c => c.data?.charset === 'unicode')
+        .map(c => encodedCharacter(c.value))
+        .filter(Boolean)
+      const unihanSources = unicodeChars.length ? await readUnihan(unicodeChars) : {}
+      if (!ortTargetsForClaims(claims, unihanSources).length) continue
+      const result = await syncOrtEntry(env.DB, row.id, {
+        unihanSources,
+        fetcher: env.fetcher,
+        maxPerEntry: options.maxPerEntry,
+        dryRun: options.dryRun,
+        now: options.now,
+      })
+      processed++
+      added += result.added
+      results.push(result)
+    } catch (err) {
+      errors.push({ entryId: row.id, message: err instanceof Error ? err.message : String(err) })
+    }
+  }
+
+  const nextAfter = options.entryId === undefined && rows.length === limit ? rows.at(-1)!.id : null
+  return { processed, scanned: rows.length, added, nextAfter, results, errors }
 }

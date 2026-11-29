@@ -51,9 +51,10 @@ Bibliographic citations and IRG discussion records from [hc.jsecs.org](https://h
 ```sh
 bun scripts/sync-irg-evidence.ts --local --dry-run
 bun scripts/sync-irg-evidence.ts --local --entry 1
+IRG_SYNC_TOKEN=<secret> bun scripts/sync-irg-evidence.ts --remote https://rare.glyphatlas.org --dry-run
 ```
 
-Each imported sighting cites the original work, places the ORT entry in `via`, links the ORT evidence scans in `note` without mirroring copyrighted scans into `MEDIA`, and stays omitted if a contributor later removes it.
+`IRG_SYNC_TOKEN` authorizes `POST /api/sync/irg` for remote backfills (the endpoint hides behind 404 when unset). Each imported sighting cites the original work, places the ORT entry in `via`, links the ORT evidence scans in `note` without mirroring copyrighted scans into `MEDIA`, and stays omitted if a contributor later removes it.
 
 ## Evidence dates
 
