@@ -1,4 +1,6 @@
 import { error } from '@sveltejs/kit'
+import { parseSightingRef } from '$lib/cites'
+import { detectBatchCycles } from '$lib/entry-links'
 import { quotations, QUOTATIONS_MAX } from '../quotations'
 import { sampledSightings } from './source-sightings'
 import { sourceCitationsRefreshStatements } from './source-graph'
@@ -157,14 +159,6 @@ export function viaRows(form: FormData): Via[] {
 }
 /** Whether each row of vias a form sends names a source. */
 export const namedVias = (form: FormData) => viaRows(form).map(via => !blankCitation(via))
-const parseSightingRef = (raw: unknown): number | null => {
-  const trimmed = String(raw ?? '').trim()
-  const hashMatch = /#sighting-([1-9]\d{0,15})$/.exec(trimmed)
-  const value = hashMatch ? hashMatch[1] : trimmed.replace(/^#/, '')
-  if (!/^[1-9]\d{0,15}$/.test(value)) return null
-  const id = Number(value)
-  return Number.isSafeInteger(id) ? id : null
-}
 export const citeKey = (cite: Cite) => `${cite.kind}\u0000${cite.sighting ?? ''}\u0000${citationKey(cite)}\u0000${cite.quote ?? ''}\u0000${cite.note ?? ''}`
 // Older works a sighting quotes, re-sets, or derives from: blank rows drop, duplicates dedupe, capped at CITES_MAX.
 export function tidyCites(cites: readonly Cite[] = []): Cite[] {
@@ -1087,6 +1081,181 @@ export async function linkSightings(db: D1Database, sightingId: number, cite: Ci
   }
 }
 
+export type EntryLinkEdit = {
+  sightingId: number
+  baseRev: number
+  cites: Cite[]
+}
+
+export type EntryLinksResult =
+  | { ok: true; updated: number }
+  | { ok: false; code: 'missing' | 'conflict' | 'merged' | 'citeLimit' | CiteError }
+
+// Atomically updates `sighting_cites` across multiple sightings of one record in a single `db.batch`,
+// supporting simultaneous additions, removals, and direction reversals while guarding against cycles.
+export async function saveEntryLinks(
+  db: D1Database,
+  entryId: number,
+  edits: readonly EntryLinkEdit[],
+  who: Who,
+  summary: string | null,
+): Promise<EntryLinksResult> {
+  for (let attempt = 0; ; attempt++) {
+    const mark = await revisionMark(db, entryId)
+    const entry = await getEntryRow(db, entryId)
+    if (!entry || entry.hidden_at) return { ok: false, code: 'missing' }
+    if (entry.merged_into) return { ok: false, code: 'merged' }
+    const sightings = await sightingRows(db, entryId)
+    const visible = sightings.filter(sighting => !sighting.hidden_at)
+    const byId = new Map(visible.map(sighting => [sighting.id, sighting]))
+    const rawBySighting = await rawCitesOfSightings(db, visible.map(sighting => sighting.id))
+
+    const editMap = new Map<number, { sighting: Sighting; baseRev: number; nextCites: Cite[]; rawCites: Cite[] }>()
+    for (const edit of edits) {
+      const current = byId.get(edit.sightingId)
+      if (!current) return { ok: false, code: 'missing' }
+      if (current.rev !== edit.baseRev) return { ok: false, code: 'conflict' }
+      const rawCites = rawBySighting.get(edit.sightingId) ?? []
+      // Count deduplicated submitted + preserved rows before CITES_MAX truncation so overflows fail explicitly.
+      const dedupedSubmitted = new Map<string, Cite>()
+      for (const item of edit.cites) {
+        const cleanItem = tidyCites([item])[0]
+        if (cleanItem) dedupedSubmitted.set(citeKey(cleanItem), cleanItem)
+      }
+      const suppressedCount = rawCites.filter(row => row.sighting !== null && blankCitation(row) && !current.cites.some(r => r.sighting === row.sighting)).length
+      if (dedupedSubmitted.size + suppressedCount > CITES_MAX) return { ok: false, code: 'citeLimit' }
+      const merged = preserveHiddenCites([...dedupedSubmitted.values()], rawCites, current.cites)
+      const syncError = citeInputError(merged, edit.sightingId)
+      if (syncError) return { ok: false, code: syncError }
+      editMap.set(edit.sightingId, { sighting: current, baseRev: edit.baseRev, nextCites: merged, rawCites })
+    }
+
+    // Build complete proposed adjacency for all visible sightings of this record.
+    const adjacency = new Map<number, number[]>()
+    const externalCiters = new Map<number, Set<number>>()
+    const newlyAddedTargets = new Set<number>()
+    for (const sighting of visible) {
+      const planned = editMap.get(sighting.id)
+      const finalCites = planned ? planned.nextCites : (rawBySighting.get(sighting.id) ?? [])
+      const prevTargets = new Set((rawBySighting.get(sighting.id) ?? []).map(cite => cite.sighting).filter((target): target is number => target !== null))
+      const targets: number[] = []
+      for (const cite of finalCites) {
+        if (cite.sighting === null) continue
+        targets.push(cite.sighting)
+        if (planned && !prevTargets.has(cite.sighting)) newlyAddedTargets.add(cite.sighting)
+        if (!byId.has(cite.sighting)) {
+          const set = externalCiters.get(cite.sighting) ?? new Set<number>()
+          set.add(sighting.id)
+          externalCiters.set(cite.sighting, set)
+        }
+      }
+      adjacency.set(sighting.id, targets)
+    }
+
+    if (detectBatchCycles(adjacency)) return { ok: false, code: 'citeCycle' }
+
+    const externalNewTargets = [...newlyAddedTargets].filter(targetId => !byId.has(targetId))
+    if (externalNewTargets.length) {
+      const { results: foundTargets } = await db.prepare(
+        `SELECT s.id FROM sightings s JOIN entries e ON e.id = s.entry_id
+         WHERE s.id IN (SELECT value FROM json_each(?)) AND s.hidden_at IS NULL AND e.hidden_at IS NULL AND e.merged_into IS NULL`,
+      ).bind(JSON.stringify(externalNewTargets)).all<{ id: number }>()
+      if (foundTargets.length !== externalNewTargets.length) return { ok: false, code: 'citeMissing' }
+    }
+
+    const citeSignature = (list: readonly Cite[]) => tidyCites(list).map(citeKey).sort().join('\u0001')
+    const changed = [...editMap.values()].filter(item => citeSignature(item.rawCites) !== citeSignature(item.nextCites))
+    if (!changed.length) return { ok: true, updated: 0 }
+
+    // Guard against cross-record transitive cycles (<=16 hops) formed via any external target cited by this record.
+    const externalStarts = [...externalCiters.keys()]
+    if (externalStarts.length) {
+      const entrySightingIds = [...byId.keys()]
+      const { results: reached } = await db.prepare(
+        `WITH RECURSIVE reach(origin, id, depth) AS (
+           SELECT sighting_id, cited_id, 1 FROM sighting_cites
+           WHERE sighting_id IN (SELECT value FROM json_each(?1)) AND cited_id IS NOT NULL
+           UNION
+           SELECT r.origin, sc.cited_id, r.depth + 1 FROM reach r
+           JOIN sighting_cites sc ON sc.sighting_id = r.id
+           WHERE sc.cited_id IS NOT NULL AND r.depth < 16 AND r.id NOT IN (SELECT value FROM json_each(?2))
+         ) SELECT DISTINCT origin, id FROM reach WHERE id IN (SELECT value FROM json_each(?2))`,
+      ).bind(JSON.stringify(externalStarts), JSON.stringify(entrySightingIds)).all<{ origin: number; id: number }>()
+      const combined = new Map<number, number[]>()
+      for (const [node, targets] of adjacency) combined.set(node, [...targets])
+      for (const row of reached) {
+        const list = combined.get(row.origin) ?? []
+        list.push(row.id)
+        combined.set(row.origin, list)
+      }
+      if (detectBatchCycles(combined)) return { ok: false, code: 'citeCycle' }
+    }
+
+    const changedIds = changed.map(item => item.sighting.id)
+    const oldCiteSources = (await db.prepare(
+      'SELECT DISTINCT source_id FROM sighting_cites WHERE sighting_id IN (SELECT value FROM json_each(?)) AND source_id IS NOT NULL',
+    ).bind(JSON.stringify(changedIds)).all<{ source_id: number }>()).results.map(row => row.source_id)
+
+    const allNextCites = changed.flatMap(item => item.nextCites)
+    const dates = await prepareDates(db, allNextCites.map(cite => cite.report_date))
+    const citeSourceStatements: D1PreparedStatement[] = []
+    const preparedChanged = await Promise.all(changed.map(async item => {
+      const resolvedCites = await Promise.all(item.nextCites.map(async cite => {
+        const ref = await citationOf(db, cite, dates.book)
+        citeSourceStatements.push(...ref.statements)
+        return { kind: cite.kind, hash: ref.hash, sighting: cite.sighting, quote: cite.quote, note: cite.note }
+      }))
+      const fields: SightingFields = {
+        ...snapshotOf(item.sighting, SIGHTING_FIELDS),
+        vias: item.sighting.vias.map(({ id: _, ...via }) => via),
+        cites: item.nextCites,
+      } as SightingFields
+      return { ...item, resolvedCites, fields }
+    }))
+
+    const at = now()
+    try {
+      await db.batch([
+        checkMark(db, entryId, mark, who),
+        ...dates.save,
+        ...citeSourceStatements,
+        ...preparedChanged.flatMap(item => {
+          const nextRev = item.baseRev + 1
+          return [
+            db.prepare('UPDATE sightings SET rev = ?, updated_at = ? WHERE id = ? AND entry_id = ? AND rev = ? AND hidden_at IS NULL AND EXISTS (SELECT 1 FROM entries WHERE id = sightings.entry_id AND hidden_at IS NULL AND merged_into IS NULL)')
+              .bind(nextRev, at, item.sighting.id, entryId, item.baseRev),
+            checkChanged(db, entryId, who),
+            db.prepare('DELETE FROM sighting_cites WHERE sighting_id = ?').bind(item.sighting.id),
+            ...insertCites(db, item.sighting.id, item.resolvedCites),
+            revision(db, who, { entry: entryId, sighting: item.sighting.id, kind: 'sighting_edit', rev: nextRev, snapshot: sightingSnapshot(item.fields, item.sighting.media), summary }),
+          ]
+        }),
+        ...sourceCitationsRefreshStatements(db, entryId),
+        ...[...new Set(oldCiteSources)].map(sourceId =>
+          db.prepare('DELETE FROM sources WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM sightings WHERE source_id = ?1) AND NOT EXISTS (SELECT 1 FROM sighting_vias WHERE source_id = ?1) AND NOT EXISTS (SELECT 1 FROM sighting_cites WHERE source_id = ?1) AND NOT EXISTS (SELECT 1 FROM source_citation_edges WHERE citing_source_id = ?1) AND NOT EXISTS (SELECT 1 FROM source_citations WHERE citing_source_id = ?1) AND NOT EXISTS (SELECT 1 FROM source_citations WHERE cited_source_id = ?1) AND NOT EXISTS (SELECT 1 FROM source_aliases WHERE source_id = ?1) AND NOT EXISTS (SELECT 1 FROM source_alias_changes WHERE source_id = ?1) AND NOT EXISTS (SELECT 1 FROM source_archives WHERE source_id = ?1) AND NOT EXISTS (SELECT 1 FROM source_archive_changes WHERE source_id = ?1)').bind(sourceId),
+        ),
+        db.prepare('UPDATE entries SET updated_at = ? WHERE id = ?').bind(at, entryId),
+        recount(db, entryId, oldCiteSources),
+        ...dates.reindex,
+      ])
+      return { ok: true, updated: preparedChanged.length }
+    } catch (error) {
+      const latestEntry = await getEntryRow(db, entryId)
+      if (!latestEntry || latestEntry.hidden_at) return { ok: false, code: 'missing' }
+      if (latestEntry.merged_into) return { ok: false, code: 'merged' }
+      const latestSightings = await sightingRows(db, entryId)
+      const latestById = new Map(latestSightings.filter(s => !s.hidden_at).map(s => [s.id, s]))
+      for (const item of preparedChanged) {
+        const latest = latestById.get(item.sighting.id)
+        if (!latest) return { ok: false, code: 'missing' }
+        if (latest.rev !== item.baseRev) return { ok: false, code: 'conflict' }
+      }
+      if (attempt < 4 && await revisionMark(db, entryId) !== mark) continue
+      throw error
+    }
+  }
+}
+
 async function writeSighting(db: D1Database, id: number, baseRev: number, sent: SightingFields, media: StoredImage[] | null, who: Who, summary: string | null, expectedEntry: number, restore = false, from: number | null = null): Promise<SightingEditResult> {
   for (let attempt = 0; ; attempt++) {
     const initial = await sightingRow(db, id)
@@ -1640,6 +1809,25 @@ function withCitedBy<T extends { id: number }>(sightings: T[], rows: CitedByRow[
 export async function rawCitesOfSighting(db: D1Database, sightingId: number): Promise<Cite[]> {
   const { results } = await db.prepare(`SELECT sc.kind, sc.cited_id AS sighting, sc.quote, sc.note, ${CITATION_FIELDS.map(field => `c.${field}`).join(', ')} FROM sighting_cites sc LEFT JOIN sources c ON c.id = sc.source_id WHERE sc.sighting_id = ? ORDER BY sc.position`).bind(sightingId).all<Cite>()
   return results
+}
+
+export async function rawCitesOfSightings(db: D1Database, sightingIds: readonly number[]): Promise<Map<number, Cite[]>> {
+  const map = new Map<number, Cite[]>()
+  if (!sightingIds.length) return map
+  const { results } = await db.prepare(
+    `SELECT sc.sighting_id, sc.kind, sc.cited_id AS sighting, sc.quote, sc.note, ${CITATION_FIELDS.map(field => `c.${field}`).join(', ')}
+     FROM sighting_cites sc
+     LEFT JOIN sources c ON c.id = sc.source_id
+     WHERE sc.sighting_id IN (SELECT value FROM json_each(?))
+     ORDER BY sc.sighting_id, sc.position`,
+  ).bind(JSON.stringify(sightingIds)).all<Cite & { sighting_id: number }>()
+  for (const row of results) {
+    const { sighting_id, ...cite } = row
+    const list = map.get(sighting_id) ?? []
+    list.push(cite)
+    map.set(sighting_id, list)
+  }
+  return map
 }
 
 /**
