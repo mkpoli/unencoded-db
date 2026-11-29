@@ -10,7 +10,10 @@ export type UnihanContext = { assets?: UnihanAssets; fetch?: typeof fetch; origi
 
 const BLOCK_CACHE_MAX = 32
 const cache = new Map<string, Map<string, UnihanRow>>()
-const inflight = new Map<string, Promise<Map<string, UnihanRow> | null>>()
+type BlockRead = { rows: Map<string, UnihanRow>; error: boolean }
+
+const EMPTY_BLOCK = new Map<string, UnihanRow>()
+const inflight = new Map<string, Promise<BlockRead>>()
 
 function remember(block: string, rows: Map<string, UnihanRow>) {
   cache.delete(block)
@@ -27,38 +30,42 @@ function looksLikeUnihanTsv(rows: Map<string, UnihanRow>): boolean {
   return typeof firstKey === 'string' && [...firstKey].length === 1 && isIdeograph(firstKey)
 }
 
-async function fetchBlock(block: string, context: UnihanContext): Promise<Map<string, UnihanRow> | null> {
+async function fetchBlock(block: string, context: UnihanContext): Promise<BlockRead> {
   const path = `/unihan/${block}.tsv`
   try {
     let response: Response
     if (context.assets && context.origin) response = await context.assets.fetch(new URL(path, context.origin))
     else if (context.fetch) response = await context.fetch(path)
-    else return null
+    else return { rows: EMPTY_BLOCK, error: true }
+    if (response.status === 404) {
+      await response.body?.cancel().catch(() => {})
+      return { rows: EMPTY_BLOCK, error: false }
+    }
     if (!response.ok) {
       await response.body?.cancel().catch(() => {})
-      return null
+      return { rows: EMPTY_BLOCK, error: true }
     }
     const contentType = (response.headers.get('content-type') ?? '').toLowerCase()
     if (contentType.includes('text/html')) {
       await response.body?.cancel().catch(() => {})
-      return null
+      return { rows: EMPTY_BLOCK, error: true }
     }
     const text = await response.text()
-    if (/^\s*</.test(text)) return null
+    if (/^\s*</.test(text)) return { rows: EMPTY_BLOCK, error: true }
     const rows = parseUnihan(text)
-    if (!looksLikeUnihanTsv(rows)) return null
+    if (!looksLikeUnihanTsv(rows)) return { rows: EMPTY_BLOCK, error: true }
     remember(block, rows)
-    return rows
+    return { rows, error: false }
   } catch {
-    return null
+    return { rows: EMPTY_BLOCK, error: true }
   }
 }
 
-async function readBlock(block: string, context: UnihanContext): Promise<Map<string, UnihanRow> | null> {
+async function readBlock(block: string, context: UnihanContext): Promise<BlockRead> {
   const cached = cache.get(block)
   if (cached) {
     remember(block, cached)
-    return cached
+    return { rows: cached, error: false }
   }
   const existing = inflight.get(block)
   if (existing) return existing
@@ -68,26 +75,39 @@ async function readBlock(block: string, context: UnihanContext): Promise<Map<str
 }
 
 /**
- * Looks up Unihan `kIRG_*Source` values for the given encoded characters. Non-ideographs and
- * characters with no Unihan sources are omitted; unreadable assets fail open with an empty map.
+ * Looks up Unihan `kIRG_*Source` values and reports any block assets that failed to load
+ * (network error, non-404 HTTP error, HTML fallback, or missing context).
  */
-export async function irgSourcesFor(chars: readonly string[], context: UnihanContext): Promise<Record<string, string[]>> {
+export async function irgSourcesForChecked(
+  chars: readonly string[],
+  context: UnihanContext,
+): Promise<{ sources: Record<string, string[]>; failedBlocks: string[] }> {
   const ideographs = [...new Set(chars.filter(char => [...char].length === 1 && isIdeograph(char)))]
-  if (!ideographs.length) return {}
+  if (!ideographs.length) return { sources: {}, failedBlocks: [] }
   const blocks = [...new Set(ideographs.map(unihanBlock))]
   const loaded = new Map<string, Map<string, UnihanRow>>()
+  const failedBlocks: string[] = []
   await Promise.all(blocks.map(async block => {
-    const rows = await readBlock(block, context)
-    if (rows) loaded.set(block, rows)
+    const { rows, error } = await readBlock(block, context)
+    if (error) failedBlocks.push(block)
+    else if (rows.size) loaded.set(block, rows)
   }))
-  const result: Record<string, string[]> = {}
+  const sources: Record<string, string[]> = {}
   for (const char of ideographs) {
     const raw = loaded.get(unihanBlock(char))?.get(char)?.sources
     if (!raw) continue
     const list = raw.split(' ').filter(Boolean)
-    if (list.length) result[char] = list
+    if (list.length) sources[char] = list
   }
-  return result
+  return { sources, failedBlocks }
+}
+
+/**
+ * Looks up Unihan `kIRG_*Source` values for the given encoded characters. Non-ideographs and
+ * characters with no Unihan sources are omitted; unreadable assets fail open with an empty map.
+ */
+export async function irgSourcesFor(chars: readonly string[], context: UnihanContext): Promise<Record<string, string[]>> {
+  return (await irgSourcesForChecked(chars, context)).sources
 }
 
 /** Clears the in-isolate block cache (for tests). */
