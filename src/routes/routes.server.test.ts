@@ -410,3 +410,17 @@ test('browse excludes tags (including implied tags), filters by year range, and 
   const explicit = await browseLoad(event('tag=擬造字', 'not=%E6%93%AC%E9%80%A0%E5%AD%97')) as any
   expect(explicit.tiles.map((t: any) => t.id)).toEqual([2])
 })
+
+test('a record without IDS stores and serves a validated hand-drawn glyph on browse tiles', async () => {
+  const { db } = openTestDb()
+  const path = 'M150 200L850 200M500 200Q500 500 500 850'
+  const form = new FormData()
+  form.set('place', 'Cursive scroll')
+  form.set('url', 'https://example.test/scroll')
+  form.set('glyph', path)
+  const create = { request: { formData: async () => form }, url: new URL('https://example.test/en'), params: { locale: 'en' }, locals: {}, platform: { env: { DB: db, MEDIA: {} } }, cookies: { set() {} }, getClientAddress: () => '127.0.0.1' } as any
+  await expect(createActions.default(create)).rejects.toMatchObject({ status: 303 })
+
+  const listed = await browseLoad({ url: new URL('https://example.test/en'), locals: { glyphStyle: 'sans' }, platform: { env: { DB: db } } } as any) as any
+  expect(listed.tiles[0]).toMatchObject({ id: 1, ids: null, glyph: path })
+})

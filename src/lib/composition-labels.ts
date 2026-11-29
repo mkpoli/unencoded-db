@@ -10,6 +10,14 @@ export type Formation = (typeof FORMATIONS)[number]
 export const ROLE_MAX = 40
 export const FORMATION_MAX = 40
 
+export type RoleTone = Role | 'custom'
+
+/** The color-palette bucket for a component role, or null when no role is set. */
+export function roleTone(role: string): RoleTone | null {
+  if (!role) return null
+  return (ROLES as readonly string[]).includes(role) ? (role as Role) : 'custom'
+}
+
 /** The localized label of a standard role, or custom text as the editor wrote it. */
 export function roleLabel(locale: string, role: string): string {
   return (ROLES as readonly string[]).includes(role) ? translate(locale, `role.${role}`) : role
