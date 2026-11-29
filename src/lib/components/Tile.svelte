@@ -1,5 +1,6 @@
 <script lang="ts">
   import IdsGlyph from './IdsGlyph.svelte'
+  import HandGlyph from './HandGlyph.svelte'
   import { href, media, t, yearName } from '$lib/t'
   import { recordCode } from '$lib/code'
   import type { Tile } from '$lib/server/entries'
@@ -17,6 +18,7 @@
 <a class="tile" class:returned={highlighted} data-entry={tile.id} href={to ?? href(`/${recordCode(tile.id)}`)}>
   <span class="plate">
     {#if tile.ids}<IdsGlyph ids={tile.ids} layout={tile.layout} path={glyph} />
+    {:else if tile.glyph}<HandGlyph path={tile.glyph} label={t('entry.record', { id: recordCode(tile.id) })} />
     {:else if tile.cover_key}<img src={media(tile.cover_key)} alt={t('entry.record', { id: recordCode(tile.id) })} loading="lazy" decoding="async" />
     {:else}<span class="blank"><span class="small">{t('browse.noImage')}</span></span>{/if}
   </span>

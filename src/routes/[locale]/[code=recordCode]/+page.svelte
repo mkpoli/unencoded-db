@@ -9,6 +9,7 @@
   import Seo from '$lib/components/Seo.svelte'
   import CharacterFields from '$lib/components/CharacterFields.svelte'
   import IdsGlyph from '$lib/components/IdsGlyph.svelte'
+  import HandGlyph from '$lib/components/HandGlyph.svelte'
   import GlyphFace from '$lib/components/GlyphFace.svelte'
   import SpellingReport from '$lib/components/SpellingReport.svelte'
   import { GLYPH_STYLES } from '$lib/composer'
@@ -304,6 +305,7 @@
       <p class="sites">{#each descriptionLinks(sequences[0], at) as link}<a class="text-link small" href={link.href} target="_blank" rel="noopener" title={link.title}>{link.name} ↗</a>{/each}</p>
     {:else}
       <div class="identity">
+        {#if entry.glyph}<span class="hand-hero"><HandGlyph path={entry.glyph} label={t('field.handGlyph')} /></span>{/if}
         {#if entry.cover_key}<a class="pictured" href={media(entry.cover_key)} target="_blank" rel="noopener"><img src={media(entry.cover_key)} alt={t('entry.record', { id: recordCode(entry.id) })} decoding="async" /></a>{/if}
         <EditLink field="ids" name={t('entry.addIds')} add />
       </div>
@@ -383,7 +385,7 @@
       {#if editing}<p class="notice bad" role="alert">{t(`error.${form?.error}`)}</p>{/if}
       <input type="hidden" name="rev" value={entry.rev} />
       {#key `${entry.id}:${entry.rev}:${editing}`}
-        <CharacterFields bind:this={fields} anchor="edit-ids" exclude={entry.id} encoded={editValues.claims.some(c => c.kind === 'encoding' || (c.kind === 'relation' && c.data?.relationship === 'homograph'))} values={editIds} layout={primaryLayoutOf(editValues.claims)} bind:primary onfill={facts => filled = facts}>
+        <CharacterFields bind:this={fields} anchor="edit-ids" exclude={entry.id} encoded={editValues.claims.some(c => c.kind === 'encoding' || (c.kind === 'relation' && c.data?.relationship === 'homograph'))} values={editIds} layout={primaryLayoutOf(editValues.claims)} glyph={editValues.glyph} bind:primary onfill={facts => filled = facts}>
           <div class="sheet">
             <CompositionField anchor="edit-composition" ids={primary} value={editComposition} />
             <IdentityFields anchor="edit-identity" claims={editValues.claims} radical={editValues.radical} strokes={editValues.strokes} fill={filled} ids={primary} />
@@ -495,6 +497,7 @@
   .identity { display:flex; flex-wrap:wrap; align-items:center; gap:12px 18px; min-width:0 }
   .pictured { display:grid; place-items:center; width:160px; aspect-ratio:1; overflow:hidden; border-radius:6px; background:var(--surface-tile) }
   .pictured img { max-width:100%; max-height:100%; object-fit:contain }
+  .hand-hero { display:grid; place-items:center; width:160px; aspect-ratio:1; padding:8px; border:1px solid var(--line); border-radius:6px; background:var(--surface-tile); color:var(--ink) }
   /* The description drawn in each style the site composes, side by side, in place of one plate. */
   .forms { display:flex; flex-wrap:wrap; align-items:flex-start; gap:14px 22px; min-width:0; margin:0; padding:0; list-style:none }
   .form { display:flex; flex-direction:column; gap:6px; min-width:0 }
