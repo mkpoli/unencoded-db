@@ -386,11 +386,13 @@ export function parseMarks(raw: string | null | undefined): string[] {
 type TagInput = Pick<Entry, 'status' | 'description'>
 // A record's tag rows (`t:`) are written by `tagRows` from the tags and implications as its batch finds
 // them, and are left out here.
-export function facetTags(entry: Pick<Entry, 'status' | 'ids' | 'cover_key' | 'radical' | 'first_year'>, hasSource: boolean, claims: readonly Claim[] = []) {
+export function facetTags(entry: Pick<Entry, 'status' | 'ids' | 'cover_key' | 'radical' | 'first_year'>, hasSource: boolean, claims: readonly Claim[] = [], provenance: { hasUnseenCite?: boolean; allDerived?: boolean } = {}) {
   const filters = entry.status ? [`f:${entry.status}`] : []
   if (!entry.cover_key) filters.push('n:image')
   if (!entry.ids) filters.push('n:ids')
   if (!hasSource) filters.push('n:source')
+  if (provenance.hasUnseenCite) filters.push('n:unseen')
+  if (provenance.allDerived) filters.push('n:derived')
   const own = new Set<string>()
   for (const claim of claims) {
     if (claim.kind === 'collection') own.add(`c:${claim.value}`)
@@ -487,6 +489,7 @@ function summarize(sightings: SightingState[], dates: DateBook) {
   // the inserted ones follow it, counted back from the sightings sequence.
   const first: { id: number } | { after: number } | null = !year ? null : held ? { id: held } : { after: added.length - 1 - added.indexOf(year.sighting) }
   const chosen = SIGHTING_TYPES.filter(type => types.has(type))
+  const visibleCites = visible.map(sighting => tidyCites(sighting.cites ?? []))
   return {
     visible,
     cover_key: cover?.media?.[0].thumb_key ?? null,
@@ -496,11 +499,13 @@ function summarize(sightings: SightingState[], dates: DateBook) {
     first_year_kind: year?.kind ?? null,
     first,
     hasSource: visible.some(referenceComplete),
+    hasUnseenCite: visibleCites.some(cites => cites.some(cite => cite.sighting === null && cite.draft == null && !blankCitation(cite))),
+    allDerived: visible.length > 0 && visibleCites.every(cites => cites.length > 0),
   }
 }
 
 const tagsOf = (entry: Entry, claims: readonly Claim[], summary: ReturnType<typeof summarize>) =>
-  [...facetTags({ ...entry, status: statusOf(claims), ids: primaryIdsOf(claims), cover_key: summary.cover_key, first_year: summary.first_year }, summary.hasSource, claims), ...wordTags(entry, claims, summary.visible), ...partTags(claims)]
+  [...facetTags({ ...entry, status: statusOf(claims), ids: primaryIdsOf(claims), cover_key: summary.cover_key, first_year: summary.first_year }, summary.hasSource, claims, { hasUnseenCite: summary.hasUnseenCite, allDerived: summary.allDerived }), ...wordTags(entry, claims, summary.visible), ...partTags(claims)]
 const TAG_ROWS = "tag >= 't:' AND tag < 't;'"
 /**
  * A record's tag rows, written again from its claims, from whether it is live and from the tag
@@ -980,7 +985,6 @@ export async function addSighting(db: D1Database, id: number, fields: SightingFi
     if (badCite) throw new CiteValidationError(badCite)
     const dates = await prepareDates(db, sightingDates([fields]))
     const source = await sourceOf(db, fields, dates.book)
-    const index = await reindex(db, id, entry, await claimRows(db, id), [...sightings, { ...fields, media }], dates.book)
     const at = now()
     const fulfillStatements: D1PreparedStatement[] = []
     let fulfilledAny = false
@@ -1066,6 +1070,13 @@ export async function addSighting(db: D1Database, id: number, fields: SightingFi
         }
       }
     }
+    const indexedSightings: SightingState[] = fulfilledAny && fulfillSourceId !== null
+      ? sightings.map(sighting => sighting.hidden_at ? sighting : {
+          ...sighting,
+          cites: sighting.cites.map(cite => cite.status === 'unseen' && cite.source_id === fulfillSourceId ? { ...cite, sighting: 1 } : cite),
+        })
+      : sightings
+    const index = await reindex(db, id, entry, await claimRows(db, id), [...indexedSightings, { ...fields, media }], dates.book)
     const before = [
       checkMark(db, id, mark, who),
       db.prepare(`INSERT INTO revisions(entry_id, kind, rev, snapshot, actor, at) SELECT ?, ${abort}, ?, ? WHERE EXISTS (SELECT 1 FROM sightings WHERE entry_id = ? LIMIT 1 OFFSET ${SIGHTINGS_MAX - 1})`).bind(id, who.actor, at, id),
@@ -1303,6 +1314,20 @@ export async function saveEntryLinks(
     }))
 
     const at = now()
+    const editedVisibleCites = new Map<number, Cite[]>()
+    for (const item of preparedChanged) {
+      const hiddenTargets = new Set(item.rawCites.map(cite => cite.sighting).filter((target): target is number => target !== null && !item.sighting.cites.some(vis => vis.sighting === target)))
+      editedVisibleCites.set(
+        item.sighting.id,
+        hiddenTargets.size
+          ? item.nextCites.flatMap(cite => cite.sighting === null || !hiddenTargets.has(cite.sighting) ? [cite] : (!blankCitation(cite) ? [{ ...cite, sighting: null }] : []))
+          : item.nextCites,
+      )
+    }
+    const indexedSightings: SightingState[] = sightings.map(sighting =>
+      editedVisibleCites.has(sighting.id) ? { ...sighting, cites: editedVisibleCites.get(sighting.id)! } : sighting,
+    )
+    const index = await reindex(db, entryId, entry, await claimRows(db, entryId), indexedSightings, dates.book)
     try {
       await db.batch([
         checkMark(db, entryId, mark, who),
@@ -1324,6 +1349,7 @@ export async function saveEntryLinks(
           db.prepare('DELETE FROM sources WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM sightings WHERE source_id = ?1) AND NOT EXISTS (SELECT 1 FROM sighting_vias WHERE source_id = ?1) AND NOT EXISTS (SELECT 1 FROM sighting_cites WHERE source_id = ?1) AND NOT EXISTS (SELECT 1 FROM source_citation_edges WHERE citing_source_id = ?1) AND NOT EXISTS (SELECT 1 FROM source_citations WHERE citing_source_id = ?1) AND NOT EXISTS (SELECT 1 FROM source_citations WHERE cited_source_id = ?1) AND NOT EXISTS (SELECT 1 FROM source_aliases WHERE source_id = ?1) AND NOT EXISTS (SELECT 1 FROM source_alias_changes WHERE source_id = ?1) AND NOT EXISTS (SELECT 1 FROM source_archives WHERE source_id = ?1) AND NOT EXISTS (SELECT 1 FROM source_archive_changes WHERE source_id = ?1)').bind(sourceId),
         ),
         db.prepare('UPDATE entries SET updated_at = ? WHERE id = ?').bind(at, entryId),
+        ...index,
         recount(db, entryId, oldCiteSources),
         ...dates.reindex,
       ])
@@ -1374,7 +1400,14 @@ async function writeSighting(db: D1Database, id: number, baseRev: number, sent: 
     }
     const dates = await prepareDates(db, sightingDates([fields]))
     const source = await sourceOf(db, fields, dates.book)
-    const index = await reindex(db, current.entry_id, entry, await claimRows(db, current.entry_id), sightings.map(s => s.id === id ? { ...s, ...fields, media: kept } : s), dates.book)
+    const hiddenTargets = new Set(rawCites.map(cite => cite.sighting).filter((target): target is number => target !== null && !current.cites.some(vis => vis.sighting === target)))
+    const visibleEditedCites = hiddenTargets.size
+      ? (fields.cites ?? []).flatMap(cite => {
+          if (cite.sighting === null || !hiddenTargets.has(cite.sighting)) return [cite]
+          return !blankCitation(cite) ? [{ ...cite, sighting: null }] : []
+        })
+      : fields.cites
+    const index = await reindex(db, current.entry_id, entry, await claimRows(db, current.entry_id), sightings.map(s => s.id === id ? { ...s, ...fields, cites: visibleEditedCites, media: kept } : s), dates.book)
     const rawCiteSources = await db.prepare('SELECT DISTINCT source_id FROM sighting_cites WHERE sighting_id = ? AND source_id IS NOT NULL').bind(id).all<{ source_id: number }>()
     const oldSources = [current.source_id, ...current.vias.map(via => via.id), ...rawCiteSources.results.map(row => row.source_id)]
     try {
@@ -1703,9 +1736,34 @@ async function setVisible<R>(db: D1Database, target: { entry: number; sighting?:
     const refused = refuse(entry, sighting, sightings)
     if (refused !== null || !entry) return refused ?? 'done'
     const at = hidden ? now() : null
+    let nextSightings: SightingState[] = sighting ? sightings.map(s => s.id === sighting.id ? { ...s, hidden_at: at } : s) : sightings
+    if (sighting) {
+      const siblingIds = sightings.filter(s => !s.hidden_at && s.id !== sighting.id).map(s => s.id)
+      if (siblingIds.length) {
+        const rawBySibling = await rawCitesOfSightings(db, siblingIds)
+        nextSightings = sightings.map(s => {
+          if (s.id === sighting.id) return { ...s, hidden_at: at }
+          if (s.hidden_at) return s
+          const rawList = rawBySibling.get(s.id) ?? []
+          if (!rawList.some(cite => cite.sighting === sighting.id)) return s
+          const updatedCites: Cite[] = []
+          for (const rawCite of rawList) {
+            if (rawCite.sighting === sighting.id) {
+              if (!hidden) updatedCites.push(rawCite)
+              else if (!blankCitation(rawCite)) updatedCites.push({ ...rawCite, sighting: null })
+              else if (removed) updatedCites.push(rawCite)
+            } else {
+              const kept = s.cites.find(c => c.sighting === rawCite.sighting && c.kind === rawCite.kind && citationKey(c) === citationKey(rawCite))
+              if (kept) updatedCites.push(kept)
+            }
+          }
+          return { ...s, cites: updatedCites }
+        })
+      }
+    }
     const index = await reindex(db, target.entry,
       sighting ? entry : { ...entry, hidden_at: at }, await claimRows(db, target.entry),
-      sighting ? sightings.map(s => s.id === sighting.id ? { ...s, hidden_at: at } : s) : sightings)
+      nextSightings)
     const update = sighting
       ? db.prepare('UPDATE sightings SET hidden_at = ?, removed_by = ? WHERE id = ? AND entry_id = ?').bind(at, removed && hidden ? who.actor : null, sighting.id, target.entry)
       : db.prepare('UPDATE entries SET hidden_at = ? WHERE id = ?').bind(at, target.entry)

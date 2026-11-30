@@ -105,6 +105,8 @@
   "needs.image": "Needs an image",
   "needs.ids": "Needs a description",
   "needs.source": "Needs a full source",
+  "needs.unseen": "Needs cited witness",
+  "needs.derived": "Derived only",
   "add.title": "Add a character",
   "add.again": "Add another",
   "add.sighting": "Evidence {n}",

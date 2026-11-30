@@ -4,6 +4,7 @@ import {
   addSighting,
   citeRows,
   CiteValidationError,
+  counts,
   createEntry,
   editSighting,
   exportPage,
@@ -12,6 +13,8 @@ import {
   getVisibleSource,
   history,
   linkSightings,
+  list,
+  listTag,
   loadFulfillTarget,
   mergeEntry,
   moveSighting,
@@ -20,6 +23,7 @@ import {
   rawCitesOfSighting,
   removeSighting,
   restoreSighting,
+  saveEntryLinks,
   setHidden,
   sourcePage,
   unmergeEntry,
@@ -335,6 +339,93 @@ test('EXPLAIN QUERY PLAN verifies all new cite reads use indexes with no temp so
   }
 })
 
+test('derivation browse facets (n:unseen and n:derived) track provenance lifecycle and run indexed', async () => {
+  const { db, raw } = setup()
+  expect(listTag('unseen')).toBe('n:unseen')
+  expect(listTag('derived')).toBe('n:derived')
+
+  // Entry 1: grounded primary witness (0 cites) -> neither unseen nor derived.
+  const ePrimary = await createEntry(db, makeEntry('⿰山東'), makeSighting({ title: '字彙補', report_date: '1666', url: 'https://example.test/zhb' }), [], who)
+  const sPrimary = (await getEntry(db, ePrimary))!.sightings[0].id
+
+  // Entry 2: single sighting quoting unseen 《龍龕手鑑》 -> both unseen and derived.
+  const eUnseen = await createEntry(db, makeEntry('⿱山東'), makeSighting({
+    title: '康熙字典',
+    report_date: '1716',
+    url: 'https://example.test/kx',
+    cites: [makeCite({ kind: 'quotes', title: '龍龕手鑑', report_date: '997' })],
+  }), [], who)
+  const sUnseenCiter = (await getEntry(db, eUnseen))!.sightings[0].id
+
+  // Entry 3: single sighting derived from another record's witness (ghost-character candidate) -> derived only, not unseen.
+  const eGhost = await createEntry(db, makeEntry('⿴口東'), makeSighting({
+    title: '中華字海',
+    report_date: '1994',
+    url: 'https://example.test/zhzh',
+    cites: [makeCite({ kind: 'derived', sighting: sPrimary, note: 'copyist corruption of R+0001' })],
+  }), [], who)
+
+  expect(await counts(db)).toMatchObject({ 'n:unseen': 1, 'n:derived': 2 })
+  expect((await list(db, { filter: 'unseen' }))!.tiles.map(t => t.id)).toEqual([eUnseen])
+  expect((await list(db, { filter: 'derived' }))!.tiles.map(t => t.id).sort()).toEqual([eUnseen, eGhost])
+
+  // Adding a grounded witness to Entry 2 clears n:derived while keeping n:unseen until linked.
+  const sWitness = (await addSighting(db, eUnseen, makeSighting({ title: '龍龕手鑑', author: null, report_date: '997', url: 'https://example.test/lk' }), [], who))!
+  expect(await counts(db)).toMatchObject({ 'n:unseen': 1, 'n:derived': 1 })
+  expect((await list(db, { filter: 'derived' }))!.tiles.map(t => t.id)).toEqual([eGhost])
+
+  // Upgrading the unseen stub clears n:unseen as well.
+  expect((await linkSightings(db, sUnseenCiter, makeCite({ kind: 'quotes', sighting: sWitness, title: '龍龕手鑑', report_date: '997' }), who, 'link')).ok).toBe(true)
+  expect(await counts(db)).not.toHaveProperty('n:unseen')
+  expect((await list(db, { filter: 'unseen' }))!.tiles).toEqual([])
+
+  // Removing the grounded witness leaves only the citing witness, flipping Entry 2 back into n:derived; restoring clears it.
+  expect(await removeSighting(db, eUnseen, sWitness, 1, who, 'bad scan')).toBe('done')
+  expect((await list(db, { filter: 'derived' }))!.tiles.map(t => t.id).sort()).toEqual([eUnseen, eGhost])
+  expect(await putBackSighting(db, eUnseen, sWitness, who)).toBe('done')
+  expect((await list(db, { filter: 'derived' }))!.tiles.map(t => t.id)).toEqual([eGhost])
+
+  // Atomic fulfillSourceId clears n:unseen and n:derived in the same write.
+  const eFulfill = await createEntry(db, makeEntry('⿰木東'), makeSighting({
+    title: '康熙字典',
+    report_date: '1716',
+    url: 'https://example.test/kx-fulfill',
+    cites: [makeCite({ kind: 'quotes', title: '龍龕手鑑', report_date: '997' })],
+  }), [], who)
+  const fulfillStubId = (await getEntry(db, eFulfill))!.sightings[0].cites[0].source_id!
+  expect((await list(db, { filter: 'unseen' }))!.tiles.map(t => t.id)).toEqual([eFulfill])
+  await addSighting(db, eFulfill, makeSighting({ title: '龍龕手鑑', author: null, report_date: '997', url: 'https://example.test/lk-fulfill' }), [], who, { fulfillSourceId: fulfillStubId })
+  expect((await list(db, { filter: 'unseen' }))!.tiles).toEqual([])
+  expect((await list(db, { filter: 'derived' }))!.tiles.map(t => t.id)).toEqual([eGhost])
+
+  // Batch saveEntryLinks updates n:derived immediately when clearing a ghost record's only cite.
+  const ghostSighting = (await getEntry(db, eGhost))!.sightings[0]
+  expect((await saveEntryLinks(db, eGhost, [{ sightingId: ghostSighting.id, baseRev: ghostSighting.rev, cites: [] }], who, 'clear')).ok).toBe(true)
+  expect((await list(db, { filter: 'derived' }))!.tiles).toEqual([])
+
+  // Verify EXPLAIN QUERY PLAN for the actual list() browse queries uses entry_tags_by_sightings with no table scan or temp sort.
+  const plans: string[] = []
+  const traced = {
+    prepare(sql: string) {
+      const stmt = db.prepare(sql)
+      const wrap = (values: unknown[]) => ({
+        bind: (...more: unknown[]) => wrap(more),
+        all: () => { plans.push((raw.query(`EXPLAIN QUERY PLAN ${sql}`).all(...(values as never[])) as { detail: string }[]).map(r => r.detail).join('\n')); return stmt.bind(...values).all() },
+        first: () => stmt.bind(...values).first(),
+        run: () => stmt.bind(...values).run(),
+      })
+      return wrap([])
+    },
+  } as unknown as D1Database
+  await list(traced, { filter: 'unseen' })
+  await list(traced, { filter: 'derived' })
+  expect(plans.length).toBeGreaterThanOrEqual(2)
+  for (const plan of plans) {
+    expect(plan).not.toMatch(/SCAN (?:entry_tags|t|entries|e)\b/)
+    expect(plan).not.toMatch(/USE TEMP B-TREE/)
+  }
+})
+
 test('createEntry resolves backward and forward intra-batch draft cites, updates revision snapshots and source_citations, and rejects invalid batch drafts', async () => {
   const { db, raw } = setup()
   // Earlier record so sighting IDs differ from 1-based batch places.
@@ -396,6 +487,10 @@ test('createEntry resolves backward and forward intra-batch draft cites, updates
   const pairs = raw.query('SELECT citing_source_id, cited_source_id, records FROM source_citations ORDER BY citing_source_id, cited_source_id').all()
   expect(pairs).toContainEqual({ citing_source_id: s1.source_id!, cited_source_id: s2.source_id!, records: 1 })
   expect(pairs).toContainEqual({ citing_source_id: s3.source_id!, cited_source_id: s1.source_id!, records: 1 })
+
+  // Resolved intra-batch draft cites carrying titles do not falsely tag n:unseen or n:derived.
+  expect((await list(db, { filter: 'unseen' }))!.tiles).toEqual([])
+  expect((await list(db, { filter: 'derived' }))!.tiles).toEqual([])
 })
 
 test('addSighting with fulfillSourceId atomically links all matching unseen stubs on the record, preserves snapshots, updates source_citations, and guards against cycles', async () => {

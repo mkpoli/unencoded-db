@@ -824,3 +824,58 @@ test('0071 backfills source_citations from visible sightings and ignores hidden 
   ])
   raw.close()
 })
+
+test('0075 backfills n:unseen and n:derived provenance needs tags and counts', () => {
+  const all = readdirSync(join(import.meta.dir, '../../../migrations')).filter(name => name.endsWith('.sql')).sort()
+  const raw = new Database(':memory:')
+  raw.exec('PRAGMA foreign_keys = ON')
+  for (const name of all.filter(name => name < '0075')) raw.exec(migration(name))
+  raw.exec("INSERT INTO people(id, name, created_at) VALUES ('p', 'Person', '2026')")
+  raw.exec(`INSERT INTO sources(id, hash, title, records) VALUES
+    (1, 'h1', '字彙補', 1),
+    (2, 'h2', '康熙字典', 3),
+    (3, 'h3', '龍龕手鑑', 0)`)
+  raw.exec(`INSERT INTO entries(id, sightings, first_year, hidden_at, merged_into, created_by, created_at, updated_at) VALUES
+    (1, 1, '1666', NULL, NULL, 'p', '2026', '2026'),
+    (2, 1, '1716', NULL, NULL, 'p', '2026', '2026'),
+    (3, 1, '1994', NULL, NULL, 'p', '2026', '2026'),
+    (4, 2, '1666', NULL, NULL, 'p', '2026', '2026'),
+    (5, 1, '1716', '2026', NULL, 'p', '2026', '2026'),
+    (6, 1, '1716', NULL, 1, 'p', '2026', '2026'),
+    (7, 1, '1750', NULL, NULL, 'p', '2026', '2026')`)
+  // e1: grounded primary witness; e2: unseen stub only (both n:unseen and n:derived);
+  // e3: cross-record derived only (n:derived only); e4: grounded + unseen stub (n:unseen only);
+  // e5/e6: hidden & merged (ignored); e7: degraded unseen stub (both source_id and cited_id -> hidden e5 sighting).
+  raw.exec(`INSERT INTO sightings(id, entry_id, first_entry, source_id, place, hidden_at, created_by, created_at, updated_at) VALUES
+    (1, 1, 1, 1, 'p1', NULL, 'p', '2026', '2026'),
+    (2, 2, 2, 2, 'p2', NULL, 'p', '2026', '2026'),
+    (3, 3, 3, 2, 'p3', NULL, 'p', '2026', '2026'),
+    (4, 4, 4, 1, 'p4a', NULL, 'p', '2026', '2026'),
+    (5, 4, 4, 2, 'p4b', NULL, 'p', '2026', '2026'),
+    (6, 5, 5, 2, 'p5', NULL, 'p', '2026', '2026'),
+    (7, 6, 6, 2, 'p6', NULL, 'p', '2026', '2026'),
+    (8, 7, 7, 2, 'p7', NULL, 'p', '2026', '2026')`)
+  raw.exec(`INSERT INTO sighting_cites(sighting_id, position, kind, source_id, cited_id) VALUES
+    (2, 0, 'quotes', 3, NULL),
+    (3, 0, 'derived', NULL, 1),
+    (5, 0, 'quotes', 3, NULL),
+    (6, 0, 'quotes', 3, NULL),
+    (7, 0, 'quotes', 3, NULL),
+    (8, 0, 'quotes', 3, 6)`)
+
+  for (const name of all.filter(name => name >= '0075')) raw.exec(migration(name))
+
+  expect(raw.query("SELECT tag, entry_id, sightings, year FROM entry_tags WHERE tag IN ('n:unseen', 'n:derived') ORDER BY tag, entry_id").all()).toEqual([
+    { tag: 'n:derived', entry_id: 2, sightings: 1, year: 1716 },
+    { tag: 'n:derived', entry_id: 3, sightings: 1, year: 1994 },
+    { tag: 'n:derived', entry_id: 7, sightings: 1, year: 1750 },
+    { tag: 'n:unseen', entry_id: 2, sightings: 1, year: 1716 },
+    { tag: 'n:unseen', entry_id: 4, sightings: 2, year: 1666 },
+    { tag: 'n:unseen', entry_id: 7, sightings: 1, year: 1750 },
+  ])
+  expect(raw.query("SELECT tag, n FROM tag_counts WHERE tag IN ('n:unseen', 'n:derived') ORDER BY tag").all()).toEqual([
+    { tag: 'n:derived', n: 3 },
+    { tag: 'n:unseen', n: 3 },
+  ])
+  raw.close()
+})

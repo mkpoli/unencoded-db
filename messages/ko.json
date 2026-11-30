@@ -105,6 +105,8 @@
   "needs.image": "이미지 필요",
   "needs.ids": "구성 설명 필요",
   "needs.source": "완전한 출처 필요",
+  "needs.unseen": "인용 원전 필요",
+  "needs.derived": "재인용만 있음",
   "add.title": "문자 추가",
   "add.again": "다른 문자 추가",
   "add.sighting": "증거 {n}",
