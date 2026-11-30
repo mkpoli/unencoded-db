@@ -930,5 +930,17 @@
   "sourceGraph.quotesWorks": "Trích dẫn tài liệu trước đó",
   "sourceGraph.quotedByWorks": "Được các tài liệu sau trích dẫn",
   "sourceGraph.showingFirst": "Hiển thị {count} mục đầu",
-  "sourceGraph.more": "Xem thêm"
+  "sourceGraph.more": "Xem thêm",
+  "nav.map": "Bản đồ",
+  "field.location": "Nơi viết hoặc sử dụng",
+  "field.locationHint": "Huyện, đền, chợ, v.v. (tách khỏi nơi xuất bản)",
+  "field.lat": "Vĩ độ",
+  "field.lng": "Kinh độ",
+  "map.located": "{n} có địa điểm",
+  "map.unlocated": "{n} chưa có địa điểm",
+  "map.pick": "Chọn trên bản đồ",
+  "map.hidePicker": "Ẩn bản đồ",
+  "map.clearPin": "Xóa tọa độ",
+  "map.showAll": "Hiện tất cả",
+  "map.empty": "Chưa có bản ghi nào có địa điểm."
 }

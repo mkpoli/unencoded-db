@@ -930,5 +930,17 @@
   "sourceGraph.quotesWorks": "引用的较早文献",
   "sourceGraph.quotedByWorks": "被较晚文献引用",
   "sourceGraph.showingFirst": "仅显示前{count}处",
-  "sourceGraph.more": "查看更多"
+  "sourceGraph.more": "查看更多",
+  "nav.map": "地图",
+  "field.location": "使用或书写地",
+  "field.locationHint": "县、寺庙、集市等（与出版地分开）",
+  "field.lat": "纬度",
+  "field.lng": "经度",
+  "map.located": "{n}条有地点",
+  "map.unlocated": "{n}条未有地点",
+  "map.pick": "在地图上选取",
+  "map.hidePicker": "收起地图",
+  "map.clearPin": "清除坐标",
+  "map.showAll": "显示全部",
+  "map.empty": "暂无标注地点的记录。"
 }

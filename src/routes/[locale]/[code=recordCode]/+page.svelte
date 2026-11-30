@@ -53,6 +53,7 @@
   import { browseReturnHref, canReturnViaHistory, markReturningFrom } from '$lib/browse-return.svelte'
   import { kindName } from '$lib/source-kind'
   import { recordCode, recordName } from '$lib/code'
+  import { formatCoords } from '$lib/location'
   import StemmaGraph from '$lib/components/StemmaGraph.svelte'
   import { buildEntryStemma } from '$lib/stemma'
   let { data, form } = $props()
@@ -455,6 +456,14 @@
         <dl class="facts">{#each sourceFields as field}{#if sighting[field.key]}<div><dt>{t(field.label)}</dt><dd>{#if field.key === 'report_date' || field.key === 'original_date'}<EvidenceDate text={sighting[field.key]} reading={data.dates.get(sighting[field.key] ?? '')} />{:else if field.key === 'source_kind'}{kindName(sighting.source_kind)}{:else}{sighting[field.key]}{/if}</dd></div>{/if}{/each}
           {#if contexts.length}<div><dt>{t('field.context')}</dt><dd>{contexts.map(context => t(`context.${context}`)).join(' · ')}</dd></div>{/if}
           {#if sighting.style}<div><dt>{t('field.style')}</dt><dd>{t(`style.${sighting.style}`)}</dd></div>{/if}
+          {#if sighting.location || (sighting.lat != null && sighting.lng != null)}
+            <div>
+              <dt>{t('field.location')}</dt>
+              <dd>
+                {#if sighting.location}{sighting.location}{/if}{#if sighting.location && sighting.lat != null && sighting.lng != null}{' · '}{/if}{#if sighting.lat != null && sighting.lng != null}<a class="text-link" href={href(`/map#s${sighting.id}`)}>{formatCoords(sighting.lat, sighting.lng)}</a>{/if}
+              </dd>
+            </div>
+          {/if}
         </dl>
         <SourceQuotations quotes={sighting.quotes} url={sighting.url} />
         {#if sighting.note}<p class="description">{sighting.note}</p>{/if}

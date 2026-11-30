@@ -37,6 +37,7 @@ import { datedYear, prepareDates, readDates, sightingDates, type DateBook } from
 import { hashHex } from './image'
 import { ORDER, PAGE, PAGE_SIZES, SEEDS, seedOf, type Order, type SourceSort } from '$lib/order'
 import { cleanHandGlyph } from '$lib/hand-glyph'
+import { cleanCoordinates, cleanLocation } from '$lib/location'
 
 export type EntryFields = { description: string | null; radical: string | null; strokes: number | null; glyph?: string | null; claims: Claim[] }
 // A source as its citation fields. A sighting's `vias` list them from the one nearest the cited work outward.
@@ -51,7 +52,7 @@ export type CiteTarget = { id: number; entry_id: number; title: string | null; p
 export type ResolvedCite = Cite & { source_id: number | null; target: CiteTarget | null; status: 'witness' | 'unseen' | 'removed' }
 export type InboundCite = { position: number; kind: CiteKind; sighting_id: number; entry_id: number; title: string | null; place: string; author: string | null; report_date: string | null; original_date: string | null; thumb_key: string | null; quote: string | null; note: string | null }
 export type CiteError = 'citeNote' | 'citeSelf' | 'citeMissing' | 'citeCycle'
-export type SightingFields = { place: string; url: string | null; title: string | null; author: string | null; publisher: string | null; report_date: string | null; container: string | null; source_kind: string | null; vias: Via[]; cites?: Cite[]; original_date: string | null; page: string | null; contexts: string | null; style: string | null; types: string | null; note: string | null; quotes: string | null; closeness: string | null }
+export type SightingFields = { place: string; url: string | null; title: string | null; author: string | null; publisher: string | null; report_date: string | null; container: string | null; source_kind: string | null; vias: Via[]; cites?: Cite[]; original_date: string | null; page: string | null; contexts: string | null; style: string | null; types: string | null; note: string | null; quotes: string | null; closeness: string | null; location?: string | null; lat?: number | null; lng?: number | null }
 export type StoredImage = { image_key: string; image_type: string; image_w: number; image_h: number; thumb_key: string; box: string | null }  // `box` is a JSON array of [x, y, width, height], or null
 export type ViaPicture = Omit<StoredImage, 'box'>
 export type YearKind = 'report' | 'original'
@@ -73,8 +74,8 @@ const blankCitation = (citation: Citation) => CITATION_FIELDS.every(field => fie
 export const VIA_INPUTS = ['via_url', 'via_title', 'via_author', 'via_publisher', 'via_report_date', 'via_container', 'via_source_kind', 'via_quote'] as const
 // The form sends each cited older work as one value of each of these, aligned by position.
 export const CITE_INPUTS = ['cite_kind', 'cite_sighting', 'cite_url', 'cite_title', 'cite_author', 'cite_publisher', 'cite_report_date', 'cite_container', 'cite_source_kind', 'cite_quote', 'cite_note'] as const
-export const OCCURRENCE_FIELDS = ['place', 'original_date', 'page', 'contexts', 'style', 'types', 'note', 'quotes', 'closeness'] as const
-export const SIGHTING_FIELDS = ['place', 'url', 'title', 'author', 'publisher', 'report_date', 'container', 'source_kind', 'original_date', 'page', 'contexts', 'style', 'types', 'note', 'quotes', 'closeness'] as const
+export const OCCURRENCE_FIELDS = ['place', 'original_date', 'page', 'contexts', 'style', 'types', 'note', 'quotes', 'closeness', 'location', 'lat', 'lng'] as const
+export const SIGHTING_FIELDS = ['place', 'url', 'title', 'author', 'publisher', 'report_date', 'container', 'source_kind', 'original_date', 'page', 'contexts', 'style', 'types', 'note', 'quotes', 'closeness', 'location', 'lat', 'lng'] as const
 export const IMAGE_FIELDS = ['image_key', 'image_type', 'image_w', 'image_h', 'thumb_key', 'box'] as const
 
 export const VIA_IMAGE_FIELDS = ['image_key', 'image_type', 'image_w', 'image_h', 'thumb_key'] as const
@@ -287,6 +288,8 @@ export function readSightingFields(form: FormData, viaPictures: readonly ViaPict
     note: text(form, 'note', 5000),
     quotes: quotes.length ? JSON.stringify(quotes) : null,
     closeness: closenessOf(text(form, 'closeness', 20)),
+    location: cleanLocation(form.get('location')),
+    ...cleanCoordinates(form.get('lat'), form.get('lng')),
   }
   if (blankCitation(fields)) fields.source_kind = null
   return fields
@@ -697,7 +700,7 @@ export async function createEntry(db: D1Database, fields: EntryFields, sighting:
       ...drafts.flatMap((draft, index) => [
         ...sources[index].statements,
         db.prepare(`INSERT INTO sightings(entry_id, first_entry, source_id, ${OCCURRENCE_COLUMNS}, created_by, created_at, updated_at) VALUES(${ENTRY_SEQ}, ${ENTRY_SEQ}, ${SOURCE_ID}, ${OCCURRENCE_MARKS}, ?, ?, ?)`)
-          .bind(sources[index].hash, ...OCCURRENCE_FIELDS.map(field => draft.fields[field]), who.actor, at, at),
+          .bind(sources[index].hash, ...OCCURRENCE_FIELDS.map(field => draft.fields[field] ?? null), who.actor, at, at),
         ...insertVias(db, SIGHTING_SEQ, sources[index].vias),
         ...insertCites(db, SIGHTING_SEQ, sources[index].cites),
         insertMedia(db, SIGHTING_SEQ, draft.media),
@@ -989,7 +992,7 @@ export async function addSighting(db: D1Database, id: number, fields: SightingFi
       const results = await db.batch<{ id: number }>([
         ...before,
         db.prepare(`INSERT INTO sightings(entry_id, first_entry, source_id, ${OCCURRENCE_COLUMNS}, created_by, created_at, updated_at) VALUES(?, ?, ${SOURCE_ID}, ${OCCURRENCE_MARKS}, ?, ?, ?) RETURNING id`)
-          .bind(id, id, source.hash, ...OCCURRENCE_FIELDS.map(field => fields[field]), who.actor, at, at),
+          .bind(id, id, source.hash, ...OCCURRENCE_FIELDS.map(field => fields[field] ?? null), who.actor, at, at),
         ...insertVias(db, SIGHTING_SEQ, source.vias),
         ...insertCites(db, SIGHTING_SEQ, source.cites),
         insertMedia(db, SIGHTING_SEQ, media),
@@ -1296,7 +1299,7 @@ async function writeSighting(db: D1Database, id: number, baseRev: number, sent: 
         ...dates.save,
         ...source.statements,
         db.prepare(`UPDATE sightings SET source_id = ${SOURCE_ID}, ${OCCURRENCE_FIELDS.map(column => `${column} = ?`).join(', ')}, rev = ?, updated_at = ? WHERE id = ? AND entry_id = ? AND rev = ? AND hidden_at IS NULL AND EXISTS (SELECT 1 FROM entries WHERE id = sightings.entry_id AND hidden_at IS NULL AND merged_into IS NULL)`)
-          .bind(source.hash, ...OCCURRENCE_FIELDS.map(field => fields[field]), rev, now(), id, current.entry_id, baseRev),
+          .bind(source.hash, ...OCCURRENCE_FIELDS.map(field => fields[field] ?? null), rev, now(), id, current.entry_id, baseRev),
         checkChanged(db, current.entry_id, who),
         db.prepare('DELETE FROM sighting_via_media WHERE sighting_id = ?').bind(id),
         db.prepare('DELETE FROM sighting_vias WHERE sighting_id = ?').bind(id),
@@ -2375,6 +2378,59 @@ export function chroniclePlace(at: string | null, before: string | null, from: s
   if (before !== null) { const found = parse(before); return found && { before: found } }
   if (from !== null) return isDecade(from) ? { at: [decadeStart(Number(from)), 0] } : undefined
   return { at: [YEAR_MIN, 0] }
+}
+
+export const MAP_LIMIT = 500
+const MAP_COLUMNS = `${TILE_COLUMNS}, s.id AS s_id, s.location AS s_location, s.lat AS s_lat, s.lng AS s_lng, s.place AS s_place, ${datingOriginal('s')} AS s_original, c.title AS c_title, c.author AS c_author, c.report_date AS c_report`
+type MapRow = TileRow & { s_id: number; s_location: string | null; s_lat: number | null; s_lng: number | null; s_place: string; s_original: string | null; c_title: string | null; c_author: string | null; c_report: string | null }
+export type MapSighting = {
+  sighting_id: number
+  location: string | null
+  lat: number | null
+  lng: number | null
+  place: string
+  title: string | null
+  author: string | null
+  date: string | null
+  tile: Tile
+}
+
+// Records placed on the ground through their located sightings. Sightings without a location stay off the map.
+export async function locatedRecords(db: D1Database) {
+  const [read, total] = await db.batch<Record<string, unknown>>([
+    db.prepare(`SELECT ${MAP_COLUMNS}
+      FROM sightings s INDEXED BY sightings_located
+      JOIN entries e ON e.id = s.entry_id
+      LEFT JOIN sources c ON c.id = s.source_id
+      WHERE s.hidden_at IS NULL
+        AND (s.location IS NOT NULL OR (s.lat IS NOT NULL AND s.lng IS NOT NULL))
+        AND e.hidden_at IS NULL AND e.merged_into IS NULL
+      ORDER BY s.entry_id, s.id
+      LIMIT ?`).bind(MAP_LIMIT + 1),
+    db.prepare("SELECT n FROM tag_counts WHERE tag = 'all'"),
+  ])
+  const rows = read.results as MapRow[]
+  const capped = rows.length > MAP_LIMIT
+  const shown = rows.slice(0, MAP_LIMIT)
+  const items: MapSighting[] = shown.map(({ s_id, s_location, s_lat, s_lng, s_place, s_original, c_title, c_author, c_report, ...tile }) => ({
+    sighting_id: s_id,
+    location: s_location,
+    lat: s_lat,
+    lng: s_lng,
+    place: s_place,
+    title: c_title,
+    author: c_author,
+    date: s_original ?? c_report,
+    tile: toTile(tile),
+  }))
+  const locatedEntries = new Set(items.map(item => item.tile.id)).size
+  const all = (total.results as { n: number }[])[0]?.n ?? 0
+  return {
+    items,
+    located: locatedEntries,
+    unlocated: Math.max(0, all - locatedEntries),
+    capped,
+  }
 }
 
 // The counts a page shows beside its filters. Tags are counted too, and read where they are listed. The

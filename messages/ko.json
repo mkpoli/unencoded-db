@@ -930,5 +930,17 @@
   "sourceGraph.quotesWorks": "인용하는 선행 문헌",
   "sourceGraph.quotedByWorks": "이 문헌을 인용하는 후행 문헌",
   "sourceGraph.showingFirst": "앞 {count}건 표시",
-  "sourceGraph.more": "더 보기"
+  "sourceGraph.more": "더 보기",
+  "nav.map": "지도",
+  "field.location": "사용·필사 지역",
+  "field.locationHint": "현·사찰·시장 등(출판지와 별도)",
+  "field.lat": "위도",
+  "field.lng": "경도",
+  "map.located": "위치 있음 {n}건",
+  "map.unlocated": "위치 없음 {n}건",
+  "map.pick": "지도에서 선택",
+  "map.hidePicker": "지도 닫기",
+  "map.clearPin": "좌표 지우기",
+  "map.showAll": "모두 보기",
+  "map.empty": "위치가 기록된 항목이 아직 없습니다."
 }

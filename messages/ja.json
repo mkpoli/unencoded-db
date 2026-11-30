@@ -930,5 +930,17 @@
   "sourceGraph.quotesWorks": "引用している先行文献",
   "sourceGraph.quotedByWorks": "この文献を引用している後続文献",
   "sourceGraph.showingFirst": "先頭{count}件を表示",
-  "sourceGraph.more": "さらに見る"
+  "sourceGraph.more": "さらに見る",
+  "nav.map": "地図",
+  "field.location": "使用・書写地",
+  "field.locationHint": "県・寺社・市場など（出版地とは別）",
+  "field.lat": "緯度",
+  "field.lng": "経度",
+  "map.located": "地点あり{n}件",
+  "map.unlocated": "地点なし{n}件",
+  "map.pick": "地図から指定",
+  "map.hidePicker": "地図を閉じる",
+  "map.clearPin": "座標を消す",
+  "map.showAll": "すべて表示",
+  "map.empty": "地点が登録された記録はまだありません。"
 }

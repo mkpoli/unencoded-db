@@ -7,6 +7,7 @@
   import PublisherField from './PublisherField.svelte'
   import ContainerField from './ContainerField.svelte'
   import AuthorField from './AuthorField.svelte'
+  import LocationPicker from './LocationPicker.svelte'
   import ViaPictures from './ViaPictures.svelte'
   import { tick, untrack } from 'svelte'
   import { flip } from 'svelte/animate'
@@ -27,7 +28,7 @@
   const uid = $props.id()
   const selected = $derived(new Set(parseSightingTypes(values.types)))
   const appears = $derived(new Set(parseContexts(values.contexts)))
-  const filled = $derived(Boolean(values.title || values.author || values.publisher || values.report_date || values.container || values.source_kind || values.original_date || values.page || values.contexts || values.style || values.closeness || values.types || values.quotes || values.note))
+  const filled = $derived(Boolean(values.title || values.author || values.publisher || values.report_date || values.container || values.source_kind || values.original_date || values.page || values.contexts || values.style || values.closeness || values.types || values.quotes || values.note || values.location || (values.lat !== null && values.lat !== undefined)))
 
   let place = $state(untrack(() => values.place ?? ''))
   let url = $state(untrack(() => values.url ?? ''))
@@ -35,6 +36,9 @@
   let reportDate = $state(untrack(() => values.report_date ?? ''))
   let originalDate = $state(untrack(() => values.original_date ?? ''))
   let author = $state(untrack(() => values.author ?? ''))
+  let location = $state(untrack(() => values.location ?? ''))
+  let lat = $state(untrack(() => values.lat !== null && values.lat !== undefined ? String(values.lat) : ''))
+  let lng = $state(untrack(() => values.lng !== null && values.lng !== undefined ? String(values.lng) : ''))
   let open = $state(untrack(() => filled))
   let fetching = $state(false), failed = $state(false)
 
@@ -403,6 +407,7 @@
       <select id="{uid}-style" class="input" name="style" value={values.style ?? ''}><option value="">{t('field.unset')}</option>{#each STYLES as item}<option value={item}>{t(`style.${item}`)}</option>{/each}</select></div>
     <div class="field"><label for="{uid}-closeness">{t('field.closeness')}</label>
       <select id="{uid}-closeness" class="input" name="closeness" bind:value={closeness} title={closeness ? t(`closeness.${closeness}.hint`) : undefined}><option value="">{t('field.unset')}</option>{#each CLOSENESS as item}<option value={item} title={t(`closeness.${item}.hint`)}>{t(`closeness.${item}`)}</option>{/each}</select></div>
+    <LocationPicker id={uid} bind:location bind:lat bind:lng />
   </div>
   <fieldset class="types">
     <legend>{t('field.context')}</legend>
