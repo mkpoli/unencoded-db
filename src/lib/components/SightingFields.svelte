@@ -7,6 +7,7 @@
   import PublisherField from './PublisherField.svelte'
   import ContainerField from './ContainerField.svelte'
   import AuthorField from './AuthorField.svelte'
+  import LocationPicker from './LocationPicker.svelte'
   import ViaPictures from './ViaPictures.svelte'
   import { tick, untrack } from 'svelte'
   import { flip } from 'svelte/animate'
@@ -23,11 +24,12 @@
   import { MEDIA_MAX } from '$lib/limits'
 
   type Sibling = { id: number; title: string | null; place: string; report_date: string | null; original_date: string | null }
-  let { values = {}, siblings = [], onphotos, onsource, onready }: { values?: Partial<SightingFields>; siblings?: readonly Sibling[]; onphotos?: (files: File[] | null) => void; onsource?: (sourceId: number | null) => void; onready?: (busy: boolean) => void } = $props()
+  type BatchSibling = { place: number; label: string; report_date?: string | null; original_date?: string | null }
+  let { values = {}, siblings = [], batchSiblings = [], onphotos, onsource, ondates, onready }: { values?: Partial<SightingFields>; siblings?: readonly Sibling[]; batchSiblings?: readonly BatchSibling[]; onphotos?: (files: File[] | null) => void; onsource?: (sourceId: number | null) => void; ondates?: (dates: { report_date: string | null; original_date: string | null }) => void; onready?: (busy: boolean) => void } = $props()
   const uid = $props.id()
   const selected = $derived(new Set(parseSightingTypes(values.types)))
   const appears = $derived(new Set(parseContexts(values.contexts)))
-  const filled = $derived(Boolean(values.title || values.author || values.publisher || values.report_date || values.container || values.source_kind || values.original_date || values.page || values.contexts || values.style || values.closeness || values.types || values.quotes || values.note))
+  const filled = $derived(Boolean(values.title || values.author || values.publisher || values.report_date || values.container || values.source_kind || values.original_date || values.page || values.contexts || values.style || values.closeness || values.types || values.quotes || values.note || values.location || (values.lat !== null && values.lat !== undefined)))
 
   let place = $state(untrack(() => values.place ?? ''))
   let url = $state(untrack(() => values.url ?? ''))
@@ -35,6 +37,9 @@
   let reportDate = $state(untrack(() => values.report_date ?? ''))
   let originalDate = $state(untrack(() => values.original_date ?? ''))
   let author = $state(untrack(() => values.author ?? ''))
+  let location = $state(untrack(() => values.location ?? ''))
+  let lat = $state(untrack(() => values.lat !== null && values.lat !== undefined ? String(values.lat) : ''))
+  let lng = $state(untrack(() => values.lng !== null && values.lng !== undefined ? String(values.lng) : ''))
   let open = $state(untrack(() => filled))
   let fetching = $state(false), failed = $state(false)
 
@@ -58,7 +63,7 @@
   const makeCite = (from?: Partial<Cite>): CiteRow => ({
     key: nextKey++,
     kind: from?.kind ?? 'quotes',
-    sighting: from?.sighting ? String(from.sighting) : '',
+    sighting: from?.draft ? `@${from.draft}` : (from?.sighting ? String(from.sighting) : ''),
     url: from?.url ?? '',
     title: from?.title ?? '',
     author: from?.author ?? '',
@@ -105,6 +110,17 @@
     viaOpen = true
     removeCite(key)
   }
+  export function remapDraftCites(map: (place: number) => number | null) {
+    for (const row of cites) {
+      const match = /^@([1-9]\d{0,4})$/.exec(row.sighting.trim())
+      if (!match) continue
+      const next = map(Number(match[1]))
+      row.sighting = next ? `@${next}` : ''
+    }
+  }
+  $effect(() => {
+    ondates?.({ report_date: reportDate || null, original_date: originalDate || null })
+  })
   const quoteSuggestions = $derived.by(() => {
     const usedSlots = cites.filter(row => !blankCite(row)).length
     const remaining = CITES_MAX - usedSlots
@@ -135,13 +151,15 @@
     citesOpen = true
   }
   const siblingById = $derived(new Map(siblings.map(item => [String(item.id), item])))
+  const batchByRef = $derived(new Map(batchSiblings.map(item => [`@${item.place}`, item])))
   const dateWarnings = $derived.by(() => {
     const list = dateOrderWarnings(
       { report_date: reportDate, original_date: originalDate, closeness },
       vias.map(row => ({ report_date: row.date })),
       cites.map(row => {
-        const sibling = siblingById.get(row.sighting.trim().replace(/^#/, ''))
-        return { report_date: row.date, target_report_date: sibling?.report_date ?? null, target_original_date: sibling?.original_date ?? null }
+        const trimmed = row.sighting.trim()
+        const target = batchByRef.get(trimmed) ?? siblingById.get(trimmed.replace(/^#/, ''))
+        return { report_date: row.date, target_report_date: target?.report_date ?? null, target_original_date: target?.original_date ?? null }
       }),
     )
     const viaMap = new Map<number, { viaYear: number; workYear: number }>()
@@ -403,6 +421,7 @@
       <select id="{uid}-style" class="input" name="style" value={values.style ?? ''}><option value="">{t('field.unset')}</option>{#each STYLES as item}<option value={item}>{t(`style.${item}`)}</option>{/each}</select></div>
     <div class="field"><label for="{uid}-closeness">{t('field.closeness')}</label>
       <select id="{uid}-closeness" class="input" name="closeness" bind:value={closeness} title={closeness ? t(`closeness.${closeness}.hint`) : undefined}><option value="">{t('field.unset')}</option>{#each CLOSENESS as item}<option value={item} title={t(`closeness.${item}.hint`)}>{t(`closeness.${item}`)}</option>{/each}</select></div>
+    <LocationPicker id={uid} bind:location bind:lat bind:lng />
   </div>
   <fieldset class="types">
     <legend>{t('field.context')}</legend>
@@ -450,8 +469,8 @@
         </div>
         <div class="field">
           <label for="{uid}-cite_sighting-{row.key}">{t('field.citeSighting')}</label>
-          <input id="{uid}-cite_sighting-{row.key}" class="input" name="cite_sighting" bind:value={row.sighting} inputmode="numeric" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder={t('field.citeSightingPlaceholder')} />
-          {#if siblings.length}
+          <input id="{uid}-cite_sighting-{row.key}" class="input" name="cite_sighting" bind:value={row.sighting} inputmode={batchSiblings.length ? undefined : 'numeric'} autocorrect="off" autocapitalize="none" spellcheck="false" placeholder={t('field.citeSightingPlaceholder')} />
+          {#if siblings.length || batchSiblings.length}
             <div class="sibling-picks">
               {#each siblings.slice(0, 16) as sibling (sibling.id)}
                 {@const picked = row.sighting.trim().replace(/^#/, '') === String(sibling.id)}
@@ -459,6 +478,16 @@
                 <button type="button" class="sibling-chip" class:picked aria-pressed={picked} onclick={() => row.sighting = picked ? '' : String(sibling.id)}>
                   <span>#{sibling.id}</span>
                   <span>{sibling.title || sibling.place}</span>
+                  {#if year}<span class="muted">{year}</span>{/if}
+                </button>
+              {/each}
+              {#each batchSiblings as sibling (sibling.place)}
+                {@const ref = `@${sibling.place}`}
+                {@const picked = row.sighting.trim() === ref}
+                {@const year = sibling.original_date ?? sibling.report_date}
+                <button type="button" class="sibling-chip" class:picked aria-pressed={picked} onclick={() => row.sighting = picked ? '' : ref}>
+                  <span>{ref}</span>
+                  <span>{sibling.label}</span>
                   {#if year}<span class="muted">{year}</span>{/if}
                 </button>
               {/each}

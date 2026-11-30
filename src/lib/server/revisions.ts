@@ -64,9 +64,16 @@ export function sightingSnapshot(raw: string): SightingFields | null {
     if (!('container' in value)) value.container = null
     if (!('source_kind' in value)) value.source_kind = null
     if (!('closeness' in value)) value.closeness = null
+    if (!('location' in value)) value.location = null
+    if (!('lat' in value)) value.lat = null
+    if (!('lng' in value)) value.lng = null
     for (const field of SIGHTING_FIELDS) {
-      if (typeof value[field] !== 'string' && value[field] !== null) return null
+      if (field === 'lat' || field === 'lng') {
+        if (value[field] !== null && (typeof value[field] !== 'number' || !Number.isFinite(value[field]))) return null
+      } else if (typeof value[field] !== 'string' && value[field] !== null) return null
     }
+    if ((value.lat === null) !== (value.lng === null)) return null
+    if (value.lat !== null && (value.lat < -90 || value.lat > 90 || value.lng < -180 || value.lng > 180)) return null
     if (value.source_kind !== sourceKind(value.source_kind)) return null
     if (value.closeness !== closenessOf(value.closeness)) return null
     quotations(value.quotes)

@@ -932,5 +932,17 @@
   "sourceGraph.quotesWorks": "Quotes older works",
   "sourceGraph.quotedByWorks": "Quoted by later works",
   "sourceGraph.showingFirst": "First {count} shown",
-  "sourceGraph.more": "More"
+  "sourceGraph.more": "More",
+  "nav.map": "Map",
+  "field.location": "Where written or used",
+  "field.locationHint": "County, temple, market, etc. (separate from publication place)",
+  "field.lat": "Latitude",
+  "field.lng": "Longitude",
+  "map.located": "{n} located",
+  "map.unlocated": "{n} unlocated",
+  "map.pick": "Pick on map",
+  "map.hidePicker": "Hide map",
+  "map.clearPin": "Clear coordinates",
+  "map.showAll": "Show all",
+  "map.empty": "No located records yet."
 }

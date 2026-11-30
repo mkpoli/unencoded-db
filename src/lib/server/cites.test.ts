@@ -426,6 +426,73 @@ test('derivation browse facets (n:unseen and n:derived) track provenance lifecyc
   }
 })
 
+test('createEntry resolves backward and forward intra-batch draft cites, updates revision snapshots and source_citations, and rejects invalid batch drafts', async () => {
+  const { db, raw } = setup()
+  // Earlier record so sighting IDs differ from 1-based batch places.
+  await createEntry(db, makeEntry('⿱山東'), makeSighting({ title: 'Earlier', url: 'https://example.test/earlier' }), [], who)
+
+  // Reject self-link, out-of-range place, 2-cycle, 3-cycle, and draft in addSighting.
+  await expect(createEntry(db, makeEntry(), makeSighting({
+    title: 'A', url: 'https://example.test/a', cites: [makeCite({ draft: 1 })],
+  }), [], who)).rejects.toThrow(CiteValidationError)
+
+  await expect(createEntry(db, makeEntry(), makeSighting({
+    title: 'A', url: 'https://example.test/a', cites: [makeCite({ draft: 3 })],
+  }), [], who, [{ fields: makeSighting({ title: 'B', url: 'https://example.test/b' }), media: [] }])).rejects.toThrow(CiteValidationError)
+
+  await expect(createEntry(db, makeEntry(), makeSighting({
+    title: 'A', url: 'https://example.test/a', cites: [makeCite({ draft: 2 })],
+  }), [], who, [{ fields: makeSighting({ title: 'B', url: 'https://example.test/b', cites: [makeCite({ draft: 1 })] }), media: [] }])).rejects.toThrow(CiteValidationError)
+
+  await expect(addSighting(db, 1, makeSighting({ title: 'Bad', url: 'https://example.test/bad', cites: [makeCite({ draft: 1 })] }), [], who)).rejects.toThrow(CiteValidationError)
+
+  // Valid chain with BOTH forward reference (place 1 -> place 2) and backward reference (place 3 -> place 1).
+  const entryId = await createEntry(
+    db,
+    makeEntry(),
+    makeSighting({
+      title: '康熙字典',
+      report_date: '1716',
+      url: 'https://example.test/kx',
+      cites: [makeCite({ kind: 'quotes', draft: 2, title: '字彙補', quote: '《字彙補》音某' })],
+    }),
+    [],
+    who,
+    [
+      { fields: makeSighting({ title: '字彙補', report_date: '1666', url: 'https://example.test/zhb' }), media: [] },
+      { fields: makeSighting({ title: '漢語大字典', report_date: '1990', url: 'https://example.test/hd', cites: [makeCite({ kind: 'quotes', draft: 1, title: '康熙字典' }), makeCite({ kind: 'derived', draft: 2, title: '字彙補', note: 'indirect' })] }), media: [] },
+    ],
+  )
+  const entry = (await getEntry(db, entryId))!
+  expect(entry.sightings).toHaveLength(3)
+  const [s1, s2, s3] = entry.sightings
+  expect(s1.cites[0]).toMatchObject({ status: 'witness', sighting: s2.id, title: '字彙補', quote: '《字彙補》音某' })
+  expect(s2.cites).toEqual([])
+  expect(s3.cites.map(cite => ({ kind: cite.kind, sighting: cite.sighting }))).toEqual([
+    { kind: 'quotes', sighting: s1.id },
+    { kind: 'derived', sighting: s2.id },
+  ])
+
+  // Revision snapshots hold real integer sighting IDs in cite order (no draft placeholders).
+  const revs = (await history(db, entryId)).filter(row => row.kind === 'sighting')
+  const snap1 = sightingSnapshot(revs.find(row => row.sighting_id === s1.id)!.snapshot)!
+  const snap3 = sightingSnapshot(revs.find(row => row.sighting_id === s3.id)!.snapshot)!
+  expect(snap1.cites?.[0]?.sighting).toBe(s2.id)
+  expect(snap3.cites?.map(cite => ({ kind: cite.kind, sighting: cite.sighting }))).toEqual([
+    { kind: 'quotes', sighting: s1.id },
+    { kind: 'derived', sighting: s2.id },
+  ])
+
+  // source_citations updated immediately for both resolved intra-batch edges.
+  const pairs = raw.query('SELECT citing_source_id, cited_source_id, records FROM source_citations ORDER BY citing_source_id, cited_source_id').all()
+  expect(pairs).toContainEqual({ citing_source_id: s1.source_id!, cited_source_id: s2.source_id!, records: 1 })
+  expect(pairs).toContainEqual({ citing_source_id: s3.source_id!, cited_source_id: s1.source_id!, records: 1 })
+
+  // Resolved intra-batch draft cites carrying titles do not falsely tag n:unseen or n:derived.
+  expect((await list(db, { filter: 'unseen' }))!.tiles).toEqual([])
+  expect((await list(db, { filter: 'derived' }))!.tiles).toEqual([])
+})
+
 test('addSighting with fulfillSourceId atomically links all matching unseen stubs on the record, preserves snapshots, updates source_citations, and guards against cycles', async () => {
   const { db, raw } = setup()
   const entry = await createEntry(db, makeEntry(), makeSighting({

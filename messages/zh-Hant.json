@@ -932,5 +932,17 @@
   "sourceGraph.quotesWorks": "引用的較早文獻",
   "sourceGraph.quotedByWorks": "被較晚文獻引用",
   "sourceGraph.showingFirst": "僅顯示前{count}處",
-  "sourceGraph.more": "檢視更多"
+  "sourceGraph.more": "檢視更多",
+  "nav.map": "地圖",
+  "field.location": "使用或書寫地",
+  "field.locationHint": "縣、寺廟、市集等（與出版地分開）",
+  "field.lat": "緯度",
+  "field.lng": "經度",
+  "map.located": "{n}筆有地點",
+  "map.unlocated": "{n}筆未有地點",
+  "map.pick": "在地圖上選取",
+  "map.hidePicker": "收起地圖",
+  "map.clearPin": "清除座標",
+  "map.showAll": "顯示全部",
+  "map.empty": "尚無標註地點的紀錄。"
 }
