@@ -2863,5 +2863,5 @@ test('a numbered page starts where the pages before it end', async () => {
   for (const limit of PAGE_SIZES) expect(await pageCursor(unread, { limit }, Math.ceil(PAGED_MAX / limit) + 1)).toBeUndefined()
   // Every size fits in one read of a search.
   for (const limit of PAGE_SIZES) expect(limit).toBeLessThan(SEARCH_WINDOW)
-  expect([null, '100', '256', '48', '24', '96', '192', '0100', '193'].map(pageSizeOf)).toEqual([PAGE, 100, 256, null, null, null, null, null, null])
+  expect([null, '24', '96', '100', '192', '256', '48', '25', '024', '193'].map(pageSizeOf)).toEqual([PAGE, 24, 96, 100, 192, 256, null, null, null, null])
 })

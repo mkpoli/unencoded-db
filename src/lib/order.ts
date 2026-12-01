@@ -16,7 +16,7 @@ export const seedOf = (value: string | null | undefined) => value && /^(0|[1-9]\
 // so the grid's rows fill, and is at most the candidates one read of a search tests. A tile reads one stored drawing.
 // 100 is a square of 10 by 10; 256 is a square of 16 by 16.
 export const PAGE = 48
-export const PAGE_SIZES = [48, 100, 256] as const
+export const PAGE_SIZES = [24, 48, 72, 96, 100, 144, 192, 256] as const
 export const pageSizeOf = (value: string | null | undefined) => !value ? PAGE : (PAGE_SIZES as readonly number[]).includes(Number(value)) && String(Number(value)) === value && Number(value) !== PAGE ? Number(value) : null
 // The page numbers a pager offers: the first, the last and those beside the open ones, with null where numbers are left out.
 export function pageSteps(from: number, to: number, last: number, beside = 2): (number | null)[] {
