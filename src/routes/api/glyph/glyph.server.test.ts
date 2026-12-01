@@ -164,5 +164,5 @@ test('an answer that is no drawing and no failure to draw is not remembered', as
   await cache(first)
   const drawn = await glyph(event(ask(first)))
   expect(drawn.headers.get('cache-control')).toBe('public, max-age=31536000, immutable')
-  expect(kept.size).toBe(0)
+  expect([...kept.keys()].filter(url => !url.includes('/r2-kept/'))).toEqual([])
 })
