@@ -71,6 +71,19 @@ test('a description with a layout is drawn part by part as markup, and kept unde
   expect(kept).toEqual([moved.ids, glyphName(moved)].map(name => `glyphs/${composerDrawing('sans', name.includes('\n'))}/${new Bun.CryptoHasher('sha256').update(name).digest('hex')}.txt`))
 })
 
+test('parts mode wraps each top-level component in a data-part group under its own cache folder', async () => {
+  const { bucket, kept, context } = await bopomofo()
+  const layered = await drawGlyph(bucket, { ids: '⿰ㄍㄎ', parts: true }, context)
+  expect(layered).toContain('data-part="0"')
+  expect(layered).toContain('data-part="1"')
+  expect(layered).not.toContain('data-layer=')
+  expect(kept).toEqual([`glyphs/${composerDrawing('sans', true, true)}/${new Bun.CryptoHasher('sha256').update('⿰ㄍㄎ').digest('hex')}.txt`])
+  // A unary wrapper around a multi-part operator still maps the inner operands to their part indices.
+  const wrapped = await drawGlyph(bucket, { ids: '〾⿰ㄍㄎ', parts: true }, context)
+  expect(wrapped).toContain('data-part="0"')
+  expect(wrapped).toContain('data-part="1"')
+})
+
 test('each style keeps its drawings in its own folder', async () => {
   const key = (style: 'sans' | 'serif') => `glyphs/${composerDrawing(style)}/${new Bun.CryptoHasher('sha256').update('⿰魚羊').digest('hex')}.txt`
   const bucket = {
@@ -184,12 +197,15 @@ function bucketOf(objects: Record<string, Stored> = {}) {
 // The edge every isolate of a place shares, as `caches.default`.
 function edgeOf() {
   const held = new Map<string, Response>(), matches: string[] = [], puts: string[] = []
+  const keyOf = (request: Request | string) => typeof request === 'string' ? request : request.url
   ;(globalThis as { caches?: unknown }).caches = { default: {
-    match: async (address: string) => {
+    match: async (request: Request | string) => {
+      const address = keyOf(request)
       matches.push(address)
       return held.get(address)?.clone()
     },
-    put: async (address: string, response: Response) => {
+    put: async (request: Request | string, response: Response) => {
+      const address = keyOf(request)
       puts.push(address)
       held.set(address, response)
     },

@@ -43,7 +43,7 @@ test('the form starts from a visible sighting', async () => {
   const form = page([{ place: 'A dictionary', url: 'https://example.test/book', title: 'Book', page: '12', original_date: '1617', note: 'only this character' }])
   await expect(actions.default(event(form))).rejects.toMatchObject({ status: 303 })
   const tags = await tagList(db)
-  expect(tags).toHaveLength(35)
+  expect(tags).toHaveLength(49)
   expect(await load(event(undefined, '?sighting=1'))).toEqual({ seed: { id: 1, entry: 1, values: { url: 'https://example.test/book', title: 'Book', author: null, publisher: null, report_date: null, container: null, source_kind: null, vias: [], place: 'A dictionary', original_date: '1617', page: '12' }, pictures: [] }, tags, groups: [] })
   expect(await load(event())).toEqual({ seed: null, tags, groups: [] })
   expect(await load(event(undefined, '?sighting=9'))).toEqual({ seed: null, tags, groups: [] })
@@ -66,7 +66,7 @@ test('a via link satisfies the picture or link rule, must be a web link, and is 
 test('each description is a value of its own, in the order given', async () => {
   const { event, raw } = fixture()
   const form = page([{ place: 'A shop sign', url: 'https://example.test/sign' }], { ids: ['⿰山東', '⿱山東', ' ', '⿰山東', '⿰山⿻日木'] })
-  await expect(actions.default(event(form))).rejects.toMatchObject({ status: 303, location: '/en/entry/1' })
+  await expect(actions.default(event(form))).rejects.toMatchObject({ status: 303, location: '/en/R+0001' })
   expect(raw.query("SELECT value FROM claims WHERE kind = 'ids' ORDER BY position").all()).toEqual([{ value: '⿰山東' }, { value: '⿱山東' }, { value: '⿰山⿻日木' }])
   expect(raw.query('SELECT ids FROM entries').get()).toEqual({ ids: '⿰山東' })
 })
@@ -88,7 +88,7 @@ test('a record is saved with every sighting of the form', async () => {
     { place: 'Page 40', ...book, note: 'a second form', pictures: [picture(13)] },
     { place: 'A post', url: 'https://example.test/post' },
   ], { ids: '⿰山東', description: 'Seen three times' })
-  await expect(actions.default(event(form))).rejects.toMatchObject({ status: 303, location: '/en/entry/1' })
+  await expect(actions.default(event(form))).rejects.toMatchObject({ status: 303, location: '/en/R+0001' })
   expect(count('entries')).toBe(1)
   expect(raw.query('SELECT entry_id, first_entry, place, note, types FROM sightings ORDER BY id').all()).toEqual([
     { entry_id: 1, first_entry: 1, place: 'Page 12', note: null, types: '["definition","reading"]' },
@@ -119,7 +119,7 @@ test('a claim names the evidence of the form by its place, and is saved with the
   await expect(actions.default(event(page([{ place: 'Elsewhere', url: 'https://example.test/0' }])))).rejects.toMatchObject({ status: 303 })
   const form = page([{}, { place: 'Page 12', url: 'https://example.test/12' }, { place: 'Page 40', url: 'https://example.test/40' }],
     { ...linked, 'sightings.mean0001': ['2', '3'], 'sightings.read0001': ['1', '3', '9'], 'sightings.rela0001': '2' })
-  await expect(actions.default(event(form))).rejects.toMatchObject({ status: 303, location: '/en/entry/2' })
+  await expect(actions.default(event(form))).rejects.toMatchObject({ status: 303, location: '/en/R+0002' })
   expect(raw.query('SELECT id, place FROM sightings WHERE entry_id = 2 ORDER BY id').all()).toEqual([{ id: 2, place: 'Page 12' }, { id: 3, place: 'Page 40' }])
   // The first section was left empty and the ninth does not exist, so neither is evidence of anything.
   const stored = [
@@ -223,4 +223,36 @@ test('a picture alone is enough for a sighting', async () => {
   await expect(actions.default(event(page([{ pictures: [picture()] }], { ids: '⿰山東' })))).rejects.toMatchObject({ status: 303 })
   expect(count('sightings')).toBe(1)
   expect(count('sighting_media')).toBe(1)
+})
+
+test('intra-batch @place cites resolve across skipped empty sections and reject cycles', async () => {
+  const { event, raw, count } = fixture()
+  // Create an earlier record so sighting IDs differ from 1-based batch places.
+  await expect(actions.default(event(page([{ place: 'Earlier', url: 'https://example.test/0' }])))).rejects.toMatchObject({ status: 303 })
+
+  // Section 1 empty (dropped), section 2 is Zihui Bu (becomes place 1), section 3 is Kangxi citing @2 (remaps to @1 -> sighting id 2).
+  const form = page([
+    {},
+    { place: '字彙補 p. 1', title: '字彙補', url: 'https://example.test/zhb' },
+    { place: '康熙字典 p. 12', title: '康熙字典', url: 'https://example.test/kx', cite_kind: 'quotes', cite_sighting: '@2' } as any,
+  ], { ids: '⿰山東' })
+  await expect(actions.default(event(form))).rejects.toMatchObject({ status: 303, location: '/en/R+0002' })
+  expect(raw.query('SELECT sighting_id, cited_id, kind FROM sighting_cites ORDER BY sighting_id').all()).toEqual([
+    { sighting_id: 3, cited_id: 2, kind: 'quotes' },
+  ])
+
+  // Intra-batch cycle (@2 <-> @1) rejected before writing anything.
+  const cycleForm = page([
+    { place: 'A', url: 'https://example.test/a', cite_kind: 'quotes', cite_sighting: '@2' } as any,
+    { place: 'B', url: 'https://example.test/b', cite_kind: 'quotes', cite_sighting: '@1' } as any,
+  ], { ids: '⿱山東' })
+  const res = await actions.default(event(cycleForm)) as any
+  expect(res).toMatchObject({ status: 400, data: { error: 'citeCycle', sighting: 1 } })
+  const selfForm = page([
+    { place: 'A', url: 'https://example.test/a' },
+    { place: 'B', url: 'https://example.test/b', cite_kind: 'quotes', cite_sighting: '@2' } as any,
+  ], { ids: '⿱山東' })
+  const selfRes = await actions.default(event(selfForm)) as any
+  expect(selfRes).toMatchObject({ status: 400, data: { error: 'citeSelf', sighting: 2 } })
+  expect(count('entries')).toBe(2)
 })

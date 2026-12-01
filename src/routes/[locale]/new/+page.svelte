@@ -1,7 +1,6 @@
 <script lang="ts">
   import Seo from '$lib/components/Seo.svelte'
   import PictureList from '$lib/components/PictureList.svelte'
-  import ScriptPicker from '$lib/components/ScriptPicker.svelte'
   import SightingFields from '$lib/components/SightingFields.svelte'
   import CharacterFields from '$lib/components/CharacterFields.svelte'
   import CompositionField from '$lib/components/CompositionField.svelte'
@@ -10,6 +9,7 @@
   import RelationFields from '$lib/components/RelationFields.svelte'
   import { createSenseDraft } from '$lib/sense-draft.svelte'
   import TagFields from '$lib/components/TagFields.svelte'
+  import { DEFAULT_SCRIPT_TAG } from '$lib/tags'
   import SubmitBar from '$lib/components/SubmitBar.svelte'
   import { compositionOf, primaryLayoutOf, valuesOf } from '$lib/claims'
   import { ADD_SIGHTINGS_MAX, MEDIA_MAX } from '$lib/limits'
@@ -32,10 +32,12 @@
   let sightings = $state(typed.length ? typed.map(sighting) : [sighting(untrack(() => form ? {} : data.seed?.values ?? {}))])
   const lists: Record<number, PictureList | null> = {}
   const sections: Record<number, HTMLElement | null> = {}
+  const fieldRefs: Record<number, SightingFields | null> = {}
   let preparing = $state<Record<number, boolean>>({}), found = $state<Record<number, boolean>>({})
   let seeding = $state(false)
   const busy = $derived(seeding || sightings.some(item => preparing[item.key] || found[item.key]))
   let sightingSources = $state<Record<number, number | null>>({})
+  let sightingDates = $state<Record<number, { report_date: string | null; original_date: string | null }>>({})
   const activeSourceIds = $derived([...new Set(sightings.map(item => sightingSources[item.key]).filter((id): id is number => id != null))])
   let sourceTags = $state<string[]>([])
   $effect(() => {
@@ -61,8 +63,15 @@
   }
   async function remove(key: number) {
     const at = sightings.findIndex(item => item.key === key)
+    if (at < 0) return
+    const removedPlace = at + 1
     sightings.splice(at, 1)
     delete sightingSources[key]
+    delete sightingDates[key]
+    delete fieldRefs[key]
+    for (const other of sightings) {
+      fieldRefs[other.key]?.remapDraftCites(place => place === removedPlace ? null : place > removedPlace ? place - 1 : place)
+    }
     await tick()
     sections[sightings[Math.max(0, at - 1)].key]?.focus()
   }
@@ -104,6 +113,7 @@
     ids: ['.descriptions input:not([type="hidden"])'],
     readings: ['input[name="reading_doculect"]', 'input[name="reading"]', 'textarea[name="meaning"]'],
     encodings: ['input[name="encoding_charset"]', 'input[name="encoding_code"]', 'select[name="encoding_charset"]'],
+    documents: ['input[name="document_number"]', 'input[name="document_page"]', 'input[name="document_url"]'],
     relatedCharacters: ['input[name="related_character"][required]'],
     ivd: ['input[name="ivd_sequence"]', 'select[name="ivd_status"]'],
     creators: ['input[name="creator"]'],
@@ -187,6 +197,7 @@
     // The choice and its sequence are one answer, and so are a code and its set.
     if (control.matches('[name="ivd_status"], [name="ivd_sequence"]')) formEl?.querySelectorAll('[name="ivd_status"], [name="ivd_sequence"]').forEach(item => item.removeAttribute('aria-invalid'))
     if (control.matches('[name="encoding_charset"], [name="encoding_code"]')) formEl?.querySelectorAll('[name="encoding_charset"], [name="encoding_code"]').forEach(item => item.removeAttribute('aria-invalid'))
+    if (control.matches('[name="document_number"], [name="document_page"], [name="document_url"]')) formEl?.querySelectorAll('[name="document_number"], [name="document_page"], [name="document_url"]').forEach(item => item.removeAttribute('aria-invalid'))
     // A link or a picture answers the evidence rule for the whole sighting.
     const section = control.closest('[data-sighting]')
     if (section) {
@@ -229,10 +240,9 @@
   <form class="form" method="POST" enctype="multipart/form-data" bind:this={formEl} onsubmit={weigh} oninvalidcapture={invalid} oninput={clearInvalid} onchange={clearInvalid}>
     {#if data.seed}<input type="hidden" name="seed" value={data.seed.id} />{/if}
     <section class="panel character">
-      <CharacterFields values={descriptions} {layout} bind:primary seed={data.seed ? { id: data.seed.id, entry: data.seed.entry } : null} onfill={facts => filled = facts}>
+      <CharacterFields values={descriptions} {layout} glyph={values?.glyph ?? null} bind:primary seed={data.seed ? { id: data.seed.id, entry: data.seed.entry } : null} onfill={facts => filled = facts}>
         <div class="sheet">
           <CompositionField ids={primary} value={composition} />
-          <ScriptPicker value={values?.script} other={values?.script_other} />
           <IdentityFields {claims} radical={values?.radical} strokes={values?.strokes} fill={filled} ids={primary} />
         </div>
       </CharacterFields>
@@ -246,14 +256,22 @@
           {#if index > 0}<button type="button" class="text-button remove" aria-label={t('add.sightingRemove', { n: index + 1 })} onclick={() => remove(item.key)}>{t('form.remove')}</button>{/if}
           <input type="hidden" name={SIGHTING_START} />
           <PictureList bind:this={lists[item.key]} max={MEDIA_MAX} onready={working => preparing[item.key] = working} />
-          <SightingFields values={item.seen} onphotos={files => lists[item.key]?.offer(files)} onsource={id => sightingSources[item.key] = id} onready={working => found[item.key] = working} />
+          <SightingFields
+            bind:this={fieldRefs[item.key]}
+            values={item.seen}
+            batchSiblings={sightings.length > 1 ? sightings.flatMap((other, otherIndex) => other.key === item.key ? [] : [{ place: otherIndex + 1, label: t('add.sighting', { n: otherIndex + 1 }), ...sightingDates[other.key] }]) : []}
+            onphotos={files => lists[item.key]?.offer(files)}
+            onsource={id => sightingSources[item.key] = id}
+            ondates={dates => sightingDates[item.key] = dates}
+            onready={working => found[item.key] = working}
+          />
         </fieldset>
       {/each}
       {#if sightings.length < ADD_SIGHTINGS_MAX}<div><button type="button" class="text-button" onclick={add}>+ {t('entry.addSighting')}</button></div>{/if}
     </section>
     <details class="panel filing" open>
       <summary class="section-title">{t('field.filing')}</summary>
-      <div class="group filed"><TagFields tags={data.tags} groups={data.groups} selected={valuesOf(claims, 'tag')} collections={valuesOf(claims, 'collection')} suggested={sourceTags} /></div>
+      <div class="group filed"><TagFields tags={data.tags} groups={data.groups} selected={values ? valuesOf(claims, 'tag') : [DEFAULT_SCRIPT_TAG]} collections={valuesOf(claims, 'collection')} suggested={sourceTags} /></div>
     </details>
     <section class="panel noted">
       <div class="titled"><label class="section-title" for="description">{t('field.notes')}</label><span class="subtitle" id="description-note">{t('field.description')}</span></div>

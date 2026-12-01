@@ -1,7 +1,8 @@
 <script lang="ts">
   // A sighting's chain of go-betweens, nearest the cited work first. Each link carries the whole
-  // citation: the title, the author, what it appeared in, the publisher, the date, and a web address where
-  // there is one. Its name is not said twice.
+  // citation: the title, the author, what it appeared in, the publisher, the date, and a web address and
+  // archived copies where there are some. Its name is not said twice.
+  import ArchiveLinks from './ArchiveLinks.svelte'
   import EvidenceDate from './EvidenceDate.svelte'
   import type { DateReading } from '$lib/dates'
   import { href, media, t } from '$lib/t'
@@ -10,7 +11,8 @@
   import type { Via as StoredVia, ViaPicture } from '$lib/server/entries'
 
   type Via = StoredVia & { id?: number }
-  let { vias, label = true, dates, pictures = false }: { vias: readonly Via[]; label?: boolean; dates?: Map<string, DateReading | null>; pictures?: boolean } = $props()
+  // `archives` are the copies web archives keep of each linked source, by source.
+  let { vias, label = true, dates, archives, pictures = false, witnesses }: { vias: readonly Via[]; label?: boolean; dates?: Map<string, DateReading | null>; archives?: ReadonlyMap<number, readonly string[]>; pictures?: boolean; witnesses?: ReadonlyMap<number, number> } = $props()
   const meta = (via: Via, fields: readonly NameField[]) => sourceByline(via, fields, t, ['author', 'container', 'source_kind', 'publisher'])
   // As large as fits, so the frame is never wider than the picture; a long screenshot is shown by its top.
   // Many pictures are shown smaller, so a long message does not push the rest of the record away.
@@ -29,28 +31,31 @@
       {#each vias as via, position (position)}
         {@const name = sourceName(via, t)}
         {@const byline = meta(via, name.fields)}
+        {@const witnessId = via.id ? witnesses?.get(via.id) : undefined}
         <li class="item">
           {#if position}<span class="arrow" aria-hidden="true">←</span>{/if}
           <div class="node">
             <span class="title">
               {#if via.id}
                 <a class="text-link" href={href(`/source/${via.id}`)}>{name.text}</a>
-                {#if web(via.url)} <a class="text-link url" href={via.url} target="_blank" rel="noopener noreferrer" aria-label={t('field.url')}>↗</a>{/if}
+                {#if web(via.url)}{' '}<a class="text-link url" href={via.url} target="_blank" rel="noopener noreferrer" aria-label={t('field.url')}>↗</a>{/if}
               {:else if web(via.url)}
                 <a class="text-link" href={via.url} target="_blank" rel="noopener noreferrer">{name.text}</a>
               {:else}
                 <span>{name.text}</span>
               {/if}
+              {#if witnessId}{' '}<a class="witness-pill" href="#sighting-{witnessId}">{t('cite.foundThroughSighting', { id: witnessId })}</a>{/if}
             </span>
             {#if byline || via.report_date}
               <span class="meta">
                 {byline}{#if via.report_date}{#if byline}{' · '}{/if}<EvidenceDate text={via.report_date} reading={dates?.get(via.report_date)} />{/if}
               </span>
             {/if}
+            {#if via.id && archives?.get(via.id)}<ArchiveLinks archives={archives.get(via.id)!} compact />{/if}
             {#if via.quote}<blockquote class="quote">{via.quote}</blockquote>{/if}
             {#if pictures && via.pictures?.length}
               <div class="pictures">
-                {#each via.pictures as picture, index (picture.image_key)}
+                {#each via.pictures as picture, index (`${index}:${picture.image_key}`)}
                   <a href={media(picture.image_key)} target="_blank" rel="noopener"><img src={media(picture.thumb_key)} {...shown(picture, via.pictures.length)} alt={pictureAlt([name.text, via.author], index, via.pictures.length)} loading="lazy" decoding="async" /></a>
                 {/each}
               </div>
@@ -76,4 +81,6 @@
   .pictures a:hover { border-color: var(--line-strong) }
   .pictures img { display: block; max-inline-size: 100%; block-size: auto; object-fit: cover; object-position: top }
   .quote { max-width: 75ch; margin: 4px 0 0; padding: 2px 0 2px 10px; border-left: 2px solid var(--line-strong); white-space: pre-wrap; overflow-wrap: anywhere }
+  .witness-pill { display: inline-flex; align-items: center; padding: 2px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface-sunken); font-size: 12.5px }
+  .witness-pill:hover, .witness-pill:focus-visible { border-color: var(--accent); color: var(--accent) }
 </style>

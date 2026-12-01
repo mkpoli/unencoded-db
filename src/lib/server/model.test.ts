@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { isOperator, partRowsOf } from '$lib/structure'
 import { newClaim, readClaims, type Claim } from '$lib/claims'
 import { addSighting, claimedBy, createEntry, editEntry, editSighting, exportPage, getEntry, getSighting, history, list, mediaVisible, mergeEntry, readSightingFields, redactRevision, restoreSighting, revertEntry, setHidden, sourcePage, unmergeEntry, type EntryFields, type SightingFields, type StoredImage, type Via } from './entries'
 import { readFileSync } from 'node:fs'
@@ -9,8 +10,8 @@ import { openTestDb } from './testdb'
 
 const migration = (name: string) => readFileSync(join(import.meta.dir, '../../../migrations', name), 'utf8')
 const who = { actor: 'p1', ip: null }
-const fields = (claims: Claim[] = []): EntryFields => ({ script: 'han', script_other: null, description: null, radical: null, strokes: null, claims })
-const seen = (extra: Partial<SightingFields> = {}): SightingFields => ({ place: 'a shop sign', url: null, title: null, author: null, publisher: null, report_date: null, container: null, source_kind: null, vias: [], original_date: null, page: null, contexts: null, style: null, types: null, quotes: null, note: null, ...extra })
+const fields = (claims: Claim[] = []): EntryFields => ({ description: null, radical: null, strokes: null, claims })
+const seen = (extra: Partial<SightingFields> = {}): SightingFields => ({ place: 'a shop sign', url: null, title: null, author: null, publisher: null, report_date: null, container: null, source_kind: null, vias: [], closeness: null, original_date: null, page: null, contexts: null, style: null, types: null, quotes: null, note: null, ...extra })
 const image = (name: string, box: string | null = null): StoredImage => ({ image_key: `${name}.jpg`, image_type: 'image/jpeg', image_w: 10, image_h: 10, thumb_key: `${name}-t.jpg`, box })
 const claim = (kind: Claim['kind'], value: string, data: Claim['data'] = null, links: Partial<Pick<Claim, 'sightings' | 'under'>> = {}): Claim => newClaim(kind, value, data, links)
 const book = { title: '字書', author: '某', publisher: '某社', report_date: '1900', url: null }
@@ -31,9 +32,9 @@ describe('claims', () => {
     expect(found!.claims).toEqual(claims)
     expect((await claimedBy(db, 'ids', '⿰山东')).map(row => row.id)).toEqual([id])
     expect((await claimedBy(db, 'encoding', 'U+5D20')).map(row => row.id)).toEqual([id])
-    for (const facet of ['t:hakka', 't:dialect', 't:IRG']) expect((await list(db, { script: 'han', facet }))!.tiles.map(tile => tile.id)).toEqual([id])
-    expect((await list(db, { script: 'han', facet: 't:music' }))!.tiles).toEqual([])
-    expect((await list(db, { script: 'han', query: '⿰山东' }))!.tiles.map(tile => tile.id)).toEqual([id])
+    for (const facet of ['t:hakka', 't:dialect', 't:IRG']) expect((await list(db, { facet }))!.tiles.map(tile => tile.id)).toEqual([id])
+    expect((await list(db, { facet: 't:music' }))!.tiles).toEqual([])
+    expect((await list(db, { query: '⿰山东' }))!.tiles.map(tile => tile.id)).toEqual([id])
   })
 
   test('an edit replaces the claims, a revert brings them back, and the journal holds both', async () => {
@@ -45,7 +46,7 @@ describe('claims', () => {
     const first = await db.prepare("SELECT id FROM revisions WHERE entry_id = ? AND kind = 'create'").bind(id).first<{ id: number }>()
     expect(await revertEntry(db, id, first!.id, who)).toEqual({ ok: true, rev: 3 })
     expect((await getEntry(db, id))!.claims).toEqual([tung])
-    expect((await list(db, { script: 'han', query: 'dong' }))!.tiles).toEqual([])
+    expect((await list(db, { query: 'dong' }))!.tiles).toEqual([])
   })
 
   test('a claim rests only on a sighting of its own record', async () => {
@@ -432,7 +433,7 @@ describe('pictures', () => {
     const { db } = open()
     const id = await createEntry(db, fields(), seen({ report_date: '2026-11-07', original_date: '1850', types: '["mention"]' }), [], who)
     await addSighting(db, id, seen({ report_date: '1700', types: '["reading"]' }), [], who)
-    const tile = (await list(db, { script: 'han' }))!.tiles[0]
+    const tile = (await list(db, {}))!.tiles[0]
     expect([tile.sightings, tile.types, tile.firstYear, tile.firstYearKind]).toEqual([2, ['mention', 'reading'], '1700', 'report'])
   })
 })
@@ -502,7 +503,7 @@ describe('search by an encoded character', () => {
     const { db } = open()
     const id = await createEntry(db, fields([claim('ids', '⿳吅工吅'), claim('encoding', 'U+5650', { charset: 'unicode' })]), seen(), [], who)
     await createEntry(db, fields([claim('ids', '⿰山東'), claim('encoding', 'A140', { charset: 'big5' })]), seen(), [], who)
-    expect((await list(db, { script: 'han', query: '噐' }))!.tiles.map(tile => tile.id)).toEqual([id])
+    expect((await list(db, { query: '噐' }))!.tiles.map(tile => tile.id)).toEqual([id])
   })
 })
 
@@ -512,9 +513,11 @@ describe('part rows', () => {
   test('a record has one part row per distinct part of each of its descriptions, kept current on every write', async () => {
     const { db, raw } = open()
     const id = await createEntry(db, fields([claim('ids', '⿰⺅⿱木木'), claim('ids', '⿰⼈水')]), seen({ report_date: '1930' }), [], who)
-    expect(parts(raw)).toEqual(['人', '亻', '木', '水'].sort().map(part => ({ entry_id: id, tag: `p:${part}`, sightings: 0, year: null })))
+    const rows = [...new Set([...partRowsOf('⿰⺅⿱木木'), ...partRowsOf('⿰⼈水')])].sort()
+    expect(rows).toEqual(expect.arrayContaining(['p:人', 'p:亻', 'p:木', 'p:水', 'p:⿰', 'p:⿱', 'p:⿱木木', 'p:⿰亻？', 'p:⿰？水']))
+    expect(parts(raw)).toEqual(rows.map(tag => ({ entry_id: id, tag, sightings: 0, year: null })))
     await editEntry(db, id, 1, fields([claim('ids', '⿰火土')]), who, null)
-    expect(parts(raw).map(row => row.tag)).toEqual(['p:土', 'p:火'])
+    expect(parts(raw).map(row => row.tag)).toEqual(partRowsOf('⿰火土').sort())
     await setHidden(db, { entry: id }, true, who, null)
     expect(parts(raw)).toEqual([])
     expect((raw.query("SELECT tag FROM tag_counts WHERE tag GLOB 'p:*'").all())).toEqual([])
@@ -529,7 +532,8 @@ describe('part rows', () => {
     const merged = await createEntry(db, fields([claim('ids', '⿰火火')]), seen(), [], who)
     await mergeEntry(db, merged, a, who, null)
     await createEntry(db, fields(), seen(), [], who)
-    const written = parts(raw)
+    // The migration files the parts; the structures are filed by a write or by scripts/sweep-structures.ts.
+    const written = parts(raw).filter(row => [...row.tag.slice(2)].length === 1 && !isOperator(row.tag.slice(2)))
     expect(written).toHaveLength(9)
     raw.exec("DELETE FROM entry_tags WHERE tag GLOB 'p:*'")
     raw.exec(migration('0020_part_tags.sql').slice(migration('0020_part_tags.sql').indexOf('WITH RECURSIVE')))

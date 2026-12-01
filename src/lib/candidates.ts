@@ -1,16 +1,18 @@
 // Likely duplicates of a description being typed, from the encoded characters (indexed here the first time
-// a query asks, once per page) and from the records (`/api/candidates`, tiered here too).
+// a query asks, once per page), IRG WS2024 candidates (`/irg-ws2024.tsv`), and records (`/api/candidates`).
 import { describedTable } from './encoded'
 import { buildIndex, keepBest, lookup, TIER_MAX, TIERS, type Index } from './encoded-index'
+import { buildWsIndex, lookupWs, ws2024Table, type IrgWsEntry, type WsIndex } from './irg-ws-candidates'
 import { splitIds } from './ids'
 import { retrying } from './retrying'
 import { tierRecords as tiered, type RecordCandidate } from './record-tiers'
 import { expandedLeaves, looseLeaves, type Data, type Tier } from './similar'
 
-export { TIER_MAX, TIERS, type RecordCandidate }
+export { TIER_MAX, TIERS, type IrgWsEntry, type RecordCandidate }
 export type Found =
   | { source: 'record'; tier: Tier; score: number; record: RecordCandidate }
   | { source: 'encoded'; tier: Tier; score: number; char: string; ids: string }
+  | { source: 'irg-ws'; tier: Tier; score: number; entry: IrgWsEntry }
 
 const index = retrying<Index>(() => describedTable().then(buildIndex))
 /** The encoded characters whose descriptions are the same, probable or similar. A failed table load is tried again by the next query. */
@@ -21,6 +23,16 @@ export async function encodedCandidates(ids: string): Promise<Found[]> {
 // Without the table a record is still tiered by its own text, radicals and groups.
 const without: Data = { described: new Map() }
 const table = (): Promise<Data> => describedTable().catch(() => without)
+
+const wsIndex = retrying<WsIndex>(async () => {
+  const [entries, data] = await Promise.all([ws2024Table(), describedTable()])
+  return buildWsIndex(entries, data)
+})
+/** IRG Working Set 2024 candidates whose descriptions match the typed IDS or parts. */
+export async function irgWsCandidates(ids: string): Promise<Found[]> {
+  const [loaded, data] = await Promise.all([wsIndex(), describedTable()])
+  return lookupWs(loaded, ids, data).map(hit => ({ source: 'irg-ws', ...hit }))
+}
 
 /** The records the server named, tiered by all their descriptions; without the table, by their text, radicals and groups. */
 export async function tierRecords(ids: string, records: readonly RecordCandidate[]): Promise<Found[]> {

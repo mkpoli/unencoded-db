@@ -1,16 +1,43 @@
 import { taxonomy } from '$lib/server/tags'
 import { error, redirect } from '@sveltejs/kit'
-import { alsoSearch, counts, creatorCounts, creatorTag, cursorOf, decadeTag, exactSearchIds, facetTag, list, listTag, markTags, pageCount, pageCursor, pageOf, radicalTag, SEARCH_LENGTH_MAX, SEARCH_TERMS_MAX, searchTotal, terms } from '$lib/server/entries'
+import { alsoSearch, counts, creatorCounts, creatorTag, cursorOf, decadeTag, excludeFacetTags, facetTag, list, listTag, markTags, pageCount, pageCursor, pageOf, radicalTag, searchProblem, searchTotal, yearRangeOf } from '$lib/server/entries'
 import { env } from '$lib/server/guard'
 import { tileGlyphs } from '$lib/server/glyphs'
-import { parseRecordCode } from '$lib/code'
+import { parseRecordCode, recordCode } from '$lib/code'
 import { orderOf, pageSizeOf, seedOf } from '$lib/order'
+import { BROWSE_PREFS_COOKIE, cleanExcludeTags, parseBrowsePrefs, parseYearBound } from '$lib/browse-prefs'
 import type { PageServerLoad } from './$types'
+
+const FILTER_PARAMS = ['q', 'filter', 'collection', 'tag', 'genre', 'script', 'creator', 'radical', 'decade', 'in', 'out', 'not', 'from', 'to', 'after', 'page'] as const
 
 export const load: PageServerLoad = async (event) => {
   const { searchParams } = event.url
-  // A script keeps the list to the records written in it: ?script=nom. Without one, every script is listed.
-  const script = searchParams.get('script') || null
+  const db = env(event).DB
+  // When opening the bare browse root with no filter params, apply the reader's remembered exclusions/year range if set.
+  if (!FILTER_PARAMS.some(key => searchParams.has(key))) {
+    const saved = parseBrowsePrefs(event.cookies?.get?.(BROWSE_PREFS_COOKIE))
+    if (saved.excludeTags.length || saved.yearFrom !== null || saved.yearTo !== null) {
+      const next = new URL(event.url)
+      for (const item of saved.excludeTags) next.searchParams.append('not', item)
+      if (saved.yearFrom !== null) next.searchParams.set('from', String(saved.yearFrom))
+      if (saved.yearTo !== null) next.searchParams.set('to', String(saved.yearTo))
+      redirect(302, `${next.pathname}${next.search}`)
+    }
+  }
+  // Legacy ?script= links resolve to their script tag (or drop ?script=other) via permanent redirect.
+  const rawScript = searchParams.get('script')?.normalize('NFC').trim() || null
+  if (rawScript) {
+    const next = new URL(event.url)
+    next.searchParams.delete('script')
+    if (rawScript === 'other') redirect(301, `${next.pathname}${next.search}`)
+    const { tags } = await taxonomy(db)
+    const matched = tags.find(item => item.name === rawScript || item.label === rawScript || item.aliases.includes(rawScript))
+    if (!matched) error(404)
+    if (!next.searchParams.get('tag') && !next.searchParams.get('genre') && !next.searchParams.get('collection')) {
+      next.searchParams.set('tag', matched.name)
+    }
+    redirect(301, `${next.pathname}${next.search}`)
+  }
   const filter = searchParams.get('filter') || null
   // A collection or a tag narrows the list: ?collection=, ?tag= (or legacy ?genre=).
   const genre = searchParams.get('genre'), collection = searchParams.get('collection'), rawTag = searchParams.get('tag')
@@ -22,6 +49,10 @@ export const load: PageServerLoad = async (event) => {
   const radical = searchParams.get('radical') || null
   // A decade keeps the list to the records first seen in it: ?decade=1930.
   const decade = searchParams.get('decade') || null
+  // Excluded tags leave matching records out of the list: ?not=擬造字, repeatable.
+  const rawExcluded = searchParams.getAll('not').map(v => v.normalize('NFC').trim()).filter(Boolean)
+  // Year bounds narrow dated records to an inclusive range: ?from=1600&to=1949.
+  const rawFrom = parseYearBound(searchParams.get('from')), rawTo = parseYearBound(searchParams.get('to'))
   // A marked work keeps the list to the records in it or to the ones not in it: ?in=, ?out=, each as often as needed.
   const within = [...new Set(searchParams.getAll('in'))], without = [...new Set(searchParams.getAll('out'))]
   const query = (searchParams.get('q') ?? '').trim()
@@ -41,11 +72,8 @@ export const load: PageServerLoad = async (event) => {
     dealt.searchParams.set('seed', String(crypto.getRandomValues(new Uint32Array(1))[0]))
     redirect(302, `${dealt.pathname}${dealt.search}`)
   }
-  if (!listTag(script, filter) || facetTag(rawFacet) === undefined || creatorTag(requestedCreator) === undefined || radicalTag(radical) === undefined || decadeTag(decade) === undefined || !markTags(within, without)) error(404)
-  const exact = query.length <= SEARCH_LENGTH_MAX && exactSearchIds(query)
-  const words = query.length <= SEARCH_LENGTH_MAX && !exact ? new Set(terms(query)) : new Set<string>()
-  const searchError = query.length > SEARCH_LENGTH_MAX ? 'queryTooLong' : !exact && query && words.size === 0 ? 'noSearchTerms' : words.size > SEARCH_TERMS_MAX ? 'tooManyTerms' : null
-  const db = env(event).DB
+  if (!listTag(filter) || facetTag(rawFacet) === undefined || !excludeFacetTags(rawExcluded) || rawFrom === undefined || rawTo === undefined || !yearRangeOf(rawFrom, rawTo) || creatorTag(requestedCreator) === undefined || radicalTag(radical) === undefined || decadeTag(decade) === undefined || !markTags(within, without)) error(404)
+  const searchError = searchProblem(query)
   // A record's code typed whole, R+0022 or 天天玄玄, opens the record it names.
   const coded = placed === null && number === 1 ? parseRecordCode(query) : null
   // A merged record opens the one it was merged into, and neither may be hidden.
@@ -56,11 +84,13 @@ export const load: PageServerLoad = async (event) => {
     coded ? db.prepare('SELECT COALESCE(m.id, e.id) AS id FROM entries e LEFT JOIN entries m ON m.id = e.merged_into WHERE e.id = ? AND e.hidden_at IS NULL AND (e.merged_into IS NULL OR m.hidden_at IS NULL)').bind(coded).first<{ id: number }>() : null,
   ])
   const tag = requestedTag ? (tags.find(item => item.name === requestedTag || item.label === requestedTag || item.aliases.includes(requestedTag))?.name ?? requestedTag) : null
+  const excludeTags = cleanExcludeTags(rawExcluded.map(raw => tags.find(item => item.name === raw || item.label === raw || item.aliases.includes(raw))?.name ?? raw))
+  const yearFrom = rawFrom, yearTo = rawTo
   const facet = collection ? `c:${collection}` : tag ? `t:${tag}` : null
-  if (named) redirect(303, `/${event.params.locale}/entry/${named.id}`)
+  if (named) redirect(303, `/${event.params.locale}/${recordCode(named.id)}`)
   // A whole description, or a query of parts alone, is also searched under the other spellings the browser found for it: ?also=, at most a few.
   const also = searchError ? [] : alsoSearch(query, searchParams.getAll('also'))
-  const unplaced = { script, filter, facet, creator, radical, decade, within, without, query, also, order, seed, limit: per }
+  const unplaced = { filter, facet, excludeTags, creator, radical, decade, yearFrom, yearTo, within, without, query, also, order, seed, limit: per }
   // The pages are counted where the list is opened, not on the reads that add to it.
   const [start, counted] = searchError || placed !== null ? [null, null] : await Promise.all([pageCursor(db, unplaced, number), pageCount(db, unplaced)])
   const pages = counted?.pages ?? null
@@ -77,5 +107,5 @@ export const load: PageServerLoad = async (event) => {
   const [page, totals, total] = await Promise.all([searchError ? null : list(db, listing), counts(db), searchError || after !== null ? null : searchTotal(db, listing)])
   if (!page && !searchError) error(404)
   const glyphs = await tileGlyphs(event.platform, event.url.origin, page?.tiles ?? [], event.locals.glyphStyle)
-  return { ...(page ?? { tiles: [], next: null, partial: false, read: 0 }), counts: totals, tags, groups, total, pages, per, records: counted?.records ?? null, recordsFloor: counted?.floor ?? false, number, glyphs, script, filter, collection, tag, creator, creators, radical: radical?.normalize('NFC') ?? null, decade, within, without, query, also, searchError, order, seed, continued: after !== null && query.length > 0 }
+  return { ...(page ?? { tiles: [], next: null, partial: false, read: 0 }), counts: totals, tags, groups, total, pages, per, records: counted?.records ?? null, recordsFloor: counted?.floor ?? false, number, glyphs, filter, collection, tag, excludeTags, creator, creators, radical: radical?.normalize('NFC') ?? null, decade, yearFrom, yearTo, within, without, query, also, searchError, order, seed, continued: after !== null && query.length > 0 }
 }

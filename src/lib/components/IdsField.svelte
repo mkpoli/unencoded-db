@@ -14,22 +14,25 @@
   import { cleanIds, codePoints, IDS_MAX, splitIds } from '$lib/ids'
   import { idsMessages } from '$lib/ids-messages'
   import { characterFacts, fillOf, type CharacterFacts, type Fill } from '$lib/encoded'
-  import { encodedCandidates, expandedParts, TIERS, tierRecords, type Found, type RecordCandidate } from '$lib/candidates'
+  import { radicalCharacter } from '$lib/character-tables'
+  import { encodedCandidates, expandedParts, irgWsCandidates, TIERS, tierRecords, type Found, type IrgWsEntry, type RecordCandidate } from '$lib/candidates'
   import { href, locale, media, t } from '$lib/t'
   import { recordCode } from '$lib/code'
   import { LOOSE_MIN, MADE_OF } from '$lib/similar'
   import { browser } from '$app/environment'
+  import { composerBrowserUrl, type GlyphStyle } from '$lib/composer'
   import type { IdsAdapter, IdsEditor } from 'ids-input/svelte'
   import IdsGlyph from './IdsGlyph.svelte'
   import IdsLine from './IdsLine.svelte'
 
-  let { values = [], primary = $bindable(''), chosen = $bindable(null), exclude = null, placed, seed = null, anchor, onfill }: {
-    values?: string[]; primary?: string; chosen?: number[] | null; exclude?: number | null; placed?: (id: number) => string; seed?: { id: number; entry: number } | null; anchor?: string; onfill?: (fill: Fill) => void
+  let { values = [], primary = $bindable(''), chosen = $bindable(null), fontStyle, exclude = null, encoded = false, placed, seed = null, anchor, onfill }: {
+    fontStyle: GlyphStyle; values?: string[]; primary?: string; chosen?: number[] | null; exclude?: number | null; encoded?: boolean; placed?: (id: number) => string; seed?: { id: number; entry: number } | null; anchor?: string; onfill?: (fill: Fill) => void
   } = $props()
 
   // `placed` answers where the evidence at hand moves to a record that describes it already;
   // `seed` carries a seeded sighting to another existing record's add-evidence form.
-  const evidenceHref = (id: number) => placed?.(id) ?? href(`/entry/${id}/sighting/new${seed && seed.entry !== id ? `?sighting=${seed.id}` : ''}`)
+  const editing = $derived(exclude !== null && !placed)
+  const evidenceHref = (id: number) => placed?.(id) ?? href(`/${recordCode(id)}/sighting/new${seed && seed.entry !== id ? `?sighting=${seed.id}` : ''}`)
   const evidenceTab = $derived(placed ? undefined : '_blank')
 
   const uid = $props.id()
@@ -93,6 +96,13 @@
   // editor the tables it looks parts up in.
   let editor = $state.raw<IdsEditor | null>(null)
   let tools = $state.raw<{ Builder: typeof import('./IdsBuilder.svelte').default; adapter: IdsAdapter; messages: Record<string, string> | undefined } | null>(null)
+  const adapter = $derived.by(() => {
+    if (!tools) return undefined
+    const base = composerBrowserUrl(fontStyle, typeof location === 'object' ? location.origin : undefined)
+    return { ...tools.adapter, fontStyle,
+      variationSequences: () => import('han-compose/variants').then(engine => engine.variationSequences(base)),
+    }
+  })
   let building = $state(false)
   let root = $state<HTMLElement | null>(null)
   async function build() {
@@ -105,8 +115,9 @@
 
   let recordHits = $state.raw<Found[]>([])
   let encodedHits = $state.raw<Found[]>([])
-  // Records before characters, each kind already kept to its best few, nearest first.
-  const tiers = $derived(TIERS.map(tier => ({ tier, items: [...recordHits, ...encodedHits].filter(item => item.tier === tier) })).filter(group => group.items.length))
+  let wsHits = $state.raw<Found[]>([])
+  // Records before characters, then IRG working-set candidates, each kind kept to its best few, nearest first.
+  const tiers = $derived(TIERS.map(tier => ({ tier, items: [...recordHits, ...encodedHits, ...wsHits].filter(item => item.tier === tier) })).filter(group => group.items.length))
 
   // The details of a character the description matches are filled only when asked for.
   // Before the description is whole, the one listed with the character is written into the field, unless
@@ -119,21 +130,40 @@
     onfill?.(fillOf(facts, homograph))
   }
 
+  function fillWs(entry: IrgWsEntry) {
+    if (!whole) first = entry.ids
+    onfill?.({
+      char: '',
+      code: entry.code,
+      charset: 'irg-ws',
+      ids: entry.ids,
+      radical: entry.radical ? radicalCharacter(entry.radical) : null,
+      strokes: entry.strokes,
+      meaning: null,
+      readings: [],
+      variants: [],
+      sources: entry.sources,
+      homograph: false,
+    })
+  }
+
   // A lone encoded character waiting for its choice, with the records that already carry its code.
   let lone = $state.raw<{ facts: CharacterFacts; records: { id: number }[] } | null>(null)
   function take(facts: CharacterFacts, homograph: boolean) {
+    lone = null
     if (facts.ids) first = facts.ids
     onfill?.(fillOf(facts, homograph))
   }
 
   $effect(() => {
     const ids = sequence
-    recordHits = []; encodedHits = []; lone = null
+    recordHits = []; encodedHits = []; wsHits = []; lone = null
     if (!browser || !ids) return
     let live = true
-    // A lone character is an encoded one to describe, unless it is the first part put down with the tools.
+    // A lone character is an encoded one to describe, unless it is the first part put down with the tools
+    // or the record already opened with an encoding or homograph claim for it.
     if ([...ids].length === 1) {
-      if (building || ids === opened) return
+      if (building || (encoded && ids === opened)) return
       const controller = new AbortController()
       const timer = setTimeout(async () => {
         const facts = await characterFacts(ids).catch(() => null)
@@ -166,6 +196,9 @@
         const made = found.flatMap(hit => hit.source === 'encoded' && hit.score >= MADE_OF ? [hit.char] : []).slice(0, 4)
         if (made.length) { await read; await records(made) }
       }).catch(() => {})
+      irgWsCandidates(ids).then(found => {
+        if (live) wsHits = found
+      }).catch(() => {})
     }, 350)
     return () => { live = false; clearTimeout(timer); controller.abort() }
   })
@@ -173,7 +206,7 @@
 
 <div class="descriptions" id={anchor} bind:this={root}>
   <div class="main">
-    <IdsLine bind:this={main} bind:value={first} label={t('field.ids')} titled adapter={tools?.adapter} oneditor={found => editor = found} />
+    <IdsLine bind:this={main} bind:value={first} label={t('field.ids')} titled {adapter} oneditor={found => editor = found} />
     <button type="button" class="button build" aria-expanded={building} aria-controls="{uid}-tools" disabled={!hydrated} onclick={build}>{t('field.idsBuild')}<span class="chevron" aria-hidden="true">⌄</span></button>
   </div>
   <div class="tools" id="{uid}-tools" hidden={!building}>
@@ -190,10 +223,11 @@
           <span class="body"><span class="line">{lone.facts.code}</span><span class="ids">{lone.facts.ids ?? ''}</span></span>
           <span class="choices">
             {#each lone.records as record (record.id)}
-              <a class="button" href={!placed && seed?.entry === record.id ? href(`/entry/${record.id}`) : evidenceHref(record.id)} target={evidenceTab}>{t(placed ? 'sighting.moveThere' : 'field.encodedSame')} · {recordCode(record.id)}</a>
-            {:else}
-              <button type="button" class="button" onclick={() => take(lone!.facts, false)}>{t('field.encodedSame')}</button>
+              <a class="button" href={!placed && seed?.entry === record.id ? href(`/${recordCode(record.id)}`) : evidenceHref(record.id)} target={evidenceTab}>{t(placed ? 'sighting.moveThere' : 'field.encodedSame')} · {recordCode(record.id)}</a>
             {/each}
+            {#if editing || !lone.records.length}
+              <button type="button" class="button" onclick={() => take(lone!.facts, false)}>{t(editing ? 'field.idsFill' : 'field.encodedSame')}</button>
+            {/if}
             <button type="button" class="button" onclick={() => take(lone!.facts, true)}>{t('field.encodedHomograph')}</button>
           </span>
         </div>
@@ -206,7 +240,7 @@
         <section class="tier {group.tier}">
           <h3>{t(`field.candidate.${group.tier}`)}</h3>
           <ul>
-            {#each group.items as item (item.source === 'record' ? `r${item.record.id}` : `e${item.char}`)}
+            {#each group.items as item (item.source === 'record' ? `r${item.record.id}` : item.source === 'encoded' ? `e${item.char}` : `w${item.entry.serial}`)}
               <li>
                 {#if item.source === 'record'}
                   <span class="plate">
@@ -214,14 +248,21 @@
                     {:else if item.record.cover_key}<img src={media(item.record.cover_key)} alt="" loading="lazy" decoding="async" />{/if}
                   </span>
                   <span class="body">
-                    <span class="line"><a class="text-link" href={href(`/entry/${item.record.id}`)} target="_blank">{recordCode(item.record.id)}</a>{#if group.tier !== 'similar' && (placed || !seed || seed.entry !== item.record.id)} <a class="text-link" href={evidenceHref(item.record.id)} target={evidenceTab}>{t(placed ? 'sighting.moveThere' : 'field.candidateAdd')}</a>{/if}{#if whole && group.tier !== 'same' && !placed} <a class="text-link" href={href(`/entry/${item.record.id}?ids_add=${encodeURIComponent(sequence)}#edit-ids`)} target="_blank">{t('field.candidateAddIds')}</a>{/if}</span>
+                    <span class="line"><a class="text-link" href={href(`/${recordCode(item.record.id)}`)} target="_blank">{recordCode(item.record.id)}</a>{#if group.tier !== 'similar' && (placed || !seed || seed.entry !== item.record.id)}{' '}<a class="text-link" href={evidenceHref(item.record.id)} target={evidenceTab}>{t(placed ? 'sighting.moveThere' : 'field.candidateAdd')}</a>{/if}{#if whole && group.tier !== 'same' && !placed}{' '}<a class="text-link" href={href(`/${recordCode(item.record.id)}?ids_add=${encodeURIComponent(sequence)}#edit-ids`)} target="_blank">{t('field.candidateAddIds')}</a>{/if}</span>
                     <span class="ids">{item.record.ids ?? ''}</span>
                   </span>
-                {:else}
+                {:else if item.source === 'encoded'}
                   <span class="plate char" lang="zh">{item.char}</span>
                   <span class="body">
-                    <span class="line">{codePoints(item.char)}{#if onfill} <button type="button" class="text-button" onclick={() => fill(item.char, false, item.ids)}>{t('field.idsFill')}</button> <button type="button" class="text-button" onclick={() => fill(item.char, true, item.ids)}>{t('field.encodedHomograph')}</button>{/if}</span>
+                    <span class="line">{codePoints(item.char)}{#if onfill}{' '}<button type="button" class="text-button" onclick={() => fill(item.char, false, item.ids)}>{t('field.idsFill')}</button> <button type="button" class="text-button" onclick={() => fill(item.char, true, item.ids)}>{t('field.encodedHomograph')}</button>{/if}</span>
                     <span class="ids">{item.ids}</span>
+                  </span>
+                {:else}
+                  {@const statusLabel = item.entry.status === 'unified' && item.entry.unifiedTo ? t('field.wsStatus.unifiedTo', { code: item.entry.unifiedTo }) : t(`field.wsStatus.${item.entry.status}`)}
+                  <span class="plate"><IdsGlyph ids={item.entry.ids} /></span>
+                  <span class="body">
+                    <span class="line"><a class="text-link" href={item.entry.href} target="_blank" rel="noopener noreferrer">{item.entry.code}</a><span class="ws-status {item.entry.status}">{statusLabel}</span>{#if onfill && (item.entry.status === 'active' || item.entry.status === 'pending')}<button type="button" class="text-button" onclick={() => fillWs(item.entry)}>{t('field.idsFill')}</button>{/if}</span>
+                    <span class="ids">{item.entry.ids}{#if item.entry.sources.length}{' · '}{item.entry.sources.join(', ')}{/if}</span>
                   </span>
                 {/if}
               </li>
@@ -265,6 +306,9 @@
   .body { display: grid; min-width: 0 }
   .line { display: flex; flex-wrap: wrap; gap: 0 8px; align-items: center }
   .line .text-button { min-height: 24px; font-size: inherit }
+  .ws-status { padding: 0 6px; border: 1px solid var(--line); border-radius: 999px; font-size: 11px; line-height: 1.5; color: var(--muted); background: var(--surface-tile) }
+  .ws-status.active { border-color: var(--accent); color: var(--accent); background: var(--accent-light) }
+  .ws-status.unified, .ws-status.withdrawn { border-color: var(--wrong); color: var(--wrong) }
   .ids { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
   .lone { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-width: 0 }
   .choices { display: flex; flex-wrap: wrap; gap: 8px; margin-inline-start: auto }

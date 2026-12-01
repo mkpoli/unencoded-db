@@ -1,10 +1,12 @@
 import { createTag, taxonomy } from '$lib/server/tags'
 import { fail, redirect } from '@sveltejs/kit'
 import { mapSightings, newClaim } from '$lib/claims'
+import { recordCode } from '$lib/code'
 import { readNewTag } from '$lib/tags'
 import { ADD_SIGHTINGS_MAX } from '$lib/limits'
-import { citesEvidence, type SightingFields, createEntry, readEntryFields, readSightingFields } from '$lib/server/entries'
+import { citesEvidence, type Cite, type SightingFields, createEntry, readEntryFields, readSightingFields, validateBatchCites, validateCiteTargets } from '$lib/server/entries'
 import { chargeWrites, env, guardWrite, ipHash } from '$lib/server/guard'
+import { archiveCited } from '$lib/server/archive'
 import { scheduleAtlasSync } from '$lib/server/atlas-evidence'
 import { notifyIndexNow } from '$lib/server/indexnow'
 import { writer } from '$lib/server/people'
@@ -19,7 +21,7 @@ export const load: PageServerLoad = async (event) => {
   return { seed, tags, groups }
 }
 
-const filled = (form: FormData, fields: SightingFields) => Object.values({ ...fields, vias: fields.vias.length }).some(Boolean) || [...form.getAll('image'), ...form.getAll('via_image')].some(file => file instanceof File && file.size > 0)
+const filled = (form: FormData, fields: SightingFields) => Object.values({ ...fields, vias: fields.vias.length, cites: fields.cites?.length ?? 0 }).some(Boolean) || [...form.getAll('image'), ...form.getAll('via_image')].some(file => file instanceof File && file.size > 0)
 
 export const actions: Actions = {
   // A record and the sightings it starts with. Each sighting needs a picture or a link, and all of them are read and checked before a picture is stored or a row written; the record
@@ -50,19 +52,31 @@ export const actions: Actions = {
     const claims = mapSightings(read.claims, place => sections.indexOf(all[place - 1]) + 1 || null)
     if (fresh && fresh !== 'invalid' && !claims.some(claim => claim.kind === 'tag' && claim.value === fresh.name)) claims.push(newClaim('tag', fresh.name))
     const entry = { ...read, claims }
-    const sightings = sections.map(section => section.fields)
+    const remapDraftCite = (cite: Cite): Cite => {
+      if (cite.draft == null) return cite
+      const mapped = sections.indexOf(all[cite.draft - 1]) + 1
+      // Keep an out-of-range sentinel (sections.length + 1) when pointing at an empty/dropped section so validation rejects it cleanly.
+      return { ...cite, draft: mapped > 0 ? mapped : sections.length + 1 }
+    }
+    const remapSightingDrafts = (fields: SightingFields): SightingFields =>
+      fields.cites?.some(cite => cite.draft != null) ? { ...fields, cites: fields.cites.map(remapDraftCite) } : fields
+    const sightings = sections.map(section => remapSightingDrafts(section.fields))
     // `sighting` numbers the one an error is about; 0 names none.
     const reject = (status: 400 | 429, error: string, sighting = 0) => fail(status, { error, sighting, values: { ...entry, sightings } })
     if (claimError) return reject(400, claimError)
     if (fresh === 'invalid' || (fresh && fresh.group !== null && !groups.some(group => group.id === fresh.group))) return reject(400, 'tag')
     if (!sections.length) return reject(400, 'evidence', 1)
     if (sections.length > ADD_SIGHTINGS_MAX) return reject(400, 'sightingsMax')
+    const badBatchCite = validateBatchCites(sightings)
+    if (badBatchCite) return reject(400, badBatchCite.error, badBatchCite.sighting)
 
     const pictures: ReadImage[][] = [], cited: { fields: SightingFields; files: ReadImage[] }[] = []
     for (const [index, section] of sections.entries()) {
       const { shots } = section
       if (shots.error) return reject(400, shots.error, index + 1)
-      const fields = readSightingFields(section.form, shots.all)
+      const fields = remapSightingDrafts(readSightingFields(section.form, shots.all))
+      const badCite = await validateCiteTargets(DB, fields.cites, null, new Set(), true)
+      if (badCite) return reject(400, badCite, index + 1)
       const images = await readImages(section.form)
       if (images === 'invalid') return reject(400, 'image', index + 1)
       if (!images.length && !citesEvidence(fields)) return reject(400, 'evidence', index + 1)
@@ -82,6 +96,7 @@ export const actions: Actions = {
     const id = await createEntry(DB, entry, drafts[0].fields, drafts[0].media, who, drafts.slice(1))
     notifyIndexNow(event, { entries: [id] })
     scheduleAtlasSync(event, [id])
-    redirect(303, `/${event.params.locale}/entry/${id}`)
+    archiveCited(event, drafts.map(draft => draft.fields))
+    redirect(303, `/${event.params.locale}/${recordCode(id)}`)
   },
 }

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { jsonLdScript, machineDate, recordData, RECORD_LICENSE, sourceData } from './structured-data'
+import { copyData, jsonLdScript, machineDate, partData, recordData, RECORD_LICENSE, sourceData, websiteData } from './structured-data'
 
 const source = { id: 7, title: '康熙字典', author: '張玉書', publisher: null, report_date: '1716', url: 'https://example.org/kx' }
 
@@ -14,7 +14,7 @@ test('only ISO dates are published as dates', () => {
 test('a record is a licensed work with its cited sources and a trail', () => {
   const [work, trail] = recordData({ locale: 'ja', id: 12, name: '⿰山東 · R-12', description: 'd', siteName: 'Site', image: '/media/v2/k.jpg', sources: [source, source, { id: 8, report_date: '明萬曆34年' }] }) as any[]
   expect(work['@type']).toBe('CreativeWork')
-  expect(work['@id']).toBe('https://rare.glyphatlas.org/ja/entry/12')
+  expect(work['@id']).toBe('https://rare.glyphatlas.org/ja/R+000C')
   expect(work.image).toEqual({ '@type': 'ImageObject', contentUrl: 'https://rare.glyphatlas.org/media/v2/k.jpg' })
   expect('license' in work.image).toBe(false)
   expect(work.license).toBe(RECORD_LICENSE)
@@ -24,7 +24,7 @@ test('a record is a licensed work with its cited sources and a trail', () => {
     { '@type': 'CreativeWork', name: '康熙字典', creator: '張玉書', datePublished: '1716', url: 'https://rare.glyphatlas.org/ja/source/7' },
     { '@type': 'CreativeWork', url: 'https://rare.glyphatlas.org/ja/source/8' },
   ])
-  expect(trail.itemListElement.map((item: any) => item.item)).toEqual(['https://rare.glyphatlas.org/ja', 'https://rare.glyphatlas.org/ja/entry/12'])
+  expect(trail.itemListElement.map((item: any) => item.item)).toEqual(['https://rare.glyphatlas.org/ja', 'https://rare.glyphatlas.org/ja/R+000C'])
 })
 
 test('the vias are cited once after the works, with their container, and a via that is also a cited work stays one entry', () => {
@@ -34,6 +34,16 @@ test('the vias are cited once after the works, with their container, and a via t
   expect(work.citation[1]).toMatchObject({ name: '乙帖', creator: '乙', isPartOf: { '@type': 'CreativeWork', name: '丙羣' } })
   const [onlyVia] = recordData({ locale: 'en', id: 1, name: 'n', description: 'd', siteName: 's', sources: [], vias: [post] }) as any[]
   expect(onlyVia.citation).toHaveLength(1)
+})
+
+test('each citation of a record lists the archived copies of its source as archivedAt', () => {
+  const post = { id: 9, title: '乙帖', url: 'https://example.org/post' }
+  const copy = 'https://web.archive.org/web/2024/https://example.org/kx', postCopy = 'https://archive.ph/AbCd'
+  const archives = new Map([[7, [copy, 'javascript:alert(1)']], [9, [postCopy]], [11, ['https://archive.ph/other']]])
+  const [work] = recordData({ locale: 'en', id: 1, name: 'n', description: 'd', siteName: 's', sources: [source], vias: [post], archives }) as any[]
+  expect(work.citation.map((entry: any) => entry.archivedAt)).toEqual([[copy], [postCopy]])
+  const [bare] = recordData({ locale: 'en', id: 1, name: 'n', description: 'd', siteName: 's', sources: [source], vias: [post], archives: new Map([[7, ['ftp://example.org/a']]]) }) as any[]
+  expect(bare.citation.some((entry: any) => 'archivedAt' in entry)).toBe(false)
 })
 
 test('a record without a picture or sources leaves those fields out', () => {
@@ -71,4 +81,31 @@ test('a source names what it appeared in', () => {
 
 test('script text cannot close its element', () => {
   expect(jsonLdScript({ name: '</script><b>' })).not.toContain('</script><b>')
+})
+
+test('websiteData emits WebSite with SearchAction and publisher', () => {
+  const site = websiteData({ locale: 'ja', name: 'Rare Character Compendium', alternateName: '珍字集覽', description: 'desc' }) as any
+  expect(site['@type']).toBe('WebSite')
+  expect(site['@id']).toBe('https://rare.glyphatlas.org/')
+  expect(site.inLanguage).toBe('ja')
+  expect(site.publisher).toEqual({ '@type': 'Organization', name: 'Glyph Atlas', url: 'https://glyphatlas.org/' })
+  expect(site.potentialAction).toEqual({
+    '@type': 'SearchAction',
+    target: { '@type': 'EntryPoint', urlTemplate: 'https://rare.glyphatlas.org/ja?q={search_term_string}' },
+    'query-input': 'required name=search_term_string',
+  })
+})
+
+test('partData and copyData emit CollectionPage and breadcrumbs', () => {
+  const [partPage, partTrail] = partData({ locale: 'en', part: '木', name: 'Part 木', description: '3 records', siteName: 'Site', partsName: 'Parts' }) as any[]
+  expect(partPage).toMatchObject({ '@type': 'CollectionPage', url: 'https://rare.glyphatlas.org/en/part/%E6%9C%A8', inLanguage: 'en' })
+  expect(partTrail.itemListElement.map((item: any) => item.item)).toEqual([
+    'https://rare.glyphatlas.org/en', 'https://rare.glyphatlas.org/en/radicals', 'https://rare.glyphatlas.org/en/part/%E6%9C%A8',
+  ])
+
+  const [copyPage, copyTrail] = copyData({ locale: 'en', slug: 'ntcu-848', name: '彙音字典 · NTCU', description: '2 records', siteName: 'Site', sourcesName: 'Sources' }) as any[]
+  expect(copyPage).toMatchObject({ '@type': 'CollectionPage', url: 'https://rare.glyphatlas.org/en/sources/copy/ntcu-848', inLanguage: 'en' })
+  expect(copyTrail.itemListElement.map((item: any) => item.item)).toEqual([
+    'https://rare.glyphatlas.org/en', 'https://rare.glyphatlas.org/en/sources', 'https://rare.glyphatlas.org/en/sources/copy/ntcu-848',
+  ])
 })

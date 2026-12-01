@@ -6,7 +6,20 @@ declare module 'ids-input' {
   export function isDescription(text: string | null | undefined): boolean
   export function parse(ids: string | null | undefined, options?: { open?: boolean }): { tree?: IdsPart; problem?: IdsProblem }
   export function isNode(part: IdsPart | undefined): part is IdsNode
+  export function rateFormsOfPart(part: IdsPart | undefined): readonly { id: string; label: string; text: string }[]
+  export type VariationFamily = { id: string; subjects: readonly string[]; evidenceOnly?: boolean; forms: readonly { id: string; text: string; outline?: { d: string; viewBox?: string } }[] }
+  export function variationFamiliesOfPart(part: IdsPart | undefined, lookup?: (text: string) => readonly VariationFamily[]): readonly VariationFamily[]
   export function write(tree: IdsPart): string
+  /** The structures one part away from a description: ⿱木口 gives ⿱？口 and ⿱木？. */
+  export function similarStructures(text: string): string[]
+  /** The operators, each with how many parts it joins, in keyboard order. */
+  export const OPERATORS: readonly (readonly [string, number])[]
+  /** `text` with the ASCII names of the operators (LR, UD) written as operators. */
+  export function unalias(text: string | null | undefined): string
+  /** A part of a structure searched for; null stands for any part. */
+  export type QueryPattern = null | string | { anyOf: string[] } | { op: string; parts: QueryPattern[] }
+  export type QueryTerm = { kind: 'structure'; text: string; tree: QueryPattern; leaves: unknown[] } | { kind: 'components'; text: string; leaves: unknown[] }
+  export function parseQuery(text: string, options?: { literal?: boolean }): { terms: QueryTerm[]; problem?: 'empty' | 'extra' | 'terms' }
 }
 
 declare module 'ids-input/adapter' {
@@ -18,6 +31,7 @@ declare module 'ids-input/svelte' {
   export const IdsSequence: Component<{ editor: IdsEditor; label?: boolean; placeholder?: string; onenter?: () => void }>
   /** What a host needs of the editor behind a sequence field. */
   export type IdsEditor = {
+    readonly adapter: IdsAdapter
     /** The text in the field, `⬚` for each empty slot. */
     readonly draft: string
     /** What is wrong with the text, in the editor's language, or '' when nothing is. */
@@ -38,16 +52,28 @@ declare module 'ids-input/svelte' {
     listen(heard: (text: string, whole: boolean) => void): () => void
   }
   /** The tables an editor looks parts up in. The sequence field alone needs none. */
-  export type IdsAdapter = { structure(char: string): Promise<unknown[]> }
+  export type IdsAdapter = {
+    fontStyle?: import('$lib/composer').GlyphStyle
+    variationSequences?(): Promise<Map<string, string[]>>
+    structure(char: string): Promise<unknown[]>
+    /** Components and characters found by a character, a code point, a name, a reading or a meaning. */
+    search?(query: string, options?: { limit?: number; signal?: AbortSignal }): Promise<{ char: string; label?: string }[]>
+    variationFamilies?(text: string): readonly import('ids-input').VariationFamily[]
+  }
+  export const OperatorIcon: Component<{ op: string; size?: number }>
+  /** The palette of parts that are hard to type, by strokes, script and recent use. */
+  export const IdsParts: Component<{ adapter: IdsAdapter; messages?: Record<string, string>; locale?: string; recentKey?: string | null; onpick?: (part: string) => void }>
+  /** Characters or a description typed, opened level by level into the parts they are made of. */
+  export const IdsFrom: Component<{ adapter: IdsAdapter; messages?: Record<string, string>; locale?: string; ontake?: (part: string) => void; text?: string }, {}, 'text'>
   export function createEditor(options: () => { adapter: IdsAdapter; messages?: Record<string, string>; locale?: string; disabled?: boolean; tintMode?: 'hover' | 'on' | 'off' }): IdsEditor
   export const IdsOperators: Component<{ editor: IdsEditor; keyHints?: boolean }>
   export const IdsTree: Component<{ editor: IdsEditor; variations?: boolean; keyHints?: boolean }>
   export const IdsPartTools: Component<{ editor: IdsEditor; variations?: boolean; keyHints?: boolean; slot?: HTMLInputElement | null }, {}, 'slot'>
-  export const IdsPicker: Component<{ editor: IdsEditor; pickers?: ('find' | 'parts' | 'from' | 'templates')[]; recentKey?: string | null }>
+  export const IdsPicker: Component<{ editor: IdsEditor; pickers?: ('find' | 'parts' | 'from' | 'templates')[]; recentKey?: string | null; title?: boolean }>
   export function createUnifiable(editor: () => IdsEditor): { readonly entries: readonly { id: string }[] }
   export function grassForm(editor: IdsEditor): string | null | undefined
-  export const IdsAlternatives: Component<{ editor: IdsEditor; variations?: boolean; onchoose?: () => void }>
-  export const IdsCharacterInfo: Component<{ root: HTMLElement | null; adapter: IdsAdapter; messages?: Record<string, string>; locale?: string; onpick?: (part: string, path?: number[]) => void; extra?: import('svelte').Snippet<[{ path: number[] | undefined; close: () => void }]> }>
+  export const IdsAlternatives: Component<{ editor: IdsEditor; variations?: boolean; showFamilies?: boolean; onchoose?: () => void }>
+  export const IdsCharacterInfo: Component<{ root: HTMLElement | null; adapter: IdsAdapter; messages?: Record<string, string>; locale?: string; onpick?: (part: string, path?: number[]) => void; extra?: import('svelte').Snippet<[{ path: number[] | undefined; close: () => void; hasFamilies: boolean }]> }>
   /** A description drawn by the adapter's `preview`. A `document` draws its parts where it moves them; with a `session` and `editable`, its parts are moved, scaled and turned on the drawing. */
   export const IdsPreview: Component<{
     adapter: { preview?: import('han-compose').ComposerPreview }; tree: import('ids-input').IdsPart; chosen?: number[] | null
@@ -91,7 +117,7 @@ declare module 'ids-input/document' {
   /** How a document is drawn over a composer's drawing; the composer's document view takes these two. */
   export type Renderer = { layerFrames: (...given: never[]) => unknown; renderScopes: (...given: never[]) => unknown }
   export function documentRenderer(stroke?: number[] | null): Renderer
-  export function scopesMarkup(drawing: ScopeTree, options?: { ink?: string; idPrefix?: string; emoji?: unknown[] | null; cut?: string | null; cutLeaf?: number | null }): { defs: string; body: string }
+  export function scopesMarkup(drawing: ScopeTree, options?: { ink?: string; idPrefix?: string; emoji?: unknown[] | null; cut?: string | null; cutLeaf?: number | null; layers?: boolean }): { defs: string; body: string }
 }
 
 declare module 'han-compose' {
@@ -105,9 +131,13 @@ declare module 'han-compose' {
     store(): unknown
   }
   export const dataUrls: Record<string, string>
-  export function compose(source: ComposerSource, sequence: string, options?: { separate?: boolean; fontStyle?: 'sans' | 'serif' | 'regular' | 'fangsong' | 'pen-writing' }): Promise<Drawing>
+  export function compose(source: ComposerSource, sequence: string, options?: { separate?: boolean; fontStyle?: 'sans' | 'serif' | 'woodblock' | 'regular' | 'fangsong' | 'pen-writing' }): Promise<Drawing>
   /** The composer in a Web Worker, reading han-compose's export at `base`. */
-  export function composerPreview(options: { base: string; separate?: boolean; fontStyle?: 'sans' | 'serif' | 'regular' | 'fangsong' | 'pen-writing'; loaders?: Record<string, string> }): ComposerPreview
+  export function composerPreview(options: { base: string; separate?: boolean; fontStyle?: 'sans' | 'serif' | 'woodblock' | 'regular' | 'fangsong' | 'pen-writing'; loaders?: Record<string, string> }): ComposerPreview
+}
+
+declare module 'han-compose/variants' {
+  export function variationSequences(base: string): Promise<Map<string, string[]>>
 }
 
 declare module 'han-compose/tree' {
@@ -138,14 +168,14 @@ declare module 'han-compose/source' {
 }
 
 declare module 'han-compose/local' {
-  export function onlyBundled(sequence: string, separate?: boolean, unicode?: boolean, fontStyle?: 'sans' | 'serif' | 'regular' | 'fangsong' | 'pen-writing'): boolean
+  export function onlyBundled(sequence: string, separate?: boolean, unicode?: boolean, fontStyle?: 'sans' | 'serif' | 'woodblock' | 'regular' | 'fangsong' | 'pen-writing'): boolean
 }
 
 declare module 'han-compose/loader' {
   import type { ComposerSource, Drawing, SketchLeaf } from 'han-compose'
-  export function compose(source: ComposerSource, sequence: string, options?: { separate?: boolean; fontStyle?: 'sans' | 'serif' | 'regular' | 'fangsong' | 'pen-writing' }): Promise<Drawing>
+  export function compose(source: ComposerSource, sequence: string, options?: { separate?: boolean; fontStyle?: 'sans' | 'serif' | 'woodblock' | 'regular' | 'fangsong' | 'pen-writing' }): Promise<Drawing>
   /** Where each leaf of `sequence` goes before it is drawn. */
-  export function sketch(source: ComposerSource, sequence: string, options?: { fontStyle?: 'sans' | 'serif' | 'regular' | 'fangsong' | 'pen-writing' }): Promise<SketchLeaf[]>
+  export function sketch(source: ComposerSource, sequence: string, options?: { fontStyle?: 'sans' | 'serif' | 'woodblock' | 'regular' | 'fangsong' | 'pen-writing' }): Promise<SketchLeaf[]>
 }
 
 declare module 'han-compose/document-view' {

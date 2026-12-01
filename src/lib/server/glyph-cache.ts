@@ -53,15 +53,15 @@ export function lru<V>(limits: { entries: number; weight: number }, weigh: (valu
   }
 }
 
-type Edge = { match(address: string): Promise<Response | undefined>; put(address: string, response: Response): Promise<void> }
+type Edge = { match(request: Request): Promise<Response | undefined>; put(request: Request, response: Response): Promise<void> }
 // Workers have `caches.default`; a test or a local build has none, and then only the isolate keeps.
 const edge = (): Edge | null => (globalThis as unknown as { caches?: { default?: Edge } }).caches?.default ?? null
 // The edge keeps by address, so each object has one made from its key in the bucket.
-const addressOf = (key: string) => `${SITE_ORIGIN}/r2-kept/${key}`
+const requestOf = (key: string) => new Request(`${SITE_ORIGIN}/r2-kept/${key}`)
 
 async function found(key: string): Promise<Response | null> {
   try {
-    const response = await edge()?.match(addressOf(key))
+    const response = await edge()?.match(requestOf(key))
     return response?.ok ? response : null
   } catch {
     return null
@@ -71,7 +71,7 @@ async function found(key: string): Promise<Response | null> {
 // The answer never waits for the edge to take a copy. A copy that fails is read from R2 next time.
 function keep(key: string, body: string | Uint8Array | null, headers: Record<string, string>, later?: Later) {
   try {
-    const stored = edge()?.put(addressOf(key), new Response(body as BodyInit | null, { headers }))?.catch(() => {})
+    const stored = edge()?.put(requestOf(key), new Response(body as BodyInit | null, { headers }))?.catch(() => {})
     if (stored) later?.(stored)
   } catch {
     // An edge that refuses the copy leaves the isolate's own.

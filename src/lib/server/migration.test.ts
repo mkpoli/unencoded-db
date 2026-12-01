@@ -184,7 +184,7 @@ test('0005 gives every claim a key, a list of sightings and a scope, in claims a
   expect(journal.filter(row => !versions.some(version => version.id === row.id)).map(row => row.snapshot)).toEqual([sighting, '{}', '{"revision":4}', '{}', '{"from":3}'])
 
   // An old version is restored through the store, with its keys and the sighting it rested on.
-  for (const name of ['0006_registry_tags.sql', '0007_entry_marks.sql', '0010_entry_layout.sql', '0011_no_default_status.sql', '0012_tag_sightings.sql', '0013_tag_shuffle.sql', '0014_source_order.sql', '0019_via_chain.sql', '0016_tag_year.sql', '0018_first_sighting.sql', '0023_categories.sql', '0024_category_rows.sql', '0026_typed_tags.sql', '0027_date_readings.sql', '0028_publishers.sql', '0029_via_quote.sql', '0031_sighting_quotations.sql', '0041_source_container.sql', '0048_source_kind.sql', '0045_tag_aliases.sql', '0056_forms.sql', '0055_via_pictures.sql', '0058_agent_attribution.sql']) raw.exec(migration(name))
+  for (const name of ['0006_registry_tags.sql', '0007_entry_marks.sql', '0010_entry_layout.sql', '0011_no_default_status.sql', '0012_tag_sightings.sql', '0013_tag_shuffle.sql', '0014_source_order.sql', '0019_via_chain.sql', '0016_tag_year.sql', '0018_first_sighting.sql', '0023_categories.sql', '0024_category_rows.sql', '0026_typed_tags.sql', '0027_date_readings.sql', '0028_publishers.sql', '0029_via_quote.sql', '0031_sighting_quotations.sql', '0041_source_container.sql', '0048_source_kind.sql', '0045_tag_aliases.sql', '0056_forms.sql', '0055_via_pictures.sql', '0058_agent_attribution.sql', '0060_agent_model.sql', '0065_sighting_cites.sql', '0066_sighting_closeness.sql', '0067_part_functions.sql', '0069_part_role_as_function.sql', '0071_source_citations.sql', '0072_irg_ws_mark.sql', '0073_hand_drawn_glyph.sql', '0074_sighting_location.sql']) raw.exec(migration(name))
   const db = d1Over(raw)
   expect(await revertEntry(db, 1, 1, { actor: 'p', ip: null })).toEqual({ ok: true, rev: 5 })
   expect((await getEntry(db, 1))!.claims).toEqual(first)
@@ -205,32 +205,82 @@ test('0005 leaves a database without claims with the new table', () => {
 test('0006 counts every listed record in or out of each marked work, as the app does', async () => {
   const { db, raw } = openTestDb()
   const who = { actor: (await createPerson(db)).id, ip: null }
-  const seen = { place: 'A shop sign in Tainan', url: null, title: null, author: null, publisher: null, report_date: null, container: null, source_kind: null, vias: [], original_date: null, page: null, contexts: null, style: null, types: null, quotes: null, note: null }
+  const seen = { place: 'A shop sign in Tainan', closeness: null, url: null, title: null, author: null, publisher: null, report_date: null, container: null, source_kind: null, vias: [], original_date: null, page: null, contexts: null, style: null, types: null, quotes: null, note: null }
   const codes = [
     [['unicode', 'U+2D6DD']], [['unicode', 'u+5d20']], [['unicode', 'U+004E00']], [['unicode', 'U+FA0E']], [['unicode', 'U+3042']], [['unicode', 'U+1B000']], [['unicode', 'pending']],
     [['unicode', 'U+4E00 U+E0100']], [['unicode', 'U+5650 (compat)']], [['unicode', 'U+2A6D6,U+2A6D7']], [['unicode', 'U+4E00g']], [['unicode', 'U+4E00000']], [['unicode', 'U+0000']], [['unicode', 'U+D800']], [['unicode', 'U+110000']], [['unicode', 'U+10FFFF']], [['unicode', 'U+001F']], [['unicode', 'U+0020']], [['unicode', 'U+2FFFD']],
     [['zitools', '⿰魚它'], ['mj', 'MJ059588']], [['glyphwiki', 'irg2021-03300'], ['big5', 'A140']], [['unicode', 'U+3042'], ['unicode', 'U+4E00'], ['yedict', 'U04E00']], [],
   ]
   let last = 0
-  for (const rows of codes) last = await createEntry(db, { script: 'han', script_other: null, description: null, radical: null, strokes: null, claims: rows.map(([charset, code]) => newClaim('encoding', code, { charset })) }, seen, [], who)
+  for (const rows of codes) last = await createEntry(db, { description: null, radical: null, strokes: null, claims: rows.map(([charset, code]) => newClaim('encoding', code, { charset })) }, seen, [], who)
   await setHidden(db, { entry: last }, true, who, null)
   const marks = () => ({
     tags: raw.query("SELECT tag, entry_id FROM entry_tags WHERE tag GLOB 'r:*' OR tag GLOB 'x:*' ORDER BY tag, entry_id").all(),
     counts: raw.query("SELECT tag, n FROM tag_counts WHERE (tag GLOB 'r:*' OR tag GLOB 'x:*') AND n > 0 ORDER BY tag").all(),
   })
   const written = marks()
-  expect(written.tags).toHaveLength((codes.length - 1) * 5)
+  expect(written.tags).toHaveLength((codes.length - 1) * 6)
   raw.exec("DELETE FROM entry_tags WHERE tag GLOB 'r:*' OR tag GLOB 'x:*'; DELETE FROM tag_counts WHERE tag GLOB 'r:*' OR tag GLOB 'x:*'")
   raw.exec(migration('0006_registry_tags.sql'))
+  raw.exec(migration('0072_irg_ws_mark.sql'))
   expect(marks()).toEqual(written)
+})
+
+test('0072 backfills irg-ws tags, counts, and entries.marks matching the app', async () => {
+  const { db, raw } = openTestDb()
+  const who = { actor: (await createPerson(db)).id, ip: null }
+  const seen = { place: 'A shop sign in Tainan', closeness: null, url: null, title: null, author: null, publisher: null, report_date: null, container: null, source_kind: null, vias: [], original_date: null, page: null, contexts: null, style: null, types: null, quotes: null, note: null }
+  const cases = [
+    [['irg-ws', 'WS2024-00001']],
+    [['unicode', 'U+30000'], ['irg-ws', 'WS2015-00010']],
+    [['irg-ws', 'WS2017-99999']],
+    [['irg-ws', 'pending'], ['irg-ws', 'WS2021-00042']],
+    [['irg-ws', 'WS2024-00000']],
+    [['irg-ws', 'WS2024-1']],
+    [['irg-ws', 'ws2024-00001']],
+    [['irg-ws', 'WS2019-00001']],
+    [['irg-ws', 'pending']],
+    [['irg-ws', 'WS2024-00009']],
+  ]
+  let last = 0
+  for (const rows of cases) last = await createEntry(db, { description: null, radical: null, strokes: null, claims: rows.map(([charset, code]) => newClaim('encoding', code, { charset })) }, seen, [], who)
+  await setHidden(db, { entry: last }, true, who, null)
+
+  const snapshot = () => ({
+    tags: raw.query("SELECT tag, entry_id FROM entry_tags WHERE tag IN ('r:irg-ws', 'x:irg-ws') ORDER BY tag, entry_id").all(),
+    counts: raw.query("SELECT tag, n FROM tag_counts WHERE tag IN ('r:irg-ws', 'x:irg-ws') ORDER BY tag").all(),
+    marks: (raw.query('SELECT id, marks FROM entries WHERE hidden_at IS NULL ORDER BY id').all() as { id: number; marks: string | null }[]),
+  })
+  const expected = snapshot()
+  expect(expected.counts).toEqual([{ tag: 'r:irg-ws', n: 4 }, { tag: 'x:irg-ws', n: 5 }])
+  expect(raw.query("SELECT tag FROM entry_tags WHERE entry_id = ? AND tag IN ('r:irg-ws', 'x:irg-ws')").all(last)).toEqual([])
+  expect(expected.marks.map(row => row.marks)).toEqual([
+    '["irg-ws"]',
+    '["unicode","zitools","yedict","glyphwiki","irg-ws"]',
+    '["irg-ws"]',
+    '["irg-ws"]',
+    null,
+    null,
+    null,
+    null,
+    null,
+  ])
+
+  raw.exec("DELETE FROM entry_tags WHERE tag IN ('r:irg-ws', 'x:irg-ws'); DELETE FROM tag_counts WHERE tag IN ('r:irg-ws', 'x:irg-ws')")
+  raw.exec("UPDATE entries SET marks = CASE id WHEN 2 THEN '[\"unicode\",\"zitools\",\"yedict\",\"glyphwiki\"]' ELSE NULL END")
+  raw.exec(migration('0072_irg_ws_mark.sql'))
+  expect(snapshot()).toEqual(expected)
+  // Re-running over existing tags stays idempotent with no duplicate r:/x: rows.
+  raw.exec(migration('0072_irg_ws_mark.sql'))
+  expect(snapshot()).toEqual(expected)
 })
 
 test('0007 gives each record the marked works it is in, as the app writes them', async () => {
   const { db, raw } = openTestDb()
   const who = { actor: (await createPerson(db)).id, ip: null }
-  const seen = { place: 'A shop sign in Tainan', url: null, title: null, author: null, publisher: null, report_date: null, container: null, source_kind: null, vias: [], original_date: null, page: null, contexts: null, style: null, types: null, quotes: null, note: null }
+  const seen = { place: 'A shop sign in Tainan', closeness: null, url: null, title: null, author: null, publisher: null, report_date: null, container: null, source_kind: null, vias: [], original_date: null, page: null, contexts: null, style: null, types: null, quotes: null, note: null }
   const codes = [[['unicode', 'U+2D6DD'], ['mj', 'MJ059588']], [['mj', 'MJ059588'], ['glyphwiki', 'irg2021-03300'], ['zitools', '⿰魚它']], [['unicode', 'U+3042']], [['big5', 'A140']], []]
-  for (const rows of codes) await createEntry(db, { script: 'han', script_other: null, description: null, radical: null, strokes: null, claims: rows.map(([charset, code]) => newClaim('encoding', code, { charset })) }, seen, [], who)
+  for (const rows of codes) await createEntry(db, { description: null, radical: null, strokes: null, claims: rows.map(([charset, code]) => newClaim('encoding', code, { charset })) }, seen, [], who)
   const marks = () => (raw.query('SELECT marks FROM entries ORDER BY id').all() as { marks: string | null }[]).map(row => row.marks)
   const written = marks()
   expect(written).toEqual(['["unicode","zitools","yedict","glyphwiki","mj"]', '["zitools","glyphwiki","mj"]', '["unicode"]', null, null])
@@ -617,4 +667,215 @@ test('0047 turns each context into a list of one, in the rows and in past versio
   expect(rows.slice(0, 2).map(row => sightingSnapshot(row))).toMatchObject([{ contexts: '["heading"]', style: 'regular', types: '["mention"]' }, { contexts: null }])
   expect(JSON.parse(rows[0])).not.toHaveProperty('context')
   expect(rows.slice(2)).toEqual(['{}', '{"script":"han"}'])
+})
+
+test('0062 aborts when a legacy upward merge or non-positive id exists and otherwise hardens rekey and replace guards', () => {
+  const raw = new Database(':memory:')
+  raw.exec('PRAGMA foreign_keys = ON')
+  const all = readdirSync(join(import.meta.dir, '../../../migrations')).sort()
+  for (const name of all.filter(name => name < '0053')) raw.exec(migration(name))
+  raw.exec("INSERT INTO people(id, name, created_at) VALUES ('p', 'Person', '2026')")
+  raw.exec("INSERT INTO entries(id, script, merged_into, created_by, created_at, updated_at) VALUES (-1, 'han', NULL, 'p', '2026', '2026'), (1, 'han', NULL, 'p', '2026', '2026'), (2, 'han', NULL, 'p', '2026', '2026')")
+  raw.exec('UPDATE entries SET merged_into = 2 WHERE id = 1')
+  for (const name of all.filter(name => name >= '0053' && name < '0062')) raw.exec(migration(name))
+  // Trim trailing whitespace because bun:sqlite `exec` clears an earlier statement's error on an empty tail.
+  const apply = () => raw.transaction(() => raw.exec(migration('0062_harden_record_code_stability.sql').trimEnd()))()
+  expect(apply).toThrow('entry id must be positive')
+  raw.exec('DELETE FROM atlas_sync_state WHERE entry_id = -1; DROP TRIGGER entries_no_delete; DELETE FROM entries WHERE id = -1;')
+  raw.exec("CREATE TRIGGER entries_no_delete BEFORE DELETE ON entries BEGIN SELECT RAISE(ABORT, 'entries cannot be deleted'); END;")
+  expect(apply).toThrow('a record can only merge into an earlier record')
+  raw.exec('UPDATE entries SET merged_into = NULL WHERE id = 1; UPDATE entries SET merged_into = 1 WHERE id = 2')
+  expect(apply).not.toThrow()
+  expect(() => raw.exec('UPDATE entries SET rowid = 9 WHERE id = 2')).toThrow('entry id cannot change')
+  expect(() => raw.exec("INSERT OR REPLACE INTO entries(id, script, created_by, created_at, updated_at) VALUES (2, 'han', 'p', '2026', '2026')")).toThrow('entries cannot be replaced')
+  expect(() => raw.exec("INSERT INTO entries(id, script, created_by, created_at, updated_at) VALUES (-1, 'han', 'p', '2026', '2026')")).toThrow('entry id must be positive')
+  raw.close()
+})
+
+test('0068 migrates record scripts, custom scripts and revision snapshots into script tags', async () => {
+  const raw = new Database(':memory:')
+  raw.exec('PRAGMA foreign_keys = ON')
+  const all = readdirSync(join(import.meta.dir, '../../../migrations')).sort()
+  for (const name of all.filter(name => name < '0068')) raw.exec(migration(name))
+  raw.exec("INSERT INTO people(id, name, created_at) VALUES ('p', 'Person', '2026')")
+  // Existing custom tag colliding by label (`古壯字`), existing non-script tag matching custom `script_other` (`方塊侗文`), and existing localized name on `nom`.
+  raw.exec("INSERT INTO tags(name, label, type, position) VALUES ('古壯字', '古壯字', 'general', 99), ('方塊侗文', '方塊侗文', 'general', 100)")
+  raw.exec(`UPDATE tags SET names = '{"en":"Custom Nôm"}' WHERE name = 'nom'`)
+  const insEntry = raw.prepare("INSERT INTO entries(id, script, script_other, hidden_at, merged_into, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'p', ?, ?)")
+  insEntry.run(1, 'han', null, null, null, '2026-01-01', '2026-01-01')
+  insEntry.run(2, 'nom', null, null, null, '2026-01-02', '2026-01-02')
+  insEntry.run(3, 'bai', null, null, null, '2026-01-03', '2026-01-03')
+  insEntry.run(4, 'sawndip', null, null, null, '2026-01-04', '2026-01-04')
+  insEntry.run(5, 'other', '臺灣 方音符號', null, null, '2026-01-05', '2026-01-05')
+  insEntry.run(6, 'other', null, null, null, '2026-01-06', '2026-01-06')
+  insEntry.run(7, 'han', null, '2026-01-07', null, '2026-01-07', '2026-01-07')
+  insEntry.run(8, 'miao', null, null, 1, '2026-01-08', '2026-01-08')
+  insEntry.run(9, 'other', '方塊侗文', null, null, '2026-01-09', '2026-01-09')
+  insEntry.run(10, 'han', null, null, null, '2026-01-10', '2026-01-10')
+  raw.exec(`INSERT INTO claims(entry_id, position, key, kind, value) VALUES (2, 0, 'aaaaaaaa', 'tag', 'nom'), (3, 0, 'bbbbbbbb', 'tag', 'baiwen')`)
+  const thirtyTags = Array.from({ length: 30 }, (_, i) => ({ key: `tg${String(i).padStart(6, '0')}`, kind: 'tag', value: `existing-${i}`, data: null, sightings: [], under: [] }))
+  const insClaim = raw.prepare("INSERT INTO claims(entry_id, position, key, kind, value) VALUES (10, ?, ?, 'tag', ?)")
+  for (const [i, item] of thirtyTags.entries()) insClaim.run(i, item.key, item.value)
+  const insRev = raw.prepare("INSERT INTO revisions(entry_id, kind, rev, snapshot, actor, at) VALUES (?, 'create', 1, ?, 'p', '2026')")
+  insRev.run(1, JSON.stringify({ script: 'han', script_other: null, description: null, radical: null, strokes: null, claims: [] }))
+  insRev.run(2, JSON.stringify({ script: 'nom', script_other: null, description: null, radical: null, strokes: null, claims: [{ key: 'aaaaaaaa', kind: 'tag', value: 'nom', data: null, sightings: [], under: [] }] }))
+  insRev.run(5, JSON.stringify({ script: 'other', script_other: '臺灣 方音符號', description: null, radical: null, strokes: null, claims: [] }))
+  insRev.run(6, JSON.stringify({ script: 'other', script_other: null, description: null, radical: null, strokes: null, claims: [] }))
+  insRev.run(10, JSON.stringify({ script: 'han', script_other: null, description: null, radical: null, strokes: null, claims: thirtyTags }))
+  raw.exec("INSERT INTO entry_tags(tag, entry_id) VALUES ('s:han', 1), ('s:han|f:encoded', 1); INSERT INTO tag_counts(tag, n) VALUES ('s:han', 1), ('s:han|f:encoded', 1)")
+
+  for (const name of all.filter(name => name >= '0068')) raw.exec(migration(name))
+
+  expect(raw.query('PRAGMA foreign_key_check').all()).toEqual([])
+  const cols = (raw.query("SELECT name FROM pragma_table_info('entries')").all() as { name: string }[]).map(c => c.name)
+  expect(cols).not.toContain('script')
+  expect(cols).not.toContain('script_other')
+  // Pre-existing localized name on `nom` is preserved while missing locales are filled.
+  const nom = raw.query("SELECT type, names FROM tags WHERE name = 'nom'").get() as { type: string; names: string }
+  expect(nom.type).toBe('script')
+  expect(JSON.parse(nom.names)).toMatchObject({ en: 'Custom Nôm', ja: 'チュノム', 'zh-Hant': '喃字' })
+  // `bai` aliases `baiwen`, `bouyei` aliases `布依方塊字`, and `sawndip` aliases the pre-existing `古壯字` tag.
+  expect(raw.query('SELECT alias, tag FROM tag_aliases ORDER BY alias').all()).toEqual([
+    { alias: 'bai', tag: 'baiwen' },
+    { alias: 'bouyei', tag: '布依方塊字' },
+    { alias: 'sawndip', tag: '古壯字' },
+  ])
+  // Existing non-script tag reused by a custom `script_other` value is promoted to `type = 'script'`.
+  expect(raw.query("SELECT type, group_id FROM tags WHERE name = '方塊侗文'").get()).toEqual({ type: 'script', group_id: null })
+  // Live, hidden, and merged records get their script tag without duplicating existing tags; `other` with null gets none.
+  expect(raw.query("SELECT entry_id, value FROM claims WHERE kind = 'tag' AND entry_id <= 9 ORDER BY entry_id, position").all()).toEqual([
+    { entry_id: 1, value: 'han' },
+    { entry_id: 2, value: 'nom' },
+    { entry_id: 3, value: 'baiwen' },
+    { entry_id: 4, value: '古壯字' },
+    { entry_id: 5, value: '臺灣方音符號' },
+    { entry_id: 7, value: 'han' },
+    { entry_id: 8, value: 'miao' },
+    { entry_id: 9, value: '方塊侗文' },
+  ])
+  // A record that already carried 30 tags still receives its migrated script tag in both live claims and snapshots.
+  const entry10Tags = (raw.query("SELECT value FROM claims WHERE entry_id = 10 AND kind = 'tag' ORDER BY position").all() as { value: string }[]).map(r => r.value)
+  expect(entry10Tags).toHaveLength(31)
+  expect(entry10Tags).toContain('han')
+  // Obsolete `s:` rows are gone; hidden (7) and merged (8) entries are excluded from `t:` counts; `nom` implies `越南` and `dialect`.
+  expect(raw.query("SELECT tag FROM entry_tags WHERE tag LIKE 's:%'").all()).toEqual([])
+  expect(raw.query("SELECT tag, n FROM tag_counts WHERE tag LIKE 't:%' AND tag NOT LIKE 't:existing-%' ORDER BY tag").all()).toEqual([
+    { tag: 't:baiwen', n: 1 },
+    { tag: 't:dialect', n: 2 },
+    { tag: 't:han', n: 2 },
+    { tag: 't:nom', n: 1 },
+    { tag: 't:古壯字', n: 1 },
+    { tag: 't:方塊侗文', n: 1 },
+    { tag: 't:臺灣方音符號', n: 1 },
+    { tag: 't:越南', n: 1 },
+  ])
+  // Historical snapshots lose `script` / `script_other` and carry the migrated script tag claim, ready to revert.
+  const snaps = (raw.query('SELECT entry_id, snapshot FROM revisions ORDER BY id').all() as { entry_id: number; snapshot: string }[])
+  for (const row of snaps) {
+    const parsed = JSON.parse(row.snapshot)
+    expect(parsed).not.toHaveProperty('script')
+    expect(parsed).not.toHaveProperty('script_other')
+    expect(entrySnapshot(row.snapshot)).not.toBeNull()
+  }
+  expect(entrySnapshot(snaps[0].snapshot)!.claims.map(c => c.value)).toEqual(['han'])
+  expect(entrySnapshot(snaps[1].snapshot)!.claims.map(c => c.value)).toEqual(['nom'])
+  expect(entrySnapshot(snaps[2].snapshot)!.claims.map(c => c.value)).toEqual(['臺灣方音符號'])
+  expect(entrySnapshot(snaps[3].snapshot)!.claims).toEqual([])
+  expect(entrySnapshot(snaps[4].snapshot)!.claims).toHaveLength(31)
+  expect(entrySnapshot(snaps[4].snapshot)!.claims.map(c => c.value)).toContain('han')
+  raw.close()
+})
+
+test('0071 backfills source_citations from visible sightings and ignores hidden or merged entries', () => {
+  const all = readdirSync(join(import.meta.dir, '../../../migrations')).filter(name => name.endsWith('.sql')).sort()
+  const raw = new Database(':memory:')
+  raw.exec('PRAGMA foreign_keys = ON')
+  for (const name of all.filter(name => name < '0071')) raw.exec(migration(name))
+  raw.exec("INSERT INTO people(id, name, created_at) VALUES ('p', 'Person', '2026')")
+  raw.exec(`INSERT INTO sources(id, hash, title, records) VALUES
+    (1, 'h1', '字彙補', 2),
+    (2, 'h2', '康熙字典', 2),
+    (3, 'h3', '龍龕手鑑', 0)`)
+  raw.exec(`INSERT INTO entries(id, hidden_at, merged_into, created_by, created_at, updated_at) VALUES
+    (1, NULL, NULL, 'p', '2026', '2026'),
+    (2, NULL, NULL, 'p', '2026', '2026'),
+    (3, '2026', NULL, 'p', '2026', '2026'),
+    (4, NULL, 1, 'p', '2026', '2026')`)
+  raw.exec(`INSERT INTO sightings(id, entry_id, first_entry, source_id, place, hidden_at, created_by, created_at, updated_at) VALUES
+    (1, 1, 1, 1, 'p1', NULL, 'p', '2026', '2026'),
+    (2, 1, 1, 2, 'p2', NULL, 'p', '2026', '2026'),
+    (3, 2, 2, 1, 'p3', NULL, 'p', '2026', '2026'),
+    (4, 2, 2, 2, 'p4', NULL, 'p', '2026', '2026'),
+    (5, 3, 3, 2, 'p5', NULL, 'p', '2026', '2026'),
+    (6, 4, 4, 2, 'p6', NULL, 'p', '2026', '2026')`)
+  raw.exec(`INSERT INTO sighting_cites(sighting_id, position, kind, source_id, cited_id) VALUES
+    (2, 0, 'quotes', NULL, 1),
+    (2, 1, 'quotes', 3, NULL),
+    (4, 0, 'derived', NULL, 3),
+    (5, 0, 'quotes', 3, NULL),
+    (6, 0, 'quotes', 3, NULL)`)
+
+  for (const name of all.filter(name => name >= '0071')) raw.exec(migration(name))
+
+  expect(raw.query('PRAGMA foreign_key_check').all()).toEqual([])
+  expect(raw.query('SELECT citing_source_id, cited_source_id, records, quotes_count, edition_count, derived_count FROM source_citations ORDER BY citing_source_id, cited_source_id').all()).toEqual([
+    { citing_source_id: 2, cited_source_id: 1, records: 2, quotes_count: 1, edition_count: 0, derived_count: 1 },
+    { citing_source_id: 2, cited_source_id: 3, records: 1, quotes_count: 1, edition_count: 0, derived_count: 0 },
+  ])
+  raw.close()
+})
+
+test('0075 backfills n:unseen and n:derived provenance needs tags and counts', () => {
+  const all = readdirSync(join(import.meta.dir, '../../../migrations')).filter(name => name.endsWith('.sql')).sort()
+  const raw = new Database(':memory:')
+  raw.exec('PRAGMA foreign_keys = ON')
+  for (const name of all.filter(name => name < '0075')) raw.exec(migration(name))
+  raw.exec("INSERT INTO people(id, name, created_at) VALUES ('p', 'Person', '2026')")
+  raw.exec(`INSERT INTO sources(id, hash, title, records) VALUES
+    (1, 'h1', '字彙補', 1),
+    (2, 'h2', '康熙字典', 3),
+    (3, 'h3', '龍龕手鑑', 0)`)
+  raw.exec(`INSERT INTO entries(id, sightings, first_year, hidden_at, merged_into, created_by, created_at, updated_at) VALUES
+    (1, 1, '1666', NULL, NULL, 'p', '2026', '2026'),
+    (2, 1, '1716', NULL, NULL, 'p', '2026', '2026'),
+    (3, 1, '1994', NULL, NULL, 'p', '2026', '2026'),
+    (4, 2, '1666', NULL, NULL, 'p', '2026', '2026'),
+    (5, 1, '1716', '2026', NULL, 'p', '2026', '2026'),
+    (6, 1, '1716', NULL, 1, 'p', '2026', '2026'),
+    (7, 1, '1750', NULL, NULL, 'p', '2026', '2026')`)
+  // e1: grounded primary witness; e2: unseen stub only (both n:unseen and n:derived);
+  // e3: cross-record derived only (n:derived only); e4: grounded + unseen stub (n:unseen only);
+  // e5/e6: hidden & merged (ignored); e7: degraded unseen stub (both source_id and cited_id -> hidden e5 sighting).
+  raw.exec(`INSERT INTO sightings(id, entry_id, first_entry, source_id, place, hidden_at, created_by, created_at, updated_at) VALUES
+    (1, 1, 1, 1, 'p1', NULL, 'p', '2026', '2026'),
+    (2, 2, 2, 2, 'p2', NULL, 'p', '2026', '2026'),
+    (3, 3, 3, 2, 'p3', NULL, 'p', '2026', '2026'),
+    (4, 4, 4, 1, 'p4a', NULL, 'p', '2026', '2026'),
+    (5, 4, 4, 2, 'p4b', NULL, 'p', '2026', '2026'),
+    (6, 5, 5, 2, 'p5', NULL, 'p', '2026', '2026'),
+    (7, 6, 6, 2, 'p6', NULL, 'p', '2026', '2026'),
+    (8, 7, 7, 2, 'p7', NULL, 'p', '2026', '2026')`)
+  raw.exec(`INSERT INTO sighting_cites(sighting_id, position, kind, source_id, cited_id) VALUES
+    (2, 0, 'quotes', 3, NULL),
+    (3, 0, 'derived', NULL, 1),
+    (5, 0, 'quotes', 3, NULL),
+    (6, 0, 'quotes', 3, NULL),
+    (7, 0, 'quotes', 3, NULL),
+    (8, 0, 'quotes', 3, 6)`)
+
+  for (const name of all.filter(name => name >= '0075')) raw.exec(migration(name))
+
+  expect(raw.query("SELECT tag, entry_id, sightings, year FROM entry_tags WHERE tag IN ('n:unseen', 'n:derived') ORDER BY tag, entry_id").all()).toEqual([
+    { tag: 'n:derived', entry_id: 2, sightings: 1, year: 1716 },
+    { tag: 'n:derived', entry_id: 3, sightings: 1, year: 1994 },
+    { tag: 'n:derived', entry_id: 7, sightings: 1, year: 1750 },
+    { tag: 'n:unseen', entry_id: 2, sightings: 1, year: 1716 },
+    { tag: 'n:unseen', entry_id: 4, sightings: 2, year: 1666 },
+    { tag: 'n:unseen', entry_id: 7, sightings: 1, year: 1750 },
+  ])
+  expect(raw.query("SELECT tag, n FROM tag_counts WHERE tag IN ('n:unseen', 'n:derived') ORDER BY tag").all()).toEqual([
+    { tag: 'n:derived', n: 3 },
+    { tag: 'n:unseen', n: 3 },
+  ])
+  raw.close()
 })

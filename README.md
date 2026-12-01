@@ -1,6 +1,6 @@
 # 珍字集覽 · Rare Character Compendium
 
-A Glyph Atlas evidence wiki for rare characters: ones Unicode lacks, variants, misprints and uncertain forms, each recorded with where it was seen. The records can support proposals to IRG. Records can be created and edited anonymously; each change is attributed to a browser identity.
+A Glyph Atlas evidence wiki for rare characters: ones Unicode lacks, variants, misprints and uncertain forms, each recorded with where it was seen. The evidence can be used freely, for example as supporting evidence for IRG proposals. Records can be created and edited anonymously; each change is attributed to a browser identity.
 
 What goes in and how records are written is set out in [docs/principles.md](docs/principles.md).
 
@@ -44,6 +44,18 @@ ATLAS_SYNC_TOKEN=<secret> bun scripts/sync-atlas-evidence.ts --remote https://ra
 
 Production reads Glyph Atlas over the `ATLAS` Worker service binding (`glyph-atlas`), with `ATLAS_ORIGIN` as fallback. Optional secrets: `ATLAS_RATE_LIMIT_PASS` (sent as `x-rate-limit-pass` to Glyph Atlas) and `ATLAS_SYNC_TOKEN` (authorizes `POST /api/sync/atlas` for remote backfills).
 
+## IRG Working Set citation sync
+
+Bibliographic citations and IRG discussion records from [hc.jsecs.org](https://hc.jsecs.org/irg/ws2024/app/) (WS2015–WS2024) can be imported onto records carrying an `irg-ws` serial or an encoded Extension G/H/J Unicode claim:
+
+```sh
+bun scripts/sync-irg-evidence.ts --local --dry-run
+bun scripts/sync-irg-evidence.ts --local --entry 1
+IRG_SYNC_TOKEN=<secret> bun scripts/sync-irg-evidence.ts --remote https://rare.glyphatlas.org --dry-run
+```
+
+`IRG_SYNC_TOKEN` authorizes `POST /api/sync/irg` for remote backfills (the endpoint hides behind 404 when unset). Each imported sighting cites the original work, places the ORT entry in `via`, links the ORT evidence scans in `note` without mirroring copyrighted scans into `MEDIA`, and stays omitted if a contributor later removes it.
+
 ## Evidence dates
 
 Report dates, original dates and dates in a citation chain keep the contributor's transcription. Chinese and Japanese era dates use the [HuTime Calendar Conversion API](https://ap.hutime.org/cal/). Each HuTime conversion records its query, precision and inclusive Western-calendar bounds. For example, 明萬曆34年 runs from 1606-02-07 through 1607-01-27. The chronology files it under 1606. Dates already in the Western calendar use the same 1582 Julian/Gregorian cutover. A year before the common era is read from 前168年, 西元前168年, 168 BCE, BC 168, 168 TCN, 기원전 168년 or -168, all the same year; a minus sign counts years as BCE does, with no year 0, and the record and source pages show the year beside it. A zero-padded signed year (-0168) stays unread, since it is how ISO 8601 writes one, and ISO 8601 counts it one year apart. The bounds and `first_year` in the exports and the API follow ISO 8601: 168 BCE is -0167 and -167. An ambiguous or unreadable expression stays available as entered. A dynasty name or the prefix 日本 can identify the intended calendar.
@@ -64,7 +76,7 @@ The Sources page filters direct and intermediate citations by publisher. A contr
 
 ## Agents
 
-`https://rare.glyphatlas.org/mcp` is a [Model Context Protocol](https://modelcontextprotocol.io/) endpoint over Streamable HTTP, open without sign-in. `/[locale]/mcp` carries the setup commands, install links and tool list. In Claude Code:
+`https://rare.glyphatlas.org/mcp` is a [Model Context Protocol](https://modelcontextprotocol.io/) endpoint over Streamable HTTP, open without sign-in. Opening `/mcp` in a browser redirects to `/[locale]/mcp`, which carries the setup commands, install links and tool list; `/llms.txt` lists the endpoint and public sections for agents, `/mcp/server-card` serves the experimental SEP-2127 server card, and `/.well-known/ai-catalog.json` serves the AI Catalog v0.9 discovery document pointing to it. In Claude Code:
 
 ```sh
 claude mcp add --scope user --transport http rare https://rare.glyphatlas.org/mcp
@@ -74,15 +86,30 @@ claude mcp add --scope user --transport http rare https://rare.glyphatlas.org/mc
 |---|---|
 | `find_similar_records` | Lists the records that may show the same form as a description sequence |
 | `search_records` | Searches the records by description, character or word |
-| `get_record` | Reads a record with its claims, sightings and picture addresses |
+| `get_record` | Reads a record with its claims, sightings, comments and picture addresses |
+| `list_tags` | Lists the typed tag taxonomy, groups, aliases and implications |
+| `get_history` | Reads a record's revision history, merged duplicates and removed evidence |
 | `add_record` | Adds a character with up to five sightings |
 | `add_sighting` | Adds evidence to a record |
 | `edit_record` | Changes a record's fields |
 | `edit_sighting` | Changes one piece of evidence on a record |
+| `link_sightings` | Links a sighting to an older work or earlier witness (`quotes`, `edition`, or `derived`) |
+| `remove_sighting` | Removes an erroneous sighting from a record (reversible) |
+| `merge_records` | Merges two duplicate records of the same form |
+| `unmerge_record` | Undoes a record merge |
+| `add_comment` | Posts a comment on a record or sighting |
+| `edit_source_alias` | Adds or removes an alternate name on a cited source |
+| `restore_revision` | Restores an earlier revision or puts back removed evidence |
 
 A write passes the same checks and rate limits as the forms, and an edit is made against the revision `get_record` answered. A picture is given by its address and fetched by the site, up to ten from other sites in one call, and stands as its own thumbnail. The writes of one connection carry one anonymous name, kept by the `Mcp-Session-Id` the endpoint hands out; that id is no browser session and cannot be signed in. The tools are defined in `src/routes/mcp/_tools.server.ts`.
 
 An agent can sign in, and then writes under a person's name. The site is the OAuth 2.1 authorization server for its own endpoint: a client finds it at `/.well-known/oauth-protected-resource`, registers itself at `/oauth/register`, and opens `/oauth/authorize` in the person's browser, where they sign in through Glyph Atlas and allow it. The token it then gets from `/oauth/token` lasts a year and can be handed back at `/oauth/revoke`. In Claude Code, `/mcp` → `rare` → Authenticate starts it. The flow is in `src/lib/server/agents.ts`.
+
+An agent with no browser, such as a chat bot, gets its token from the maintainer: `bun scripts/issue-agent-token.ts --remote --name <name> --out <file>` makes a person of that name and writes a year's token to the file, readable only by its owner. Pass `--person <id>` instead of `--name <name>` to issue a token for an existing person, and add `--moderator` to grant or promote to moderator role. The token is never printed, and its client cannot sign in through a browser.
+
+`server.json` holds the [MCP Registry](https://registry.modelcontextprotocol.io/) manifest under the `org.glyphatlas` DNS namespace. Publishing is manual: verify `glyphatlas.org` ownership with `mcp-publisher login dns`, bump `version` for each release (published versions are immutable), and run `mcp-publisher publish`.
+
+When an agent presents a bearer token belonging to an unbanned moderator, `tools/list` additionally exposes five moderator-only tools (`set_hidden`, `list_reports`, `resolve_report`, `set_comment_hidden`, `redact_revision`), and `get_record` and `get_history` accept `include_hidden: true` to inspect hidden records, sightings and comments. Non-moderators do not see those tools in `tools/list` and receive a permission refusal if they call them.
 
 ## Data model
 
@@ -90,12 +117,13 @@ An agent can sign in, and then writes under a person's name. The site is the OAu
 |---|---|
 | `entries` | One character: script, status, description, radical, strokes, and the summary a gallery tile draws |
 | `claims` | What a record states more than once: description sequences, composition, readings, meanings, codes, related characters, IVD, categories, collections, tags, creators |
-| `sightings` | One place the character was seen: where, page, date, contexts, style, source types |
+| `sightings` | One place the character was seen: where, page, date, contexts, style, source types, closeness to the original |
 | `sources` | A citation, stored once however many sightings give it. A sighting cites the work the character appears in and can name the sources it was found through |
 | `sighting_via_media` | The pictures of a go-between itself, by its place in the chain |
+| `sighting_cites` | Directed provenance links from a sighting to an older work it quotes, re-sets as a later edition, or derives from |
 | `source_aliases`, `source_alias_changes`, `source_search_names` | Alternate names for individual citations, their contributor history, and the lookup index for visible sources |
 | `source_archives`, `source_archive_changes` | Archived copies of a citation's link and their contributor history |
-| `source_keys` | The authors, containers, links and account numbers the Sources page finds a source by |
+| `source_keys` | The authors, containers, links and account numbers the Sources page finds a source by, marked where the author gives them for the author field |
 | `date_readings`, `evidence_dates` | Calendar readings and the view of transcribed dates in sources, sightings and revision history |
 | `date_index_state` | Generation used to retry writes when their date readings change |
 | `publishers`, `publisher_aliases` | Publisher identities and reviewed alternative spellings for the source filter |
@@ -106,7 +134,7 @@ An agent can sign in, and then writes under a person's name. The site is the OAu
 | `reports`, `people`, `sessions` | Moderation and identity |
 | `agent_clients`, `agent_codes`, `agent_tokens` | Agent sign-in: the registered clients, the codes a person granted and the tokens traded for them, both kept as hashes |
 
-A claim is a row of `kind`, `value` and JSON `data`; the kinds and their form fields are in `src/lib/claims.ts`, and a new kind needs no migration. Categories are rows of `categories`, arranged on `/categories` and changed through `POST /api/categories`; collections are listed in `src/lib/genres.ts`. The character sets, dictionaries and glyph registries a record can state a code in are listed in `src/lib/registries.ts`; a record with a Unicode code for an ideograph also counts as registered in zi.tools, yedict and GlyphWiki. Unicode, zi.tools, yedict, GlyphWiki and MJ carry a mark, and the list narrows to the records in a marked work with `?in=<id>` or to the ones not in it with `?out=<id>`, each repeatable. `entries.marks` repeats the marked works a record is in, for the short tags on a gallery tile, and the JSON export gives it as an array.
+A claim is a row of `kind`, `value` and JSON `data`; the kinds and their form fields are in `src/lib/claims.ts`, and a new kind needs no migration. Categories are rows of `categories`, arranged on `/categories` and changed through `POST /api/categories`; collections are listed in `src/lib/genres.ts`. The character sets, dictionaries and glyph registries a record can state a code in are listed in `src/lib/registries.ts`; a record with a Unicode code for an ideograph also counts as registered in zi.tools, yedict and GlyphWiki. Unicode, zi.tools, yedict, GlyphWiki, MJ and IRG WS carry a mark, and the list narrows to the records in a marked work with `?in=<id>` or to the ones not in it with `?out=<id>`, each repeatable. `entries.marks` repeats the marked works a record is in, for the short tags on a gallery tile, and the JSON export gives it as an array.
 
 Each claim also carries three links, all inside its own record:
 
@@ -126,9 +154,11 @@ The CSV export has one column for each kind of claim, and a claim names its link
 
 | File | Holds |
 |---|---|
-| `/api/export?format=json` | One JSON object: the licence, counts and generation time in `dataset`, then every record in `entries` |
+| `/api/export?format=json` | One JSON object: the licence, counts and generation time in `dataset`, every live record in `entries`, and retired-to-canonical redirects in `merged` |
+| `/api/export?format=index` | Compact edge-cached JSON of every live record, its claims, and `merged` redirects without evidence rows |
 | `/api/export?format=csv` | One row for each piece of evidence, and one for a record without any |
 | `/api/export?format=media` | One row for each visible picture, with its record, source and direct address |
+| `/api/export?format=merged` | One row for each retired record code and the canonical record it redirects to |
 
 Exports contain the transcribed citation fields. Alternate names and their edit history are available on the source page.
 
@@ -177,7 +207,9 @@ The list of Japanese era names used to disambiguate HuTime responses is adapted 
 
 The IDS editor uses separately licensed data and fonts. See the [third-party notices](static/third-party/ids-input/NOTICE.md); redistribution rights for some materials remain unverified.
 
-`static/unihan/` holds the radical, total stroke count, definition, readings and variants of each ideograph, taken from `kRSUnicode`, `kTotalStrokes`, `kDefinition`, `kMandarin`, `kCantonese`, `kJapanese`, `kHangul`, `kVietnamese` and the variant fields of [Unihan 18.0.0](https://www.unicode.org/Public/18.0.0/ucd/Unihan.zip) (Copyright Unicode, Inc., [Unicode License v3](https://www.unicode.org/license.txt)). `bun scripts/build-unihan.ts <Unihan.zip>` rebuilds it.
+`static/unihan/` holds the radical, total stroke count, definition, readings, variants and IRG source references of each ideograph, taken from `kRSUnicode`, `kTotalStrokes`, `kDefinition`, `kMandarin`, `kCantonese`, `kJapanese`, `kHangul`, `kVietnamese`, the variant fields and the `kIRG_*Source` fields of [Unihan 18.0.0](https://www.unicode.org/Public/18.0.0/ucd/Unihan.zip) (Copyright Unicode, Inc., [Unicode License v3](https://www.unicode.org/license.txt)). `bun scripts/build-unihan.ts <Unihan.zip>` rebuilds it.
+
+`static/irg-ws2024.tsv` holds a dated snapshot of the serial number, IDS, radical, total strokes, source references and review status of each IRG Working Set 2024 character from `hc.jsecs.org/irg/ws2024/app/chart.php` (metadata and links only, no evidence images) for client-side duplicate and status checking when adding or editing a record. `bun scripts/build-irg-ws2024.ts` rebuilds it with the fetch date recorded in its header.
 
 `src/lib/radical-tables.ts` holds what files a description under a radical: the radical of each ideograph and the forms of each radical from `kRSUnicode`, the radicals' stroke counts from `kTotalStrokes` (both Unihan 18.0.0), the ideograph each radical and stroke character stands for from [EquivalentUnifiedIdeograph 18.0.0](https://www.unicode.org/Public/18.0.0/ucd/EquivalentUnifiedIdeograph.txt) (Copyright Unicode, Inc., [Unicode License v3](https://www.unicode.org/license.txt)), and counts over BabelStone's IDS table of how often each part of a description holds the radical. `bun scripts/build-radicals.ts <Unihan.zip> <EquivalentUnifiedIdeograph.txt>` rebuilds it.
 

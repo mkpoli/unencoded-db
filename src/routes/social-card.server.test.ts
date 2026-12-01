@@ -3,13 +3,18 @@ import { getSocialPage, socialPageFor } from '$lib/social-pages'
 import { encode } from 'fast-png'
 import { openTestDb } from '$lib/server/testdb'
 import { getSourceArtwork, getVisibleSource } from '$lib/server/entries'
+import { recordCode } from '$lib/code'
 import { lines, panelView, recordArtwork } from '$lib/server/social-card'
-import { GET } from './[locale]/[kind]/[id]/card.png/+server'
+import { GET as entryCard } from './[locale]/[code=recordCode]/card.png/+server'
+import { GET as sourceCard } from './[locale]/source/[id]/card.png/+server'
 import { copyCardSpecimen, copyPage } from '$lib/server/digitized-copies'
 import { GET as copyCard } from './[locale]/sources/copy/[slug]/card.png/+server'
 
 test('successful routes use their registered card or a generic site preview', () => {
   expect(socialPageFor('/[locale]', null)).toBe('home')
+  expect(socialPageFor('/[locale]/radicals', null)).toBe('radicals')
+  expect(socialPageFor('/[locale]/part/[part]', null)).toBe('part')
+  expect(socialPageFor('/[locale]/sources/copy/[slug]', null)).toBe('source-copy')
   const notifications = socialPageFor('/[locale]/notifications', null)
   expect(getSocialPage(notifications)).toEqual({ path: '/notifications', title: 'notifications.title' })
   for (const route of [null, '/[locale]/future/[id]']) {
@@ -27,10 +32,10 @@ test('successful routes use their registered card or a generic site preview', ()
 test('card requests reject hidden or merged records and sources without visible evidence', async () => {
   const { db, raw } = openTestDb()
   raw.exec(`INSERT INTO people(id, name, created_at) VALUES ('p', 'Person', '2026');
-    INSERT INTO entries(id, script, created_by, created_at, updated_at, hidden_at, merged_into) VALUES
-      (1, 'han', 'p', '2026', '2026', null, null),
-      (2, 'han', 'p', '2026', '2026', 'hidden', null),
-      (3, 'han', 'p', '2026', '2026', null, 1);
+    INSERT INTO entries(id, created_by, created_at, updated_at, hidden_at, merged_into) VALUES
+      (1, 'p', '2026', '2026', null, null),
+      (2, 'p', '2026', '2026', 'hidden', null),
+      (3, 'p', '2026', '2026', null, 1);
     INSERT INTO sources(id, hash, title) VALUES (1, 'book', 'A book'), (2, 'thread', 'A thread');
     INSERT INTO sightings(id, entry_id, first_entry, source_id, place, created_by, created_at, updated_at, hidden_at) VALUES
       (1, 2, 2, 1, 'Book', 'p', '2026', '2026', null),
@@ -39,9 +44,9 @@ test('card requests reject hidden or merged records and sources without visible 
     INSERT INTO sighting_media(sighting_id, position, image_key, image_type, image_w, image_h, thumb_key) VALUES
       (1, 0, 'hidden.png', 'image/png', 1, 1, 'hidden-thumb.png'),
       (2, 0, 'public.png', 'image/png', 1, 1, 'public-thumb.png');`)
-  const card = (kind: string, id: number) => Promise.resolve(GET({
-    params: { locale: 'en', kind, id: String(id) }, platform: { env: { DB: db } },
-  } as Parameters<typeof GET>[0]))
+  const card = (kind: 'entry' | 'source', id: number) => Promise.resolve(kind === 'entry'
+    ? entryCard({ params: { locale: 'en', code: recordCode(id) }, platform: { env: { DB: db } } } as Parameters<typeof entryCard>[0])
+    : sourceCard({ params: { locale: 'en', id: String(id) }, platform: { env: { DB: db } } } as Parameters<typeof sourceCard>[0]))
 
   await expect(card('entry', 2)).rejects.toMatchObject({ status: 404 })
   await expect(card('entry', 3)).rejects.toMatchObject({ status: 404 })
@@ -57,8 +62,8 @@ test('a copy preview uses public evidence from that copy and checks visibility b
   const { raw, db } = openTestDb()
   const slug = 'ntcu-848'
   raw.exec(`INSERT INTO people(id, name, created_at) VALUES ('p', 'Person', '2026');
-    INSERT INTO entries(id, script, ids, created_by, created_at, updated_at) VALUES
-      (1, 'han', NULL, 'p', '2026', '2026'), (2, 'han', '永', 'p', '2026', '2026'), (3, 'han', '木', 'p', '2026', '2026');
+    INSERT INTO entries(id, ids, created_by, created_at, updated_at) VALUES
+      (1, NULL, 'p', '2026', '2026'), (2, '永', 'p', '2026', '2026'), (3, '木', 'p', '2026', '2026');
     INSERT INTO sources(id, hash, url) VALUES
       (1, 'page', 'https://ip194097.ntcu.edu.tw/memory/TGB/thak.asp?id=848&page=7');
     INSERT INTO sightings(id, entry_id, first_entry, source_id, place, created_by, created_at, updated_at) VALUES
@@ -94,7 +99,7 @@ test('record artwork draws every style beside the evidence panel', async () => {
   const picture = { image_key: 'page.png', thumb_key: 'cover.png', image_w: 1, image_h: 1, box: null }
   const context = { origin: 'https://rare.glyphatlas.org', locale: 'en', assets: { fetch: async () => new Response(null, { status: 404 }) } }
   const combined = await recordArtwork(bucket, { ids: '永' }, picture, context)
-  expect(combined.glyphs.map(glyph => glyph.name)).toEqual(['Sans', 'Serif', 'Fangsong', 'Regular', 'Pen'])
+  expect(combined.glyphs.map(glyph => glyph.name)).toEqual(['Sans', 'Serif', 'Woodblock', 'Fangsong', 'Regular', 'Pen'])
   expect(combined.glyphs[0].drawing).toBe(path)
   expect(combined.evidence).toContain('preserveAspectRatio="xMidYMid slice"')
   expect(await recordArtwork(bucket, { ids: null }, picture, context)).toMatchObject({ glyphs: [] })
@@ -126,18 +131,18 @@ test('titles break between words, evenly, and keep the site name whole', () => {
 test('cards are looked up in the cache only after visibility, under an address made from their content', async () => {
   const { db, raw } = openTestDb()
   raw.exec(`INSERT INTO people(id, name, created_at) VALUES ('p', 'Person', '2026');
-    INSERT INTO entries(id, script, ids, created_by, created_at, updated_at, hidden_at) VALUES
-      (1, 'han', '永', 'p', '2026', '2026', null),
-      (2, 'han', '永', 'p', '2026', '2026', 'hidden');`)
+    INSERT INTO entries(id, ids, created_by, created_at, updated_at, hidden_at) VALUES
+      (1, '永', 'p', '2026', '2026', null),
+      (2, '永', 'p', '2026', '2026', 'hidden');`)
   const looked: string[] = []
   const cached = new Response('png', { headers: { 'content-type': 'image/png', 'cache-control': 'public, max-age=86400' } })
   const globals = globalThis as unknown as { caches?: unknown }
   const original = globals.caches
   globals.caches = { default: { match: async (request: Request) => (looked.push(request.url), cached.clone()) } }
   try {
-    const card = (id: number, search = '') => Promise.resolve(GET({
-      params: { locale: 'en', kind: 'entry', id: String(id) }, url: new URL(`https://rare.glyphatlas.org/en/entry/${id}/card.png${search}`), platform: { env: { DB: db } },
-    } as unknown as Parameters<typeof GET>[0]))
+    const card = (id: number, search = '') => Promise.resolve(entryCard({
+      params: { locale: 'en', code: recordCode(id) }, url: new URL(`https://rare.glyphatlas.org/en/${recordCode(id)}/card.png${search}`), platform: { env: { DB: db } },
+    } as unknown as Parameters<typeof entryCard>[0]))
     await expect(card(2)).rejects.toMatchObject({ status: 404 })
     expect(looked).toEqual([])
     const response = await card(1, '?v=2026-01-01')
@@ -146,7 +151,7 @@ test('cards are looked up in the cache only after visibility, under an address m
     await card(1, '?v=another')
     expect(looked).toHaveLength(2)
     expect(looked[0]).toBe(looked[1])
-    expect(looked[0]).toMatch(/^https:\/\/rare\.glyphatlas\.org\/en\/entry\/1\/card\.png\?v=[0-9a-f]{16}$/)
+    expect(looked[0]).toMatch(/^https:\/\/rare\.glyphatlas\.org\/en\/R\+0001\/card\.png\?v=[0-9a-f]{16}$/)
     raw.exec("UPDATE entries SET ids = '木' WHERE id = 1")
     await card(1, '?v=2026-01-01')
     expect(looked[2]).not.toBe(looked[0])

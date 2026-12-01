@@ -14,7 +14,6 @@ test('browseSearchParams omits empty and default values and preserves active fil
   expect(browseSearchParams({
     query: '   ',
     also: ['⿰木木'],
-    script: '',
     filter: '',
     tag: '',
     decade: '',
@@ -27,7 +26,6 @@ test('browseSearchParams omits empty and default values and preserves active fil
   const full = browseSearchParams({
     query: ' ⿰木木 ',
     also: ['⿰木木', '⿰木木', ''],
-    script: 'han',
     filter: 'encoded',
     tag: 'hakka',
     radical: '木',
@@ -41,7 +39,6 @@ test('browseSearchParams omits empty and default values and preserves active fil
   })
   expect(full.get('q')).toBe('⿰木木')
   expect(full.getAll('also')).toEqual(['⿰木木'])
-  expect(full.get('script')).toBe('han')
   expect(full.get('filter')).toBe('encoded')
   expect(full.get('tag')).toBe('hakka')
   expect(full.get('radical')).toBe('木')
@@ -52,6 +49,12 @@ test('browseSearchParams omits empty and default values and preserves active fil
   expect(full.get('seed')).toBe('42')
   expect(full.get('per')).toBe('96')
   expect(full.get('page')).toBe('3')
+
+  const filtered = browseSearchParams({ excludeTags: ['擬造字', '擬造字', '网络生造字'], yearFrom: 1600, yearTo: 1949 })
+  expect(filtered.getAll('not')).toEqual(['擬造字', '网络生造字'])
+  expect(filtered.get('from')).toBe('1600')
+  expect(filtered.get('to')).toBe('1949')
+  expect(cleanBrowseSearch('?not=%E6%93%AC%E9%80%A0%E5%AD%97&from=1600&to=1949')).toBe('?not=%E6%93%AC%E9%80%A0%E5%AD%97&from=1600&to=1949')
 })
 
 test('browseSearchParams prefers collection over tag and after over page', () => {
@@ -69,16 +72,17 @@ test('browseSearchParams prefers collection over tag and after over page', () =>
 
 test('browseHref returns bare locale path when no params remain', () => {
   expect(browseHref('/zh-Hant', {})).toBe('/zh-Hant')
-  expect(browseHref('/zh-Hant', { query: '木', script: 'han' })).toBe('/zh-Hant?q=%E6%9C%A8&script=han')
+  expect(browseHref('/zh-Hant', { query: '木', tag: 'han' })).toBe('/zh-Hant?q=%E6%9C%A8&tag=han')
 })
 
-test('cleanBrowseSearch strips empty, default, stale and unknown params and normalizes legacy genre', () => {
+test('cleanBrowseSearch strips empty, default, stale and unknown params and normalizes legacy genre and script', () => {
   expect(cleanBrowseSearch('?q=&script=&filter=&tag=&decade=')).toBe('')
   expect(cleanBrowseSearch('?q=+foo+&script=&filter=encoded&tag=&decade=&sort=most&per=48&page=1&seed=99&unknown=1'))
     .toBe('?q=foo&filter=encoded')
-  expect(cleanBrowseSearch('?genre=hakka&script=han')).toBe('?script=han&tag=hakka')
-  expect(cleanBrowseSearch('?tag=&genre=hakka&script=han')).toBe('?script=han')
-  expect(cleanBrowseSearch('?also=%E2%BF%B0%E6%9C%A8%E6%9C%A8&script=han')).toBe('?script=han')
+  expect(cleanBrowseSearch('?genre=hakka&script=han')).toBe('?tag=hakka')
+  expect(cleanBrowseSearch('?tag=&genre=hakka&script=han')).toBe('')
+  expect(cleanBrowseSearch('?also=%E2%BF%B0%E6%9C%A8%E6%9C%A8&script=han')).toBe('?tag=han')
+  expect(cleanBrowseSearch('?script=other')).toBe('')
   expect(cleanBrowseSearch('?sort=random&seed=12345&page=2')).toBe('?sort=random&seed=12345&page=2')
 })
 
@@ -115,8 +119,8 @@ test('toggleMark toggles a registry chip and clears the opposite side', () => {
 test('BrowseReturnTracker keeps older record tied to its own search across browse A -> record A -> browse B -> Back', () => {
   const tracker = new BrowseReturnTracker()
   // Enter browse A
-  tracker.track({ type: 'enter', fromRoute: null, toRoute: '/[locale]', toLocale: 'zh-Hant', toSearch: '?q=alpha&script=han' })
-  expect(tracker.savedSearch).toBe('?q=alpha&script=han')
+  tracker.track({ type: 'enter', fromRoute: null, toRoute: '/[locale]', toLocale: 'zh-Hant', toSearch: '?q=alpha&tag=han' })
+  expect(tracker.savedSearch).toBe('?q=alpha&tag=han')
   expect(tracker.directFromBrowse).toBe(false)
 
   // Open record A from browse A
@@ -124,17 +128,17 @@ test('BrowseReturnTracker keeps older record tied to its own search across brows
     type: 'link',
     fromRoute: '/[locale]',
     fromLocale: 'zh-Hant',
-    fromSearch: '?q=alpha&script=han',
-    toRoute: '/[locale]/entry/[id]',
+    fromSearch: '?q=alpha&tag=han',
+    toRoute: '/[locale]/[code=recordCode]',
     toLocale: 'zh-Hant',
   })
-  expect(tracker.savedSearch).toBe('?q=alpha&script=han')
+  expect(tracker.savedSearch).toBe('?q=alpha&tag=han')
   expect(tracker.directFromBrowse).toBe(true)
 
   // Navigate to browse B
   tracker.track({
     type: 'link',
-    fromRoute: '/[locale]/entry/[id]',
+    fromRoute: '/[locale]/[code=recordCode]',
     fromLocale: 'zh-Hant',
     toRoute: '/[locale]',
     toLocale: 'zh-Hant',
@@ -150,10 +154,10 @@ test('BrowseReturnTracker keeps older record tied to its own search across brows
     fromRoute: '/[locale]',
     fromLocale: 'zh-Hant',
     fromSearch: '?q=beta',
-    toRoute: '/[locale]/entry/[id]',
+    toRoute: '/[locale]/[code=recordCode]',
     toLocale: 'zh-Hant',
   })
-  expect(tracker.savedSearch).toBe('?q=alpha&script=han')
+  expect(tracker.savedSearch).toBe('?q=alpha&tag=han')
   expect(tracker.directFromBrowse).toBe(true)
 })
 
@@ -165,7 +169,7 @@ test('BrowseReturnTracker handles hashchange, multi-hop history links, and reloa
     fromRoute: '/[locale]',
     fromLocale: 'en',
     fromSearch: '?q=wood',
-    toRoute: '/[locale]/entry/[id]',
+    toRoute: '/[locale]/[code=recordCode]',
     toLocale: 'en',
   })
   expect(tracker.directFromBrowse).toBe(true)
@@ -176,46 +180,46 @@ test('BrowseReturnTracker handles hashchange, multi-hop history links, and reloa
   expect(tracker.savedSearch).toBe('?q=wood')
 
   // Multi-hop link from history back to record keeps search without history.back()
-  tracker.track({ type: 'link', fromRoute: '/[locale]/entry/[id]', toRoute: '/[locale]/entry/[id]/history' })
-  tracker.track({ type: 'link', fromRoute: '/[locale]/entry/[id]/history', toRoute: '/[locale]/entry/[id]' })
+  tracker.track({ type: 'link', fromRoute: '/[locale]/[code=recordCode]', toRoute: '/[locale]/[code=recordCode]/history' })
+  tracker.track({ type: 'link', fromRoute: '/[locale]/[code=recordCode]/history', toRoute: '/[locale]/[code=recordCode]' })
   expect(tracker.directFromBrowse).toBe(false)
   expect(tracker.savedSearch).toBe('?q=wood')
 
   // Reload on record hydrates saved search and survives browse B -> Back
   const reloaded = new BrowseReturnTracker()
-  reloaded.track({ type: 'enter', fromRoute: null, toRoute: '/[locale]/entry/[id]', toLocale: 'en' })
-  reloaded.hydrate('?q=wood&script=han', null)
-  expect(reloaded.savedSearch).toBe('?q=wood&script=han')
+  reloaded.track({ type: 'enter', fromRoute: null, toRoute: '/[locale]/[code=recordCode]', toLocale: 'en' })
+  reloaded.hydrate('?q=wood&tag=han', null)
+  expect(reloaded.savedSearch).toBe('?q=wood&tag=han')
   expect(reloaded.directFromBrowse).toBe(false)
-  reloaded.track({ type: 'link', fromRoute: '/[locale]/entry/[id]', toRoute: '/[locale]', toLocale: 'en', toSearch: '?q=other' })
-  reloaded.track({ type: 'popstate', delta: -1, fromRoute: '/[locale]', fromLocale: 'en', fromSearch: '?q=other', toRoute: '/[locale]/entry/[id]', toLocale: 'en' })
-  expect(reloaded.savedSearch).toBe('?q=wood&script=han')
+  reloaded.track({ type: 'link', fromRoute: '/[locale]/[code=recordCode]', toRoute: '/[locale]', toLocale: 'en', toSearch: '?q=other' })
+  reloaded.track({ type: 'popstate', delta: -1, fromRoute: '/[locale]', fromLocale: 'en', fromSearch: '?q=other', toRoute: '/[locale]/[code=recordCode]', toLocale: 'en' })
+  expect(reloaded.savedSearch).toBe('?q=wood&tag=han')
   expect(reloaded.directFromBrowse).toBe(false)
 })
 
 test('BrowseReturnTracker records returning entry for highlight and multi-hop scroll', () => {
   const tracker = new BrowseReturnTracker()
   tracker.track({ type: 'enter', fromRoute: null, toRoute: '/[locale]', toLocale: 'zh-Hant', toSearch: '?q=wood' })
-  tracker.track({ type: 'link', fromRoute: '/[locale]', fromLocale: 'zh-Hant', fromSearch: '?q=wood', toRoute: '/[locale]/entry/[id]', toLocale: 'zh-Hant' })
+  tracker.track({ type: 'link', fromRoute: '/[locale]', fromLocale: 'zh-Hant', fromSearch: '?q=wood', toRoute: '/[locale]/[code=recordCode]', toLocale: 'zh-Hant' })
 
   // Direct return via ← 記錄 highlights without overriding browser/snapshot scroll
   tracker.markReturning(42, false)
-  tracker.track({ type: 'popstate', delta: -1, fromRoute: '/[locale]/entry/[id]', fromEntryId: 42, toRoute: '/[locale]', toLocale: 'zh-Hant', toSearch: '?q=wood' })
+  tracker.track({ type: 'popstate', delta: -1, fromRoute: '/[locale]/[code=recordCode]', fromEntryId: 42, toRoute: '/[locale]', toLocale: 'zh-Hant', toSearch: '?q=wood' })
   expect(tracker.consumeReturning()).toEqual({ id: 42, scroll: false })
   expect(tracker.consumeReturning()).toBeNull()
 
   // Browser Back from record without clicking ← 記錄 still highlights the tile
-  tracker.track({ type: 'link', fromRoute: '/[locale]', fromLocale: 'zh-Hant', fromSearch: '?q=wood', toRoute: '/[locale]/entry/[id]', toLocale: 'zh-Hant' })
-  tracker.track({ type: 'popstate', delta: -1, fromRoute: '/[locale]/entry/[id]', fromEntryId: 77, toRoute: '/[locale]', toLocale: 'zh-Hant', toSearch: '?q=wood' })
+  tracker.track({ type: 'link', fromRoute: '/[locale]', fromLocale: 'zh-Hant', fromSearch: '?q=wood', toRoute: '/[locale]/[code=recordCode]', toLocale: 'zh-Hant' })
+  tracker.track({ type: 'popstate', delta: -1, fromRoute: '/[locale]/[code=recordCode]', fromEntryId: 77, toRoute: '/[locale]', toLocale: 'zh-Hant', toSearch: '?q=wood' })
   expect(tracker.consumeReturning()).toEqual({ id: 77, scroll: false })
 
   // Multi-hop return via ← 記錄 marks scroll: true so the browse grid centers the tile
   tracker.markReturning(99, true)
-  tracker.track({ type: 'link', fromRoute: '/[locale]/entry/[id]', fromEntryId: 99, toRoute: '/[locale]', toLocale: 'zh-Hant', toSearch: '?q=wood' })
+  tracker.track({ type: 'link', fromRoute: '/[locale]/[code=recordCode]', fromEntryId: 99, toRoute: '/[locale]', toLocale: 'zh-Hant', toSearch: '?q=wood' })
   expect(tracker.consumeReturning()).toEqual({ id: 99, scroll: true })
 
   // Clicking top-nav Records (plain link without markReturning) does not highlight or scroll
-  tracker.track({ type: 'link', fromRoute: '/[locale]/entry/[id]', fromEntryId: 99, toRoute: '/[locale]', toLocale: 'zh-Hant', toSearch: '' })
+  tracker.track({ type: 'link', fromRoute: '/[locale]/[code=recordCode]', fromEntryId: 99, toRoute: '/[locale]', toLocale: 'zh-Hant', toSearch: '' })
   expect(tracker.consumeReturning()).toBeNull()
 })
 

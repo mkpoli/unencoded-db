@@ -1,8 +1,24 @@
+import { recordCode } from './code'
 import { SITE_ORIGIN } from './seo'
 
 export const RECORD_LICENSE = 'https://creativecommons.org/licenses/by-sa/4.0/'
 const CONTEXT = 'https://schema.org'
 const SITE = { '@type': 'WebSite', '@id': `${SITE_ORIGIN}/`, url: `${SITE_ORIGIN}/` }
+const PUBLISHER = { '@type': 'Organization', name: 'Glyph Atlas', url: 'https://glyphatlas.org/' }
+
+export type WebsiteFacts = { locale: string; name: string; alternateName: string; description: string }
+
+export function websiteData({ locale, name, alternateName, description }: WebsiteFacts): Json {
+  return {
+    '@context': CONTEXT, '@type': 'WebSite', '@id': `${SITE_ORIGIN}/`, url: `${SITE_ORIGIN}/`,
+    name, alternateName, description, inLanguage: locale, publisher: PUBLISHER,
+    potentialAction: {
+      '@type': 'SearchAction',
+      target: { '@type': 'EntryPoint', urlTemplate: `${SITE_ORIGIN}/${locale}?q={search_term_string}` },
+      'query-input': 'required name=search_term_string',
+    },
+  }
+}
 
 export type SourceFacts = { id: number; title?: string | null; author?: string | null; publisher?: string | null; report_date?: string | null; url?: string | null; container?: string | null }
 type Json = Record<string, unknown>
@@ -30,10 +46,16 @@ function breadcrumbs(trail: { name: string; url: string }[]): Json {
   }
 }
 
-function citation(locale: string, source: SourceFacts): Json {
+// The web addresses among a source's archived copies, or null when there are none.
+const archivedAt = (archives: readonly string[] = []) => {
+  const copies = archives.map(web).filter(url => url !== null)
+  return copies.length ? copies : null
+}
+
+function citation(locale: string, source: SourceFacts, archives?: readonly string[]): Json {
   return present({
     '@type': 'CreativeWork', name: source.title, creator: source.author, publisher: source.publisher,
-    datePublished: machineDate(source.report_date), isPartOf: containerOf(source), url: sourceUrl(locale, source.id),
+    datePublished: machineDate(source.report_date), isPartOf: containerOf(source), url: sourceUrl(locale, source.id), archivedAt: archivedAt(archives),
   })
 }
 
@@ -42,6 +64,7 @@ export type RecordFacts = {
   image?: string | null  // a path or URL of the cover picture
   sources: SourceFacts[]  // the works cited
   vias?: SourceFacts[]  // what the evidence was found through
+  archives?: ReadonlyMap<number, readonly string[]>  // copies web archives keep of the sources, by source
 }
 
 // schema.org has no property for a go-between: `isBasedOn` says the record is derived from a work, which
@@ -49,7 +72,7 @@ export type RecordFacts = {
 // The record is a CreativeWork: it holds evidence and claims, not a definition of a term. The licence covers
 // the record text only; the pictures keep the rights of the works they come from.
 export function recordData(facts: RecordFacts): Json[] {
-  const url = `${SITE_ORIGIN}/${facts.locale}/entry/${facts.id}`
+  const url = `${SITE_ORIGIN}/${facts.locale}/${recordCode(facts.id)}`
   const seen = new Set<number>()
   const sources = [...facts.sources, ...facts.vias ?? []].filter(source => !seen.has(source.id) && seen.add(source.id))
   return [
@@ -58,7 +81,7 @@ export function recordData(facts: RecordFacts): Json[] {
       // The picture is its own object with no licence of its own here: the record's licence does not reach it.
       image: facts.image ? { '@type': 'ImageObject', contentUrl: new URL(facts.image, SITE_ORIGIN).href } : null, inLanguage: facts.locale, license: RECORD_LICENSE,
       isPartOf: SITE,
-      citation: sources.length ? sources.map(source => citation(facts.locale, source)) : null,
+      citation: sources.length ? sources.map(source => citation(facts.locale, source, facts.archives?.get(source.id))) : null,
     }),
     breadcrumbs([{ name: facts.siteName, url: `${SITE_ORIGIN}/${facts.locale}` }, { name: facts.name, url }]),
   ]
@@ -68,12 +91,11 @@ export function recordData(facts: RecordFacts): Json[] {
 export type SourcePageFacts = { locale: string; source: SourceFacts; archives?: string[]; name: string; siteName: string; sourcesName: string }
 
 export function sourceData({ locale, source, archives = [], name, siteName, sourcesName }: SourcePageFacts): Json[] {
-  const copies = archives.map(web).filter(url => url !== null)
   const url = sourceUrl(locale, source.id), container = containerOf(source)
   return [
     present({
       '@context': CONTEXT, '@type': 'CreativeWork', '@id': url, url, name, creator: source.author, publisher: source.publisher,
-      datePublished: machineDate(source.report_date), sameAs: web(source.url), archivedAt: copies.length ? copies : null, inLanguage: locale,
+      datePublished: machineDate(source.report_date), sameAs: web(source.url), archivedAt: archivedAt(archives), inLanguage: locale,
       isPartOf: container ? [SITE, container] : SITE,
     }),
     breadcrumbs([{ name: siteName, url: `${SITE_ORIGIN}/${locale}` }, { name: sourcesName, url: `${SITE_ORIGIN}/${locale}/sources` }, { name, url }]),
@@ -102,6 +124,34 @@ export function datasetData(facts: DatasetFacts): Json[] {
       contentUrl: `${SITE_ORIGIN}/api/export?format=${download.format}`,
     })),
   }]
+}
+
+export type PartPageFacts = { locale: string; part: string; name: string; description: string; siteName: string; partsName: string }
+
+export function partData({ locale, part, name, description, siteName, partsName }: PartPageFacts): Json[] {
+  const url = `${SITE_ORIGIN}/${locale}/part/${encodeURIComponent(part)}`
+  return [
+    present({ '@context': CONTEXT, '@type': 'CollectionPage', '@id': url, url, name, description, inLanguage: locale, isPartOf: SITE }),
+    breadcrumbs([
+      { name: siteName, url: `${SITE_ORIGIN}/${locale}` },
+      { name: partsName, url: `${SITE_ORIGIN}/${locale}/radicals` },
+      { name, url },
+    ]),
+  ]
+}
+
+export type CopyPageFacts = { locale: string; slug: string; name: string; description: string; siteName: string; sourcesName: string }
+
+export function copyData({ locale, slug, name, description, siteName, sourcesName }: CopyPageFacts): Json[] {
+  const url = `${SITE_ORIGIN}/${locale}/sources/copy/${slug}`
+  return [
+    present({ '@context': CONTEXT, '@type': 'CollectionPage', '@id': url, url, name, description, inLanguage: locale, isPartOf: SITE }),
+    breadcrumbs([
+      { name: siteName, url: `${SITE_ORIGIN}/${locale}` },
+      { name: sourcesName, url: `${SITE_ORIGIN}/${locale}/sources` },
+      { name, url },
+    ]),
+  ]
 }
 
 // The text of one script element; `<` is escaped so a value cannot close the element.

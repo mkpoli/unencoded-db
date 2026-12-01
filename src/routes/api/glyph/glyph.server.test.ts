@@ -11,7 +11,7 @@ const layout = '{"0":[1,0,0,1,40,0]}'
 
 function fixture() {
   const { db, raw } = openTestDb()
-  raw.exec(`INSERT INTO entries(id,script,ids,created_by,created_at,updated_at) VALUES(2,'han','${first}','a','2026','2026');
+  raw.exec(`INSERT INTO entries(id, ids, created_by, created_at, updated_at) VALUES(2,'${first}','a','2026','2026');
     INSERT INTO claims(entry_id,position,key,kind,value,data) VALUES
       (2,0,'ids00001','ids','${first}',NULL),
       (2,1,'ids00002','ids','${second}','{"layout":${layout}}');`)
@@ -21,11 +21,11 @@ function fixture() {
     put: async (name: string, value: string) => { drawings.set(name, value) },
   }
   const event = (query: string) => ({ url: new URL(`https://example.test/api/glyph?${query}`), platform: { env: { DB: db, MEDIA: bucket } } }) as any
-  const cache = async (name: string, style: GlyphStyle = 'sans') => drawings.set(`glyphs/${composerDrawing(style, name.includes('\n'))}/${await hashHex(name)}.txt`, 'M0 0')
+  const cache = async (name: string, style: GlyphStyle = 'sans', parts = false) => drawings.set(`glyphs/${composerDrawing(style, name.includes('\n') || parts, parts)}/${await hashHex(name)}.txt`, parts ? '<g data-part="0"/>' : 'M0 0')
   return { raw, event, cache }
 }
 
-const ask = (ids: string, layout = '', style: GlyphStyle = 'sans') => `ids=${encodeURIComponent(ids)}&style=${style}&v=${encodeURIComponent(composerDrawing(style, Boolean(layout)))}${layout ? `&layout=${encodeURIComponent(layout)}` : ''}`
+const ask = (ids: string, layout = '', style: GlyphStyle = 'sans', parts = false) => `ids=${encodeURIComponent(ids)}&style=${style}&v=${encodeURIComponent(composerDrawing(style, Boolean(layout) || parts, parts))}${layout ? `&layout=${encodeURIComponent(layout)}` : ''}${parts ? '&parts=1' : ''}`
 
 test('the first description of a visible record draws', async () => {
   const { event, cache } = fixture()
@@ -33,6 +33,17 @@ test('the first description of a visible record draws', async () => {
   const response = await glyph(event(ask(first)))
   expect(response.status).toBe(200)
   expect(await response.json()).toEqual({ d: 'M0 0' })
+})
+
+test('parts=1 serves layered markup under its version and rejects bad parts params', async () => {
+  const { event, cache } = fixture()
+  await cache(first, 'sans', true)
+  const response = await glyph(event(ask(first, '', 'sans', true)))
+  expect(response.status).toBe(200)
+  expect(await response.json()).toEqual({ d: '<g data-part="0"/>' })
+  // Mismatched version or unexpected parts value is refused.
+  expect((await glyph(event(`${ask(first)}&parts=1`))).status).toBe(404)
+  expect((await glyph(event(`${ask(first)}&parts=2`))).status).toBe(404)
 })
 
 test('another description the record states draws with its own layout', async () => {
@@ -57,7 +68,7 @@ test('a description no visible record states does not draw', async () => {
   expect((await glyph(event(ask('⿰木木')))).status).toBe(404)
   raw.exec("UPDATE entries SET hidden_at = '2026'")
   expect((await glyph(event(ask(first)))).status).toBe(404)
-  raw.exec("INSERT INTO entries(id,script,created_by,created_at,updated_at) VALUES(1,'han','a','2026','2026'); UPDATE entries SET hidden_at = NULL, merged_into = 1 WHERE id = 2")
+  raw.exec("INSERT INTO entries(id, created_by, created_at, updated_at) VALUES(1,'a','2026','2026'); UPDATE entries SET hidden_at = NULL, merged_into = 1 WHERE id = 2")
   expect((await glyph(event(ask(first)))).status).toBe(404)
 })
 
@@ -90,7 +101,7 @@ test('a temporarily unavailable object store returns a retryable status', async 
 // file holds no outlines unless a test says otherwise.
 function bundledFixture(assets: () => Promise<Response> = async () => new Response(gzipSync('{}'))) {
   const { raw, event } = fixture()
-  raw.exec(`INSERT INTO entries(id,script,ids,created_by,created_at,updated_at) VALUES(3,'bopomofo','ㄍ','a','2026','2026');
+  raw.exec(`INSERT INTO entries(id, ids, created_by, created_at, updated_at) VALUES(3,'ㄍ','a','2026','2026');
     INSERT INTO claims(entry_id,position,key,kind,value,data) VALUES(3,0,'ids00003','ids','ㄍ',NULL);`)
   const request = event(ask('ㄍ'))
   const stored: string[] = []
@@ -153,5 +164,5 @@ test('an answer that is no drawing and no failure to draw is not remembered', as
   await cache(first)
   const drawn = await glyph(event(ask(first)))
   expect(drawn.headers.get('cache-control')).toBe('public, max-age=31536000, immutable')
-  expect(kept.size).toBe(0)
+  expect([...kept.keys()].filter(url => !url.includes('/r2-kept/'))).toEqual([])
 })
