@@ -107,6 +107,7 @@ async function guard(event: RequestEvent, limit: 'ADDS' | 'EDITS', moderation = 
 }
 
 const OWN_PICTURE = /^\/media\/v2\/([a-f0-9]{64}\.(?:jpg|png|webp))$/
+const DATA_PICTURE = /^data:image\/(?:jpeg|png|webp);base64,([A-Za-z0-9+/=\s]+)$/i
 const PICTURE_WAIT = 20_000
 const REDIRECTS_MAX = 3
 /** The most pictures one call has the site fetch from other sites. */
@@ -119,16 +120,29 @@ export const PDF_PAGES_MAX = 4
 const PDF_PAGE_LAST = 99_999
 type Budget = { bytes: number; fetches: number; pages?: number; seen?: Map<string, ReadImage['image']> }
 
-// The bytes behind a picture's address, within what the call has left. A picture this site already shows
-// comes from its own store. Another site's is fetched, following a few redirects by hand so that each
-// hop is counted and stays a web address.
+// The bytes behind a picture's address, within what the call has left. Inline base64 data URLs are
+// decoded directly without network fetches. A picture this site already shows comes from its own store.
+// Another site's is fetched, following a few redirects by hand so that each hop is counted and stays a web address.
 async function pictureBytes(event: RequestEvent, address: string, budget: Budget) {
+  const limit = Math.min(MAX_IMAGE, budget.bytes)
+  if (/^data:/i.test(address)) {
+    const match = DATA_PICTURE.exec(address)
+    if (!match) throw new Refusal('An inline picture must be a base64 JPEG, PNG, or WebP data URL.')
+    const b64 = match[1].replace(/\s+/g, '')
+    const pad = b64.endsWith('==') ? 2 : b64.endsWith('=') ? 1 : 0
+    if (Math.floor((b64.length * 3) / 4) - pad > limit) throw new Refusal(said('tooLarge'))
+    let raw: string
+    try { raw = atob(b64) } catch { throw new Refusal('The inline picture is not valid base64.') }
+    if (raw.length > limit) throw new Refusal(said('tooLarge'))
+    const bytes = new Uint8Array(raw.length)
+    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i)
+    return bytes
+  }
   let url: URL
   try { url = new URL(link(address, 'A picture')) } catch (cause) {
     if (cause instanceof Refusal) throw cause
     throw new Refusal(`Not a web address: ${address}`)
   }
-  const limit = Math.min(MAX_IMAGE, budget.bytes)
   const large = new Refusal(`${said('tooLarge')} (${address})`)
   const failed = (status?: number) => new Refusal(`The picture could not be fetched${status ? ` (${status})` : ''}: ${address}`)
   const { DB, MEDIA } = env(event)
@@ -326,8 +340,9 @@ async function readPicture(event: RequestEvent, { address, marks, page }: { addr
       if (!drawn) throw new Refusal(`Page ${page ?? 1} of this PDF could not be drawn: ${address}`)
       bytes = drawn.bytes
     } else if (page !== undefined) throw new Refusal(`page is for a PDF, and this address is not one: ${address}`)
+    const label = /^data:/i.test(address) ? 'inline picture' : address
     image = await prepareImage(new File([bytes as BlobPart], 'picture'), MAX_IMAGE) ?? undefined
-    if (!image) throw new Refusal(`${said('image')} (${address})`)
+    if (!image) throw new Refusal(`${said('image')} (${label})`)
     ;(budget.seen ??= new Map()).set(asked, image)
   }
   return { image, thumb: image, box: marksOn(marks, image.width, image.height) }
@@ -1182,7 +1197,7 @@ const SIGHTING = {
     items: {
       type: 'object', required: ['url'],
       properties: {
-        url: { type: 'string', description: 'Address of the image file itself, or of a PDF.' },
+        url: { type: 'string', description: 'Address of the image file itself, a PDF, or a base64 data:image/… URL.' },
         page: { type: 'integer', minimum: 1, description: `For a PDF: the page to draw, counted from 1; the first when left out. The page is kept as a picture whose longer side is ${PDF_SIDE} pixels, fewer for a page nearer to square than a sheet of paper, and marks are in pixels of that picture.` },
         pages: { type: 'string', description: 'For a PDF, in place of page: several pages as one picture each, such as "2-4" or "1, 5-6". Marks go with a single page.' },
         marks: { type: 'array', maxItems: BOXES_MAX, description: 'Boxes around the character, each [x, y, width, height] in pixels of the picture.', items: { type: 'array', items: { type: 'number' }, minItems: 4, maxItems: 4 } },

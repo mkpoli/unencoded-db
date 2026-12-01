@@ -1110,3 +1110,28 @@ test('add_record and edit_record set, preserve, update, and clear composition cl
     sightings: [{ place: 'Lexicon p. 2', url: 'https://example.test/2' }],
   })).toMatchObject({ failed: true, value: expect.stringContaining('requires ids') })
 })
+
+test('add_record accepts inline base64 data:image URLs without fetching', async () => {
+  const { call, raw } = fixture()
+  const dataUrl = `data:image/png;base64,${Buffer.from(png).toString('base64')}`
+  const added = await call('add_record', {
+    ids: ['⿰立咸'],
+    sightings: [{ place: '東臨江俞氏宗系表', pictures: [{ url: dataUrl, marks: [[1, 1, 6, 6]] }] }],
+  })
+  expect(added.failed).toBe(false)
+  expect(raw.query('SELECT box, image_w FROM sighting_media').get()).toEqual({ box: '[[1,1,6,6]]', image_w: 10 })
+
+  // Non-image data URL and invalid base64 are refused.
+  expect(await call('add_record', {
+    ids: ['⿰立咸'],
+    sightings: [{ place: 'Bad mime', pictures: [{ url: 'data:text/plain;base64,SGVsbG8=' }] }],
+  })).toMatchObject({ failed: true, value: expect.stringContaining('JPEG, PNG, or WebP') })
+  expect(await call('add_record', {
+    ids: ['⿰立咸'],
+    sightings: [{ place: 'Bad base64', pictures: [{ url: 'data:image/png;base64,!!!' }] }],
+  })).toMatchObject({ failed: true })
+  expect(await call('add_record', {
+    ids: ['⿰立咸'],
+    sightings: [{ place: 'Not png bytes', pictures: [{ url: 'data:image/png;base64,SGVsbG8=' }] }],
+  })).toMatchObject({ failed: true, value: expect.stringContaining('inline picture') })
+})
