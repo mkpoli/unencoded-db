@@ -78,9 +78,10 @@ export const load: PageServerLoad = async (event) => {
   const coded = placed === null && number === 1 ? parseRecordCode(query) : null
   // A merged record opens the one it was merged into, and neither may be hidden.
   const creator = creatorTag(requestedCreator)?.slice(2) ?? null
-  const [{ tags, groups }, creators, named] = await Promise.all([
+  const [{ tags, groups }, creators, totals, named] = await Promise.all([
     taxonomy(db),
     creatorCounts(db),
+    counts(db),
     coded ? db.prepare('SELECT COALESCE(m.id, e.id) AS id FROM entries e LEFT JOIN entries m ON m.id = e.merged_into WHERE e.id = ? AND e.hidden_at IS NULL AND (e.merged_into IS NULL OR m.hidden_at IS NULL)').bind(coded).first<{ id: number }>() : null,
   ])
   const tag = requestedTag ? (tags.find(item => item.name === requestedTag || item.label === requestedTag || item.aliases.includes(requestedTag))?.name ?? requestedTag) : null
@@ -92,19 +93,35 @@ export const load: PageServerLoad = async (event) => {
   const also = searchError ? [] : alsoSearch(query, searchParams.getAll('also'))
   const unplaced = { filter, facet, excludeTags, creator, radical, decade, yearFrom, yearTo, within, without, query, also, order, seed, limit: per }
   // The pages are counted where the list is opened, not on the reads that add to it.
-  const [start, counted] = searchError || placed !== null ? [null, null] : await Promise.all([pageCursor(db, unplaced, number), pageCount(db, unplaced)])
-  const pages = counted?.pages ?? null
-  if (start === undefined) {
-    // A page past the last opens the last.
-    if (!pages || number <= pages) error(404)
-    const last = new URL(event.url)
-    if (pages > 1) last.searchParams.set('page', String(pages)); else last.searchParams.delete('page')
-    redirect(302, `${last.pathname}${last.search}`)
+  // On page 1 (or cursor reads), there is no page cursor to look up first, so list/count/total run in one wave.
+  let start: string | null | undefined = null
+  let counted: { records: number; pages: number; floor: boolean } | null = null
+  let page: Awaited<ReturnType<typeof list>> = null
+  let total: Awaited<ReturnType<typeof searchTotal>> = null
+  if (searchError) {
+    // Nothing to query when the search itself is invalid.
+  } else if (number > 1 && placed === null) {
+    ;[start, counted] = await Promise.all([pageCursor(db, unplaced, number), pageCount(db, unplaced)])
+    const pages = counted?.pages ?? null
+    if (start === undefined) {
+      // A page past the last opens the last.
+      if (!pages || number <= pages) error(404)
+      const last = new URL(event.url)
+      if (pages > 1) last.searchParams.set('page', String(pages)); else last.searchParams.delete('page')
+      redirect(302, `${last.pathname}${last.search}`)
+    }
+    const listing = { ...unplaced, after: start }
+    ;[page, total] = await Promise.all([list(db, listing), start !== null ? null : searchTotal(db, listing)])
+  } else {
+    const listing = { ...unplaced, after: placed }
+    ;[counted, page, total] = await Promise.all([
+      placed !== null ? null : pageCount(db, unplaced),
+      list(db, listing),
+      placed !== null ? null : searchTotal(db, listing),
+    ])
   }
+  const pages = counted?.pages ?? null
   const after = start ?? placed
-  const listing = { ...unplaced, after }
-  // A search is counted on its first page; further pages are added to that one and keep its count.
-  const [page, totals, total] = await Promise.all([searchError ? null : list(db, listing), counts(db), searchError || after !== null ? null : searchTotal(db, listing)])
   if (!page && !searchError) error(404)
   const glyphs = await tileGlyphs(event.platform, event.url.origin, page?.tiles ?? [], event.locals.glyphStyle)
   return { ...(page ?? { tiles: [], next: null, partial: false, read: 0 }), counts: totals, tags, groups, total, pages, per, records: counted?.records ?? null, recordsFloor: counted?.floor ?? false, number, glyphs, filter, collection, tag, excludeTags, creator, creators, radical: radical?.normalize('NFC') ?? null, decade, yearFrom, yearTo, within, without, query, also, searchError, order, seed, continued: after !== null && query.length > 0 }

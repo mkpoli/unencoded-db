@@ -2,7 +2,7 @@
   import { onDestroy, onMount, tick, untrack } from 'svelte'
   import { afterNavigate, beforeNavigate, goto, invalidateAll, preloadData, replaceState } from '$app/navigation'
   import { browser } from '$app/environment'
-  import { page } from '$app/state'
+  import { navigating, page } from '$app/state'
   import Seo from '$lib/components/Seo.svelte'
   import Tile from '$lib/components/Tile.svelte'
   import SearchSuggestions from '$lib/components/SearchSuggestions.svelte'
@@ -65,7 +65,7 @@
   const fresh = (from: typeof data): Shown => ({ for: from, tiles: from.tiles, glyphs: from.glyphs ?? {}, next: from.next, partial: from.partial, total: from.total, scanned: from.read })
   let loaded = $state.raw<Shown | null>(null)
   const shown = $derived(!paging && loaded?.for === data ? loaded : fresh(data))
-  const REACH = 1200
+  const REACH = 400
   let sentinel = $state<HTMLElement>()
   let observer: IntersectionObserver | undefined
   let near = $state(false)
@@ -170,7 +170,7 @@
   let navTicket = 0
   let navigatingTo = $state<string | null>(null)
   let resolvingIds = $state(false)
-  const filtering = $derived(navigatingTo !== null || resolvingIds)
+  const filtering = $derived(navigatingTo !== null || resolvingIds || navigating.to?.route.id === page.route.id)
   let returnedEntry = $state<number | null>(null)
   let highlightTimer: ReturnType<typeof setTimeout> | undefined
   onDestroy(() => {
@@ -261,8 +261,18 @@
   let grid = $state<HTMLElement>()
   $effect(() => {
     if (!grid) return
-    const node = grid, tile = tileSize
-    const fit = () => { node.style.gridTemplateColumns = `repeat(${pageColumns(node.clientWidth, Math.min(tile, node.clientWidth), parseFloat(getComputedStyle(node).columnGap) || 0, data.per)},minmax(0,1fr))` }
+    const node = grid, tile = tileSize, per = data.per
+    const gap = parseFloat(getComputedStyle(node).columnGap) || 0
+    let lastWidth = -1, lastCols = -1
+    const fit = () => {
+      const width = node.clientWidth
+      if (width === lastWidth) return
+      lastWidth = width
+      const cols = pageColumns(width, Math.min(tile, width), gap, per)
+      if (cols === lastCols) return
+      lastCols = cols
+      node.style.gridTemplateColumns = `repeat(${cols},minmax(0,1fr))`
+    }
     const watching = new ResizeObserver(fit)
     watching.observe(node)
     fit()
@@ -653,8 +663,12 @@
   .size { display:flex; align-items:center; gap:6px; color:var(--muted) }
   .size svg { width:14px; height:14px; fill:none; stroke:currentColor; stroke-width:1.4 }
   .size input { width:96px; padding:0; border:0; background:none; accent-color:var(--accent) }
-  .tiles { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(var(--tile-size),100%),1fr)); gap:22px 16px }
-  :global(:root:is([data-tile-size="48"], [data-tile-size="64"], [data-tile-size="80"])) .tiles { gap:8px }
+  .tiles { --tile-intrinsic-h: calc(var(--tile-size) + 64px); display:grid; grid-template-columns:repeat(auto-fill,minmax(min(var(--tile-size),100%),1fr)); gap:22px 16px }
+  :global(:root:is([data-tile-size="48"], [data-tile-size="64"], [data-tile-size="80"])) .tiles { --tile-intrinsic-h: var(--tile-size); gap:8px }
+  .tiles > :global(.tile:nth-child(n + 33)) { content-visibility:auto; contain-intrinsic-size:auto none auto var(--tile-intrinsic-h); overflow-clip-margin:4px }
+  @supports not (content-visibility: auto) {
+    .tiles > :global(.tile:nth-child(n + 33)) { contain:layout style paint }
+  }
   .pager { display:flex; flex-wrap:wrap; align-items:center; gap:8px 20px; font-size:13px; color:var(--muted); font-variant-numeric:tabular-nums }
   .foot { justify-content:flex-end }
   .sizes { display:flex; flex-wrap:wrap; align-items:center; gap:2px } .sizes span { margin-inline-end:6px } .sizes .chip { justify-content:center; min-inline-size:34px; padding-inline:8px }
