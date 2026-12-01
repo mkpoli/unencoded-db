@@ -408,6 +408,8 @@
   "ready.copyTsv": "IRG行をコピー（TSV）",
   "ready.downloadTsv": "TSVをダウンロード",
   "ready.downloadJson": "JSONをダウンロード",
+  "ready.downloadZip": "一括ダウンロード（ZIP）",
+  "ready.preparingZip": "ZIPを作成中…",
   "edit.title": "記録{id}を編集",
   "edit.identity": "文字",
   "duplicates.title": "重複の可能性がある記録",

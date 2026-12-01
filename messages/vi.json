@@ -408,6 +408,8 @@
   "ready.copyTsv": "Sao chép dòng IRG (TSV)",
   "ready.downloadTsv": "Tải TSV",
   "ready.downloadJson": "Tải JSON",
+  "ready.downloadZip": "Tải gói (.zip)",
+  "ready.preparingZip": "Đang tạo gói…",
   "edit.title": "Sửa mục từ {id}",
   "edit.identity": "Chữ",
   "duplicates.title": "Mục từ có thể trùng lặp",

@@ -408,6 +408,8 @@
   "ready.copyTsv": "Copy IRG row (TSV)",
   "ready.downloadTsv": "Download TSV",
   "ready.downloadJson": "Download JSON",
+  "ready.downloadZip": "Download package (.zip)",
+  "ready.preparingZip": "Preparing package…",
   "edit.title": "Edit record {id}",
   "edit.identity": "The character",
   "duplicates.title": "Possible duplicates",

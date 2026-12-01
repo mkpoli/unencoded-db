@@ -44,6 +44,7 @@
   import { boxesOf, evidenceFile, pictureAlt } from '$lib/picture'
   import { CHECKS, IRG_REFERENCES, readiness } from '$lib/readiness'
   import { buildIrgSubmission, formatIrgSubmissionJson, formatIrgSubmissionTsv } from '$lib/irg-submission'
+  import { buildIrgSubmissionZip, IRG_ZIP_EVIDENCE_MAX, type EvidenceArchiveFile } from '$lib/irg-submission-zip'
   import { parseContexts, parseSightingTypes } from '$lib/scripts'
   import { SITE_ORIGIN, snippet } from '$lib/seo'
   import { recordData } from '$lib/structured-data'
@@ -227,11 +228,15 @@
   let preparing = $state<Record<string, boolean>>({})
   let favError = $state('')
   let irgCopied = $state(false)
+  let preparingIrgZip = $state(false)
+  let zipRun = 0
   let irgCopyTimer: ReturnType<typeof setTimeout> | undefined
   $effect(() => {
     void entry.id
     favError = ''
     irgCopied = false
+    zipRun++
+    preparingIrgZip = false
     clearTimeout(irgCopyTimer)
     return () => clearTimeout(irgCopyTimer)
   })
@@ -259,6 +264,48 @@
     link.download = `${recordCode(entry.id)}-irg.${format}`
     link.click()
     setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+  }
+  async function downloadIrgZip() {
+    if (!irgSubmission || preparingIrgZip) return
+    const run = ++zipRun
+    const row = irgSubmission
+    const code = recordCode(entry.id)
+    preparingIrgZip = true
+    try {
+      const images: EvidenceArchiveFile[] = []
+      const skipped: string[] = []
+      for (const sighting of data.sightings) {
+        for (let position = 0; position < sighting.media.length; position++) {
+          if (zipRun !== run) return
+          const stem = `${code}-${sighting.id}-${position + 1}`
+          if (images.length >= IRG_ZIP_EVIDENCE_MAX) {
+            skipped.push(`${stem} (over ${IRG_ZIP_EVIDENCE_MAX}-image package limit)`)
+            continue
+          }
+          const picture = sighting.media[position]
+          try {
+            const file = await evidenceFile(media(picture.image_key), boxesOf(picture.box), stem)
+            if (zipRun !== run) return
+            images.push({ name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) })
+          } catch {
+            if (zipRun !== run) return
+            skipped.push(`${stem} (could not be prepared)`)
+          }
+        }
+      }
+      if (zipRun !== run) return
+      const bytes = buildIrgSubmissionZip(row, images, skipped)
+      const blob = new Blob([bytes as BlobPart], { type: 'application/zip' })
+      const link = document.createElement('a')
+      link.href = URL.createObjectURL(blob)
+      link.download = `${code}-irg-package.zip`
+      link.click()
+      setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+    } catch {
+      // Packaging failed unexpectedly; leave button re-enabled.
+    } finally {
+      if (zipRun === run) preparingIrgZip = false
+    }
   }
   async function download(sighting: Sighting, picture: StoredImage, position: number) {
     const key = `${sighting.id}:${position}`
@@ -412,6 +459,7 @@
       <button type="button" class="button small" onclick={copyIrgRow}>{irgCopied ? `✓ ${t('entry.copied')}` : t('ready.copyTsv')}</button>
       <button type="button" class="button small" onclick={() => downloadIrg('tsv')}>{t('ready.downloadTsv')}</button>
       <button type="button" class="button small" onclick={() => downloadIrg('json')}>{t('ready.downloadJson')}</button>
+      <button type="button" class="button small" disabled={preparingIrgZip} onclick={downloadIrgZip}>{preparingIrgZip ? t('ready.preparingZip') : t('ready.downloadZip')}</button>
     </div>
   </section>
   {/if}

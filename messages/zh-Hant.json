@@ -408,6 +408,8 @@
   "ready.copyTsv": "複製IRG列（TSV）",
   "ready.downloadTsv": "下載TSV",
   "ready.downloadJson": "下載JSON",
+  "ready.downloadZip": "下載打包檔案（ZIP）",
+  "ready.preparingZip": "正在打包…",
   "edit.title": "編輯記錄{id}",
   "edit.identity": "字",
   "duplicates.title": "可能重複的記錄",
