@@ -44,6 +44,7 @@
   import { boxesOf, evidenceFile, pictureAlt } from '$lib/picture'
   import { CHECKS, IRG_REFERENCES, readiness } from '$lib/readiness'
   import { buildIrgSubmission, formatIrgSubmissionJson, formatIrgSubmissionTsv } from '$lib/irg-submission'
+  import { buildIrgSubmissionZip, IRG_ZIP_EVIDENCE_MAX, type EvidenceArchiveFile } from '$lib/irg-submission-zip'
   import { parseContexts, parseSightingTypes } from '$lib/scripts'
   import { SITE_ORIGIN, snippet } from '$lib/seo'
   import { recordData } from '$lib/structured-data'
@@ -53,6 +54,7 @@
   import { browseReturnHref, canReturnViaHistory, markReturningFrom } from '$lib/browse-return.svelte'
   import { kindName } from '$lib/source-kind'
   import { recordCode, recordName } from '$lib/code'
+  import { formatCoords } from '$lib/location'
   import StemmaGraph from '$lib/components/StemmaGraph.svelte'
   import { buildEntryStemma } from '$lib/stemma'
   let { data, form } = $props()
@@ -226,11 +228,15 @@
   let preparing = $state<Record<string, boolean>>({})
   let favError = $state('')
   let irgCopied = $state(false)
+  let preparingIrgZip = $state(false)
+  let zipRun = 0
   let irgCopyTimer: ReturnType<typeof setTimeout> | undefined
   $effect(() => {
     void entry.id
     favError = ''
     irgCopied = false
+    zipRun++
+    preparingIrgZip = false
     clearTimeout(irgCopyTimer)
     return () => clearTimeout(irgCopyTimer)
   })
@@ -258,6 +264,48 @@
     link.download = `${recordCode(entry.id)}-irg.${format}`
     link.click()
     setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+  }
+  async function downloadIrgZip() {
+    if (!irgSubmission || preparingIrgZip) return
+    const run = ++zipRun
+    const row = irgSubmission
+    const code = recordCode(entry.id)
+    preparingIrgZip = true
+    try {
+      const images: EvidenceArchiveFile[] = []
+      const skipped: string[] = []
+      for (const sighting of data.sightings) {
+        for (let position = 0; position < sighting.media.length; position++) {
+          if (zipRun !== run) return
+          const stem = `${code}-${sighting.id}-${position + 1}`
+          if (images.length >= IRG_ZIP_EVIDENCE_MAX) {
+            skipped.push(`${stem} (over ${IRG_ZIP_EVIDENCE_MAX}-image package limit)`)
+            continue
+          }
+          const picture = sighting.media[position]
+          try {
+            const file = await evidenceFile(media(picture.image_key), boxesOf(picture.box), stem)
+            if (zipRun !== run) return
+            images.push({ name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) })
+          } catch {
+            if (zipRun !== run) return
+            skipped.push(`${stem} (could not be prepared)`)
+          }
+        }
+      }
+      if (zipRun !== run) return
+      const bytes = buildIrgSubmissionZip(row, images, skipped)
+      const blob = new Blob([bytes as BlobPart], { type: 'application/zip' })
+      const link = document.createElement('a')
+      link.href = URL.createObjectURL(blob)
+      link.download = `${code}-irg-package.zip`
+      link.click()
+      setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+    } catch {
+      // Packaging failed unexpectedly; leave button re-enabled.
+    } finally {
+      if (zipRun === run) preparingIrgZip = false
+    }
   }
   async function download(sighting: Sighting, picture: StoredImage, position: number) {
     const key = `${sighting.id}:${position}`
@@ -411,6 +459,7 @@
       <button type="button" class="button small" onclick={copyIrgRow}>{irgCopied ? `✓ ${t('entry.copied')}` : t('ready.copyTsv')}</button>
       <button type="button" class="button small" onclick={() => downloadIrg('tsv')}>{t('ready.downloadTsv')}</button>
       <button type="button" class="button small" onclick={() => downloadIrg('json')}>{t('ready.downloadJson')}</button>
+      <button type="button" class="button small" disabled={preparingIrgZip} onclick={downloadIrgZip}>{preparingIrgZip ? t('ready.preparingZip') : t('ready.downloadZip')}</button>
     </div>
   </section>
   {/if}
@@ -455,6 +504,14 @@
         <dl class="facts">{#each sourceFields as field}{#if sighting[field.key]}<div><dt>{t(field.label)}</dt><dd>{#if field.key === 'report_date' || field.key === 'original_date'}<EvidenceDate text={sighting[field.key]} reading={data.dates.get(sighting[field.key] ?? '')} />{:else if field.key === 'source_kind'}{kindName(sighting.source_kind)}{:else}{sighting[field.key]}{/if}</dd></div>{/if}{/each}
           {#if contexts.length}<div><dt>{t('field.context')}</dt><dd>{contexts.map(context => t(`context.${context}`)).join(' · ')}</dd></div>{/if}
           {#if sighting.style}<div><dt>{t('field.style')}</dt><dd>{t(`style.${sighting.style}`)}</dd></div>{/if}
+          {#if sighting.location || (sighting.lat != null && sighting.lng != null)}
+            <div>
+              <dt>{t('field.location')}</dt>
+              <dd>
+                {#if sighting.location}{sighting.location}{/if}{#if sighting.location && sighting.lat != null && sighting.lng != null}{' · '}{/if}{#if sighting.lat != null && sighting.lng != null}<a class="text-link" href={href(`/map#s${sighting.id}`)}>{formatCoords(sighting.lat, sighting.lng)}</a>{/if}
+              </dd>
+            </div>
+          {/if}
         </dl>
         <SourceQuotations quotes={sighting.quotes} url={sighting.url} />
         {#if sighting.note}<p class="description">{sighting.note}</p>{/if}

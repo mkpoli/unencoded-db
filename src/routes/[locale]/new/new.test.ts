@@ -224,3 +224,35 @@ test('a picture alone is enough for a sighting', async () => {
   expect(count('sightings')).toBe(1)
   expect(count('sighting_media')).toBe(1)
 })
+
+test('intra-batch @place cites resolve across skipped empty sections and reject cycles', async () => {
+  const { event, raw, count } = fixture()
+  // Create an earlier record so sighting IDs differ from 1-based batch places.
+  await expect(actions.default(event(page([{ place: 'Earlier', url: 'https://example.test/0' }])))).rejects.toMatchObject({ status: 303 })
+
+  // Section 1 empty (dropped), section 2 is Zihui Bu (becomes place 1), section 3 is Kangxi citing @2 (remaps to @1 -> sighting id 2).
+  const form = page([
+    {},
+    { place: '字彙補 p. 1', title: '字彙補', url: 'https://example.test/zhb' },
+    { place: '康熙字典 p. 12', title: '康熙字典', url: 'https://example.test/kx', cite_kind: 'quotes', cite_sighting: '@2' } as any,
+  ], { ids: '⿰山東' })
+  await expect(actions.default(event(form))).rejects.toMatchObject({ status: 303, location: '/en/R+0002' })
+  expect(raw.query('SELECT sighting_id, cited_id, kind FROM sighting_cites ORDER BY sighting_id').all()).toEqual([
+    { sighting_id: 3, cited_id: 2, kind: 'quotes' },
+  ])
+
+  // Intra-batch cycle (@2 <-> @1) rejected before writing anything.
+  const cycleForm = page([
+    { place: 'A', url: 'https://example.test/a', cite_kind: 'quotes', cite_sighting: '@2' } as any,
+    { place: 'B', url: 'https://example.test/b', cite_kind: 'quotes', cite_sighting: '@1' } as any,
+  ], { ids: '⿱山東' })
+  const res = await actions.default(event(cycleForm)) as any
+  expect(res).toMatchObject({ status: 400, data: { error: 'citeCycle', sighting: 1 } })
+  const selfForm = page([
+    { place: 'A', url: 'https://example.test/a' },
+    { place: 'B', url: 'https://example.test/b', cite_kind: 'quotes', cite_sighting: '@2' } as any,
+  ], { ids: '⿱山東' })
+  const selfRes = await actions.default(event(selfForm)) as any
+  expect(selfRes).toMatchObject({ status: 400, data: { error: 'citeSelf', sighting: 2 } })
+  expect(count('entries')).toBe(2)
+})
