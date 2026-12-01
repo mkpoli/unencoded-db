@@ -1,15 +1,15 @@
 // IRG Working Set 2024 candidate lookup: parses the static WS2024 index (built from hc.jsecs.org/irg/ws2024)
 // and matches an IDS being typed against active, pending, unified, and withdrawn WS2024 characters using
 // the same three-tier matcher as records and encoded ideographs.
-import { keepBest } from './encoded-index'
 import { ortSerialUrl } from './irg-ws'
 import { retrying } from './retrying'
 import { forgetExpansions, looseTier, nearer, plain, prepare, prepareLoose, tierOf, type Data, type Hit, type Tier } from './similar'
 
+export type IrgWsSlug = 'ws2017' | 'ws2021' | 'ws2024'
 export type IrgWsStatus = 'active' | 'pending' | 'unified' | 'withdrawn'
 
 export type IrgWsEntry = {
-  ws: 'ws2024'
+  ws: IrgWsSlug
   serial: string
   code: string
   ids: string
@@ -29,7 +29,9 @@ export type WsIndex = {
   byKey: Map<string, number[]>
 }
 
+const ARCHIVE_WS = new Set<IrgWsSlug>(['ws2017', 'ws2021'])
 const VALID_STATUS = new Set<IrgWsStatus>(['active', 'pending', 'unified', 'withdrawn'])
+const ARCHIVE_STATUS = new Set<IrgWsStatus>(['pending', 'unified', 'withdrawn'])
 
 function decodeEntities(text: string): string {
   return text
@@ -54,6 +56,7 @@ function stripTags(html: string): string {
 }
 
 function makeEntry(
+  ws: IrgWsSlug,
   serial: string,
   ids: string,
   radical: number | null,
@@ -63,21 +66,22 @@ function makeEntry(
   unifiedTo: string | null,
 ): IrgWsEntry {
   return {
-    ws: 'ws2024',
+    ws,
     serial,
-    code: `WS2024-${serial}`,
+    code: `${ws.toUpperCase()}-${serial}`,
     ids,
     radical,
     strokes,
     sources,
     status,
     unifiedTo,
-    href: ortSerialUrl('ws2024', serial) ?? `https://hc.jsecs.org/irg/ws2024/app/index.php?id=${serial}`,
+    href: ortSerialUrl(ws, serial) ?? `https://hc.jsecs.org/irg/${ws}/app/index.php?id=${serial}`,
   }
 }
 
-/** Parses `chart.php` HTML from `hc.jsecs.org/irg/ws2024/app/` into structured WS2024 candidate rows. */
-export function parseWs2024ChartHtml(html: string): IrgWsEntry[] {
+/** Parses `chart.php` HTML from `hc.jsecs.org/irg/<ws>/app/` into structured working-set candidate rows. */
+export function parseWsChartHtml(html: string, ws: IrgWsSlug = 'ws2024'): IrgWsEntry[] {
+  const wsPrefix = ws.toUpperCase()
   const out: IrgWsEntry[] = []
   const rowRe = /<tr\s+class="(sheet-[012])"[^>]*>([\s\S]*?)<\/tr>/gi
   let match: RegExpExecArray | null
@@ -132,17 +136,20 @@ export function parseWs2024ChartHtml(html: string): IrgWsEntry[] {
       if (unified) {
         status = 'unified'
         const cp = /(?<!\bnot\s+)\bunified\s+to\b[^.,;\n]*(U\+[0-9A-F]{4,6})/i.exec(discussion)
-        const sn = !cp ? /(?<!\bnot\s+)\bunified\s+to\s+(?:WS2024-)?(\d{5})\b/i.exec(discussion) : null
-        unifiedTo = cp ? cp[1].toUpperCase() : sn ? `WS2024-${sn[1]}` : null
+        const sn = !cp ? /(?<!\bnot\s+)\bunified\s+to\s+(?:(WS(?:2017|2021|2024))-)?(\d{5})\b/i.exec(discussion) : null
+        unifiedTo = cp ? cp[1].toUpperCase() : sn ? `${(sn[1] ?? wsPrefix).toUpperCase()}-${sn[2]}` : null
       } else {
         status = 'withdrawn'
       }
     }
 
-    out.push(makeEntry(serial, ids, radical, strokes, sources, status, unifiedTo))
+    out.push(makeEntry(ws, serial, ids, radical, strokes, sources, status, unifiedTo))
   }
   return out
 }
+
+/** Parses `chart.php` HTML from `hc.jsecs.org/irg/ws2024/app/` into structured WS2024 candidate rows. */
+export const parseWs2024ChartHtml = (html: string): IrgWsEntry[] => parseWsChartHtml(html, 'ws2024')
 
 const cleanCell = (value: string) => value.replace(/[\t\r\n]+/g, ' ').trim()
 
@@ -181,8 +188,51 @@ export function parseWs2024Tsv(text: string): IrgWsEntry[] {
     const sources = srcStr ? srcStr.split(' ').filter(Boolean) : []
     const status: IrgWsStatus = VALID_STATUS.has(statusStr as IrgWsStatus) ? (statusStr as IrgWsStatus) : 'active'
     const unifiedClean = unifiedStr?.trim() ?? ''
-    const unifiedTo = /^(?:U\+[0-9A-F]{4,6}|WS2024-\d{5})$/i.test(unifiedClean) ? unifiedClean.toUpperCase() : null
-    out.push(makeEntry(serial, ids, radical, strokes, sources, status, unifiedTo))
+    const unifiedTo = /^(?:U\+[0-9A-F]{4,6}|WS(?:2017|2021|2024)-\d{5})$/i.test(unifiedClean) ? unifiedClean.toUpperCase() : null
+    out.push(makeEntry('ws2024', serial, ids, radical, strokes, sources, status, unifiedTo))
+  }
+  return out
+}
+
+/** Serializes archived non-encoded working-set entries (`ws2017`, `ws2021`) into an 8-column TSV. */
+export function serializeWsArchiveTsv(entries: readonly IrgWsEntry[], fetchedDate?: string): string {
+  const stamp = fetchedDate ? `, fetched ${fetchedDate}` : ''
+  const lines = [
+    `# IRG Working Sets 2017 & 2021 unified/withdrawn/pending archive (https://hc.jsecs.org/irg/${stamp})`,
+    '# ws\tserial\tids\tradical\tstrokes\tsources\tstatus\tunifiedTo',
+  ]
+  for (const entry of entries) {
+    lines.push([
+      entry.ws,
+      cleanCell(entry.serial),
+      cleanCell(entry.ids),
+      entry.radical ? String(entry.radical) : '',
+      entry.strokes ? String(entry.strokes) : '',
+      cleanCell(entry.sources.join(' ')),
+      entry.status,
+      cleanCell(entry.unifiedTo ?? ''),
+    ].join('\t'))
+  }
+  return lines.join('\n') + '\n'
+}
+
+/** Parses `static/irg-ws-archive.tsv` into archived `ws2017`/`ws2021` entries. */
+export function parseWsArchiveTsv(text: string): IrgWsEntry[] {
+  const out: IrgWsEntry[] = []
+  for (const line of text.split('\n')) {
+    if (!line || line.startsWith('#')) continue
+    const [wsStr, serial, ids, radStr, strStr, srcStr, statusStr, unifiedStr] = line.split('\t')
+    if (!ARCHIVE_WS.has(wsStr as IrgWsSlug) || !ARCHIVE_STATUS.has(statusStr as IrgWsStatus) || !serial || !/^\d{5}$/.test(serial) || !ids) continue
+    const ws = wsStr as IrgWsSlug
+    const rad = radStr && /^\d+$/.test(radStr) ? Number(radStr) : null
+    const radical = rad && rad >= 1 && rad <= 214 ? rad : null
+    const str = strStr && /^\d+$/.test(strStr) ? Number(strStr) : null
+    const strokes = str && str > 0 && str < 200 ? str : null
+    const sources = srcStr ? srcStr.split(' ').filter(Boolean) : []
+    const status = statusStr as IrgWsStatus
+    const unifiedClean = unifiedStr?.trim() ?? ''
+    const unifiedTo = /^(?:U\+[0-9A-F]{4,6}|WS(?:2017|2021|2024)-\d{5})$/i.test(unifiedClean) ? unifiedClean.toUpperCase() : null
+    out.push(makeEntry(ws, serial, ids, radical, strokes, sources, status, unifiedTo))
   }
   return out
 }
@@ -210,6 +260,30 @@ export function buildWsIndex(entries: readonly IrgWsEntry[], data: Data): WsInde
 }
 
 const WS_TIER_MAX = 4
+const TIER_ORDER: readonly Tier[] = ['same', 'probable', 'similar']
+
+function wsPriority(entry: IrgWsEntry): number {
+  if (entry.ws === 'ws2024') return entry.status === 'active' || entry.status === 'pending' ? 0 : 1
+  if (entry.ws === 'ws2021') return 2
+  return 3
+}
+
+/** Merges and caps working-set hits per tier, preferring live WS2024 hits ahead of older archive hits on ties. */
+export function rankWsHits(hits: readonly WsHit[]): WsHit[] {
+  const byKey = new Map<string, WsHit>()
+  for (const hit of hits) {
+    const key = `${hit.entry.ws}:${hit.entry.serial}`
+    const held = byKey.get(key)
+    if (!held || nearer(hit, held) !== held) byKey.set(key, hit)
+  }
+  const all = [...byKey.values()]
+  return TIER_ORDER.flatMap(tier =>
+    all
+      .filter(hit => hit.tier === tier)
+      .sort((a, b) => b.score - a.score || wsPriority(a.entry) - wsPriority(b.entry) || a.entry.serial.localeCompare(b.entry.serial))
+      .slice(0, WS_TIER_MAX),
+  )
+}
 
 /** Looks up WS2024 entries matching an IDS or loose component sequence across same/probable/similar tiers. */
 export function lookupWs(index: WsIndex, ids: string, data: Data): WsHit[] {
@@ -224,8 +298,9 @@ export function lookupWs(index: WsIndex, ids: string, data: Data): WsHit[] {
     const entry = entries[idx]
     const hit = query ? tierOf(query, prepared ?? plain(entry.ids), data) : prepared && looseTier(loose!, prepared, data)
     if (!hit) return
-    const held = found.get(entry.serial)
-    if (!held || nearer(hit, held) !== held) found.set(entry.serial, { ...hit, entry })
+    const key = `${entry.ws}:${entry.serial}`
+    const held = found.get(key)
+    if (!held || nearer(hit, held) !== held) found.set(key, { ...hit, entry })
   }
 
   if (query) {
@@ -253,14 +328,7 @@ export function lookupWs(index: WsIndex, ids: string, data: Data): WsHit[] {
   }
   forgetExpansions()
 
-  const best = keepBest([...found.values()])
-  const perTier = new Map<Tier, number>()
-  return best.filter(hit => {
-    const count = perTier.get(hit.tier) ?? 0
-    if (count >= WS_TIER_MAX) return false
-    perTier.set(hit.tier, count + 1)
-    return true
-  })
+  return rankWsHits([...found.values()])
 }
 
 /** Lazy-loaded WS2024 table read once in the browser; retries on the next query if a fetch failed. */
@@ -269,4 +337,12 @@ export const ws2024Table = retrying<IrgWsEntry[]>(() =>
     if (!response.ok) throw new Error(`WS2024 index HTTP ${response.status}`)
     return response.text()
   }).then(parseWs2024Tsv),
+)
+
+/** Lazy-loaded WS2017/WS2021 unified/withdrawn/pending archive read once in the browser. */
+export const wsArchiveTable = retrying<IrgWsEntry[]>(() =>
+  fetch('/irg-ws-archive.tsv').then(response => {
+    if (!response.ok) throw new Error(`WS archive index HTTP ${response.status}`)
+    return response.text()
+  }).then(parseWsArchiveTsv),
 )

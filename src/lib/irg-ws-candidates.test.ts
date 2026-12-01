@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
-import { buildWsIndex, lookupWs, parseWs2024ChartHtml, parseWs2024Tsv, serializeWs2024Tsv } from './irg-ws-candidates'
+import { buildWsIndex, lookupWs, parseWs2024ChartHtml, parseWs2024Tsv, parseWsArchiveTsv, parseWsChartHtml, rankWsHits, serializeWs2024Tsv, serializeWsArchiveTsv } from './irg-ws-candidates'
 
 const SAMPLE_HTML = `
 <tr class="sheet-0">
@@ -146,4 +146,70 @@ test('static/irg-ws2024.tsv parses cleanly with complete radical and stroke cove
   const index = buildWsIndex(entries, data)
   const hits = lookupWs(index, '⿰㐅丂', data)
   expect(hits[0]?.entry.code).toBe('WS2024-00003')
+})
+
+test('parseWsChartHtml and static/irg-ws-archive.tsv cover WS2017/WS2021 unified, withdrawn, and pending entries without serial collisions', () => {
+  const ws2021Rows = parseWsChartHtml(SAMPLE_HTML, 'ws2021')
+  expect(ws2021Rows[2]).toMatchObject({
+    ws: 'ws2021',
+    code: 'WS2021-00169',
+    status: 'unified',
+    unifiedTo: 'WS2021-00168',
+    href: 'https://hc.jsecs.org/irg/ws2021/app/index.php?id=00169',
+  })
+  const archived = ws2021Rows.filter(r => r.status !== 'active')
+  expect(parseWsArchiveTsv(serializeWsArchiveTsv(archived, '2026-11-30'))).toEqual(archived)
+
+  // Same serial in two working sets stays distinct in lookupWs.
+  const combined = [...parseWs2024ChartHtml(SAMPLE_HTML), ...archived]
+  const data = { described: new Map<string, string>() }
+  const index = buildWsIndex(combined, data)
+  const hits = lookupWs(index, '⿰亻路', data)
+  expect(hits.map(h => h.entry.code).sort()).toEqual(['WS2021-00169', 'WS2024-00169'])
+
+  const archiveTsv = readFileSync(new URL('../../static/irg-ws-archive.tsv', import.meta.url), 'utf8')
+  const archiveEntries = parseWsArchiveTsv(archiveTsv)
+  expect(archiveEntries.length).toBeGreaterThan(1000)
+  expect(archiveEntries.every(e => (e.ws === 'ws2017' || e.ws === 'ws2021') && e.status !== 'active')).toBe(true)
+})
+
+test('parseWsChartHtml preserves explicit cross-WS unifiedTo targets and parseWsArchiveTsv skips invalid rows', () => {
+  const html = `
+<tr class="sheet-1">
+  <td><div class=ws2017_chart_sn><a href="index.php?id=00200">00200</a></div></td>
+  <td><div class=ws2017_chart_attributes>
+    <div>口 30.5.1</div>
+    <div style="white-space:nowrap"><div><span>⿰</span><span>口</span><span>古</span></div></div>
+    <div style="grid-template-columns:1fr 1fr"><div>㇑ (2)</div><div>8</div></div>
+  </div></td>
+  <td class=ws2017_chart_source_cell>UK-40001</td>
+  <td><div class=ws2017_chart_table_discussion><div>Unified to WS2024-00168, IRG 63.</div></div></td>
+</tr>`
+  const rows = parseWsChartHtml(html, 'ws2021')
+  expect(rows[0]).toMatchObject({ ws: 'ws2021', code: 'WS2021-00200', status: 'unified', unifiedTo: 'WS2024-00168' })
+
+  const parsed = parseWsArchiveTsv([
+    'ws2021\t00001\t⿰口古\t30\t8\tUK-1\tunified\tU+53E4',
+    'ws2024\t00002\t⿰口古\t30\t8\tUK-2\tunified\tU+53E4',
+    'ws2021\t00003\t⿰口古\t30\t8\tUK-3\tactive\t',
+    'ws2015\t00004\t⿰口古\t30\t8\tUK-4\twithdrawn\t',
+    'ws2017\t00005\t⿰口古\t30\t8\tUK-5\tbogus\t',
+  ].join('\n'))
+  expect(parsed.map(r => r.code)).toEqual(['WS2021-00001'])
+})
+
+test('rankWsHits keeps live WS2024 hits ahead of archive hits when capping per tier', () => {
+  const archive = [1, 2, 3, 4].map(n => ({
+    tier: 'same' as const,
+    score: 1,
+    entry: parseWsArchiveTsv(`ws2017\t0000${n}\t⿰㐅丂\t1\t4\tUK-${n}\tunified\tU+4E00`)[0],
+  }))
+  const live = {
+    tier: 'same' as const,
+    score: 1,
+    entry: parseWs2024Tsv('99999\t⿰㐅丂\t1\t4\tGZ-1\tactive\t')[0],
+  }
+  const ranked = rankWsHits([...archive, live])
+  expect(ranked).toHaveLength(4)
+  expect(ranked[0]?.entry.code).toBe('WS2024-99999')
 })
