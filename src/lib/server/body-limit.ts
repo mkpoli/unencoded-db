@@ -8,8 +8,8 @@ export const MAX_WRITE_BODY = MAX_IMAGE + MAX_THUMB + 1024 * 1024
 // sightings, each prepared in the browser.
 export const MAX_PICTURES_BODY = PICTURES_BODY_MAX
 
-// An agent's message names its pictures by address, so it is text alone.
-export const MAX_AGENT_BODY = 1024 * 1024
+// An agent's message may carry inline base64 data:image URLs alongside JSON metadata.
+export const MAX_AGENT_BODY = 12 * 1024 * 1024
 
 /** All of a body, or null once it passes the limit. */
 export async function boundedBody(body: ReadableStream<Uint8Array>, limit: number): Promise<Blob | null> {

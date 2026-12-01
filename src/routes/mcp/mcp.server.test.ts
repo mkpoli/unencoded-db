@@ -1128,8 +1128,8 @@ test('add_record accepts inline base64 data:image URLs without fetching', async 
   })).toMatchObject({ failed: true, value: expect.stringContaining('JPEG, PNG, or WebP') })
   expect(await call('add_record', {
     ids: ['⿰立咸'],
-    sightings: [{ place: 'Bad base64', pictures: [{ url: 'data:image/png;base64,!!!' }] }],
-  })).toMatchObject({ failed: true })
+    sightings: [{ place: 'Bad base64', pictures: [{ url: 'data:image/png;base64,A=BC' }] }],
+  })).toMatchObject({ failed: true, value: expect.stringContaining('not valid base64') })
   expect(await call('add_record', {
     ids: ['⿰立咸'],
     sightings: [{ place: 'Not png bytes', pictures: [{ url: 'data:image/png;base64,SGVsbG8=' }] }],

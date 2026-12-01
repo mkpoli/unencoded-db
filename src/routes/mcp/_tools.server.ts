@@ -107,7 +107,7 @@ async function guard(event: RequestEvent, limit: 'ADDS' | 'EDITS', moderation = 
 }
 
 const OWN_PICTURE = /^\/media\/v2\/([a-f0-9]{64}\.(?:jpg|png|webp))$/
-const DATA_PICTURE = /^data:image\/(?:jpeg|png|webp);base64,([A-Za-z0-9+/=\s]+)$/i
+const DATA_PICTURE = /^data:image\/(?:jpeg|jpg|png|webp)(?:;[^;,]+)*;base64,([A-Za-z0-9+/=\s]+)$/i
 const PICTURE_WAIT = 20_000
 const REDIRECTS_MAX = 3
 /** The most pictures one call has the site fetch from other sites. */
@@ -324,23 +324,23 @@ function marksOn(marks: unknown, width: number, height: number) {
 async function readPicture(event: RequestEvent, { address, marks, page }: { address: string; marks: unknown; page?: number }, budget: Budget): Promise<ReadImage> {
   // An address asked twice in one call is fetched once; a PDF, once for each page asked.
   const asked = `${page ?? ''} ${address}`
+  const label = /^data:/i.test(address) ? 'inline picture' : address
   let image = budget.seen?.get(asked)
   if (!image) {
     let bytes: Uint8Array = await pictureBytes(event, address, budget)
     budget.bytes -= bytes.byteLength
     // An image is told by its own first bytes before anything in it is read as a PDF's header.
-    if (!sniff(bytes) && isPdf(bytes)) {
+    if (!/^data:/i.test(address) && !sniff(bytes) && isPdf(bytes)) {
       budget.pages ??= PDF_PAGES_MAX
       if (budget.pages < 1) throw new Refusal(`One call draws up to ${PDF_PAGES_MAX} PDF pages.`)
       const jpx = heavyJpx(bytes)
-      if (jpx) throw new Refusal(`This PDF holds a JPEG 2000 image of ${jpx.width} × ${jpx.height} pixels, more than the site can draw (${JPX_PIXELS / 1e6} megapixels). Give a JPEG or PNG of the page instead: ${address}`)
+      if (jpx) throw new Refusal(`This PDF holds a JPEG 2000 image of ${jpx.width} × ${jpx.height} pixels, more than the site can draw (${JPX_PIXELS / 1e6} megapixels). Give a JPEG or PNG of the page instead: ${label}`)
       budget.pages--
       // The page is drawn here and kept as a picture; the PDF itself is not kept.
       const drawn = await renderPdfPage(bytes, page ?? 1)
-      if (!drawn) throw new Refusal(`Page ${page ?? 1} of this PDF could not be drawn: ${address}`)
+      if (!drawn) throw new Refusal(`Page ${page ?? 1} of this PDF could not be drawn: ${label}`)
       bytes = drawn.bytes
-    } else if (page !== undefined) throw new Refusal(`page is for a PDF, and this address is not one: ${address}`)
-    const label = /^data:/i.test(address) ? 'inline picture' : address
+    } else if (page !== undefined) throw new Refusal(`page is for a PDF, and this address is not one: ${label}`)
     image = await prepareImage(new File([bytes as BlobPart], 'picture'), MAX_IMAGE) ?? undefined
     if (!image) throw new Refusal(`${said('image')} (${label})`)
     ;(budget.seen ??= new Map()).set(asked, image)
