@@ -36,8 +36,10 @@ import { buildEntryStemma, removedNodeId, STEMMA_NODES_LIMIT, unseenNodeId, witn
 import { datedYear, prepareDates, readDates, sightingDates, type DateBook } from './date-readings'
 import { hashHex } from './image'
 import { ORDER, PAGE, PAGE_SIZES, SEEDS, seedOf, type Order, type SourceSort } from '$lib/order'
+import { cleanHandGlyph } from '$lib/hand-glyph'
+import { cleanCoordinates, cleanLocation } from '$lib/location'
 
-export type EntryFields = { description: string | null; radical: string | null; strokes: number | null; claims: Claim[] }
+export type EntryFields = { description: string | null; radical: string | null; strokes: number | null; glyph?: string | null; claims: Claim[] }
 // A source as its citation fields. A sighting's `vias` list them from the one nearest the cited work outward.
 export type Citation = Record<typeof CITATION_FIELDS[number], string | null>
 // A link in a sighting's chain: the source, the words of it this sighting quotes, and pictures of the source
@@ -45,22 +47,23 @@ export type Citation = Record<typeof CITATION_FIELDS[number], string | null>
 export type Via = Citation & { quote: string | null; pictures?: ViaPicture[] }
 // An older work a sighting quotes, re-sets as a later edition, or derives from.
 // The citation fields preserve what the text itself named; `sighting` names the identified witness (in any record).
-export type Cite = Citation & { kind: CiteKind; sighting: number | null; quote: string | null; note: string | null }
+// `draft` (1-based) names a sibling sighting within the same `createEntry` batch and is rewritten on insert.
+export type Cite = Citation & { kind: CiteKind; sighting: number | null; draft?: number | null; quote: string | null; note: string | null }
 export type CiteTarget = { id: number; entry_id: number; title: string | null; place: string; author: string | null; report_date: string | null; original_date: string | null; thumb_key: string | null; removed?: boolean }
 export type ResolvedCite = Cite & { source_id: number | null; target: CiteTarget | null; status: 'witness' | 'unseen' | 'removed' }
 export type InboundCite = { position: number; kind: CiteKind; sighting_id: number; entry_id: number; title: string | null; place: string; author: string | null; report_date: string | null; original_date: string | null; thumb_key: string | null; quote: string | null; note: string | null }
 export type CiteError = 'citeNote' | 'citeSelf' | 'citeMissing' | 'citeCycle'
-export type SightingFields = { place: string; url: string | null; title: string | null; author: string | null; publisher: string | null; report_date: string | null; container: string | null; source_kind: string | null; vias: Via[]; cites?: Cite[]; original_date: string | null; page: string | null; contexts: string | null; style: string | null; types: string | null; note: string | null; quotes: string | null; closeness: string | null }
+export type SightingFields = { place: string; url: string | null; title: string | null; author: string | null; publisher: string | null; report_date: string | null; container: string | null; source_kind: string | null; vias: Via[]; cites?: Cite[]; original_date: string | null; page: string | null; contexts: string | null; style: string | null; types: string | null; note: string | null; quotes: string | null; closeness: string | null; location?: string | null; lat?: number | null; lng?: number | null }
 export type StoredImage = { image_key: string; image_type: string; image_w: number; image_h: number; thumb_key: string; box: string | null }  // `box` is a JSON array of [x, y, width, height], or null
 export type ViaPicture = Omit<StoredImage, 'box'>
 export type YearKind = 'report' | 'original'
-export type Entry = Omit<EntryFields, 'claims'> & { status: Status | null; id: number; rev: number; ids: string | null; layout: string | null; cover_key: string | null; cover_place: string | null; sightings: number; types: string | null; first_year: string | null; first_year_kind: YearKind | null; marks: string | null; merged_into: number | null; hidden_at: string | null; created_by: string; created_at: string; updated_at: string }
+export type Entry = Omit<EntryFields, 'claims' | 'glyph'> & { glyph: string | null; status: Status | null; id: number; rev: number; ids: string | null; layout: string | null; cover_key: string | null; cover_place: string | null; sightings: number; types: string | null; first_year: string | null; first_year_kind: YearKind | null; marks: string | null; merged_into: number | null; hidden_at: string | null; created_by: string; created_at: string; updated_at: string }
 export type Sighting = Omit<SightingFields, 'vias' | 'cites'> & { id: number; entry_id: number; first_entry: number; rev: number; source_id: number | null; vias: (Via & { id: number })[]; cites: ResolvedCite[]; cited_by: InboundCite[]; media: StoredImage[]; hidden_at: string | null; removed_by: string | null; created_by: string; created_at: string; updated_at: string; by_id?: string; by_name?: string; by_agent?: string | null; by_model?: string | null }
 
 // What an entry has one of. What it has several of is in `claims`.
-export const ENTRY_FIELDS = ['description', 'radical', 'strokes'] as const
+export const ENTRY_FIELDS = ['description', 'radical', 'strokes', 'glyph'] as const
 // The fields a record may take from a duplicate when it has none of its own.
-const FILLED_FIELDS = ['description', 'radical', 'strokes'] as const
+const FILLED_FIELDS = ['description', 'radical', 'strokes', 'glyph'] as const
 // A sighting's citation is its source; the other fields are the sighting's own. Its `vias` are the sources
 // it passed through, from the one nearest the cited work to the one the contributor saw: a post that shows
 // a page of the cited work, say. `container` is what the source appeared in: the journal of an article, the
@@ -72,8 +75,8 @@ const blankCitation = (citation: Citation) => CITATION_FIELDS.every(field => fie
 export const VIA_INPUTS = ['via_url', 'via_title', 'via_author', 'via_publisher', 'via_report_date', 'via_container', 'via_source_kind', 'via_quote'] as const
 // The form sends each cited older work as one value of each of these, aligned by position.
 export const CITE_INPUTS = ['cite_kind', 'cite_sighting', 'cite_url', 'cite_title', 'cite_author', 'cite_publisher', 'cite_report_date', 'cite_container', 'cite_source_kind', 'cite_quote', 'cite_note'] as const
-export const OCCURRENCE_FIELDS = ['place', 'original_date', 'page', 'contexts', 'style', 'types', 'note', 'quotes', 'closeness'] as const
-export const SIGHTING_FIELDS = ['place', 'url', 'title', 'author', 'publisher', 'report_date', 'container', 'source_kind', 'original_date', 'page', 'contexts', 'style', 'types', 'note', 'quotes', 'closeness'] as const
+export const OCCURRENCE_FIELDS = ['place', 'original_date', 'page', 'contexts', 'style', 'types', 'note', 'quotes', 'closeness', 'location', 'lat', 'lng'] as const
+export const SIGHTING_FIELDS = ['place', 'url', 'title', 'author', 'publisher', 'report_date', 'container', 'source_kind', 'original_date', 'page', 'contexts', 'style', 'types', 'note', 'quotes', 'closeness', 'location', 'lat', 'lng'] as const
 export const IMAGE_FIELDS = ['image_key', 'image_type', 'image_w', 'image_h', 'thumb_key', 'box'] as const
 
 export const VIA_IMAGE_FIELDS = ['image_key', 'image_type', 'image_w', 'image_h', 'thumb_key'] as const
@@ -159,18 +162,26 @@ export function viaRows(form: FormData): Via[] {
 }
 /** Whether each row of vias a form sends names a source. */
 export const namedVias = (form: FormData) => viaRows(form).map(via => !blankCitation(via))
-export const citeKey = (cite: Cite) => `${cite.kind}\u0000${cite.sighting ?? ''}\u0000${citationKey(cite)}\u0000${cite.quote ?? ''}\u0000${cite.note ?? ''}`
+const parseDraftRef = (raw: unknown): number | null => {
+  const match = /^@([1-9]\d{0,4})$/.exec(String(raw ?? '').trim())
+  if (!match) return null
+  const place = Number(match[1])
+  return Number.isSafeInteger(place) && place > 0 ? place : null
+}
+export const citeKey = (cite: Cite) => `${cite.kind}\u0000${cite.sighting ?? ''}\u0000${cite.draft ?? ''}\u0000${citationKey(cite)}\u0000${cite.quote ?? ''}\u0000${cite.note ?? ''}`
 // Older works a sighting quotes, re-sets, or derives from: blank rows drop, duplicates dedupe, capped at CITES_MAX.
 export function tidyCites(cites: readonly Cite[] = []): Cite[] {
   const kept = new Map<string, Cite>()
   for (const raw of cites) {
     const kind: CiteKind = isCiteKind(raw.kind) ? raw.kind : 'quotes'
     const sighting = raw.sighting && Number.isSafeInteger(raw.sighting) && raw.sighting > 0 ? raw.sighting : null
+    const draft = raw.draft && Number.isSafeInteger(raw.draft) && raw.draft > 0 ? raw.draft : null
     const blank = blankCitation(raw)
-    if (blank && sighting === null) continue
+    if (blank && sighting === null && draft === null) continue
     const cleanCite: Cite = {
       kind,
       sighting,
+      ...(draft !== null ? { draft } : {}),
       url: blank ? null : raw.url,
       title: blank ? null : raw.title,
       author: blank ? null : raw.author,
@@ -192,9 +203,11 @@ export function citeRows(form: FormData): Cite[] {
   return Array.from({ length: rows }, (_, index) => {
     const rawKind = clean(form.get(`cite_kind_${index}`) ?? columns[0][index], 20)
     const kind: CiteKind = isCiteKind(rawKind) ? rawKind : 'quotes'
+    const draft = parseDraftRef(columns[1][index])
     const row: Cite = {
       kind,
-      sighting: parseSightingRef(columns[1][index]),
+      sighting: draft === null ? parseSightingRef(columns[1][index]) : null,
+      ...(draft !== null ? { draft } : {}),
       url: cleanLink(columns[2][index]),
       title: clean(columns[3][index], 300),
       author: clean(columns[4][index], 300),
@@ -217,11 +230,47 @@ export function citeInputError(cites: readonly Cite[] = [], selfId?: number | nu
   }
   return null
 }
+/** Validates intra-batch 1-based `draft` sibling cite references and rejects self-links, out-of-range places, and cycles. */
+export function validateBatchCites(drafts: readonly { cites?: readonly Cite[] }[]): { error: CiteError; sighting: number } | null {
+  const adjacency = new Map<number, number[]>()
+  for (const [index, draft] of drafts.entries()) {
+    const place = index + 1
+    const cleanList = tidyCites(draft.cites ?? [])
+    const syncError = citeInputError(cleanList)
+    if (syncError) return { error: syncError, sighting: place }
+    const targets: number[] = []
+    for (const cite of cleanList) {
+      if (cite.draft == null) continue
+      if (cite.sighting !== null) return { error: 'citeMissing', sighting: place }
+      if (!Number.isSafeInteger(cite.draft) || cite.draft < 1 || cite.draft > drafts.length) return { error: 'citeMissing', sighting: place }
+      if (cite.draft === place) return { error: 'citeSelf', sighting: place }
+      targets.push(cite.draft)
+    }
+    adjacency.set(place, targets)
+  }
+  const state = new Map<number, 1 | 2>()
+  const hasCycle = (node: number): boolean => {
+    state.set(node, 1)
+    for (const next of adjacency.get(node) ?? []) {
+      const s = state.get(next)
+      if (s === 1) return true
+      if (s === undefined && hasCycle(next)) return true
+    }
+    state.set(node, 2)
+    return false
+  }
+  for (const place of adjacency.keys()) {
+    if (state.get(place) === undefined && hasCycle(place)) return { error: 'citeCycle', sighting: place }
+  }
+  return null
+}
 /** Checks target visibility and cycles (up to 16 hops) for new `cited_id` links. `kept` are ids already held on this sighting. */
-export async function validateCiteTargets(db: D1Database, cites: readonly Cite[] = [], selfId?: number | null, kept: ReadonlySet<number> = new Set()): Promise<CiteError | null> {
+export async function validateCiteTargets(db: D1Database, cites: readonly Cite[] = [], selfId?: number | null, kept: ReadonlySet<number> = new Set(), allowDrafts = false): Promise<CiteError | null> {
   const cleanList = tidyCites(cites)
   const syncError = citeInputError(cleanList, selfId)
   if (syncError) return syncError
+  if (!allowDrafts && cleanList.some(cite => cite.draft != null)) return 'citeMissing'
+  if (cleanList.some(cite => cite.draft != null && cite.sighting !== null)) return 'citeMissing'
   const targetIds = [...new Set(cleanList.map(cite => cite.sighting).filter((id): id is number => id !== null && !kept.has(id)))]
   if (!targetIds.length) return null
   const placeholders = targetIds.map(() => '?').join(', ')
@@ -250,6 +299,7 @@ export function readEntryFields(form: FormData, tags: readonly Pick<Tag, 'name' 
       description: field('description', 20000),
       radical: field('radical', 20),
       strokes: form.has('strokes') ? (Number.isInteger(strokes) && strokes >= 0 && strokes < 200 ? strokes : null) : base?.strokes ?? null,
+      glyph: form.has('glyph') ? cleanHandGlyph(form.get('glyph')) : cleanHandGlyph(base?.glyph),
       claims: read.claims,
     },
   }
@@ -285,6 +335,8 @@ export function readSightingFields(form: FormData, viaPictures: readonly ViaPict
     note: text(form, 'note', 5000),
     quotes: quotes.length ? JSON.stringify(quotes) : null,
     closeness: closenessOf(text(form, 'closeness', 20)),
+    location: cleanLocation(form.get('location')),
+    ...cleanCoordinates(form.get('lat'), form.get('lng')),
   }
   if (blankCitation(fields)) fields.source_kind = null
   return fields
@@ -334,11 +386,13 @@ export function parseMarks(raw: string | null | undefined): string[] {
 type TagInput = Pick<Entry, 'status' | 'description'>
 // A record's tag rows (`t:`) are written by `tagRows` from the tags and implications as its batch finds
 // them, and are left out here.
-export function facetTags(entry: Pick<Entry, 'status' | 'ids' | 'cover_key' | 'radical' | 'first_year'>, hasSource: boolean, claims: readonly Claim[] = []) {
+export function facetTags(entry: Pick<Entry, 'status' | 'ids' | 'cover_key' | 'radical' | 'first_year'>, hasSource: boolean, claims: readonly Claim[] = [], provenance: { hasUnseenCite?: boolean; allDerived?: boolean } = {}) {
   const filters = entry.status ? [`f:${entry.status}`] : []
   if (!entry.cover_key) filters.push('n:image')
   if (!entry.ids) filters.push('n:ids')
   if (!hasSource) filters.push('n:source')
+  if (provenance.hasUnseenCite) filters.push('n:unseen')
+  if (provenance.allDerived) filters.push('n:derived')
   const own = new Set<string>()
   for (const claim of claims) {
     if (claim.kind === 'collection') own.add(`c:${claim.value}`)
@@ -435,6 +489,7 @@ function summarize(sightings: SightingState[], dates: DateBook) {
   // the inserted ones follow it, counted back from the sightings sequence.
   const first: { id: number } | { after: number } | null = !year ? null : held ? { id: held } : { after: added.length - 1 - added.indexOf(year.sighting) }
   const chosen = SIGHTING_TYPES.filter(type => types.has(type))
+  const visibleCites = visible.map(sighting => tidyCites(sighting.cites ?? []))
   return {
     visible,
     cover_key: cover?.media?.[0].thumb_key ?? null,
@@ -444,11 +499,13 @@ function summarize(sightings: SightingState[], dates: DateBook) {
     first_year_kind: year?.kind ?? null,
     first,
     hasSource: visible.some(referenceComplete),
+    hasUnseenCite: visibleCites.some(cites => cites.some(cite => cite.sighting === null && cite.draft == null && !blankCitation(cite))),
+    allDerived: visible.length > 0 && visibleCites.every(cites => cites.length > 0),
   }
 }
 
 const tagsOf = (entry: Entry, claims: readonly Claim[], summary: ReturnType<typeof summarize>) =>
-  [...facetTags({ ...entry, status: statusOf(claims), ids: primaryIdsOf(claims), cover_key: summary.cover_key, first_year: summary.first_year }, summary.hasSource, claims), ...wordTags(entry, claims, summary.visible), ...partTags(claims)]
+  [...facetTags({ ...entry, status: statusOf(claims), ids: primaryIdsOf(claims), cover_key: summary.cover_key, first_year: summary.first_year }, summary.hasSource, claims, { hasUnseenCite: summary.hasUnseenCite, allDerived: summary.allDerived }), ...wordTags(entry, claims, summary.visible), ...partTags(claims)]
 const TAG_ROWS = "tag >= 't:' AND tag < 't;'"
 /**
  * A record's tag rows, written again from its claims, from whether it is live and from the tag
@@ -600,7 +657,7 @@ async function sourceOf(db: D1Database, fields: SightingFields, dates: DateBook)
   return {
     hash: work.hash,
     vias: vias.flatMap((via, index) => via.hash === null ? [] : [{ hash: via.hash, quote: chain[index].quote, pictures: chain[index].pictures ?? [] }]),
-    cites: cited.flatMap((cite, index) => cites[index].hash === null && cite.sighting === null ? [] : [{ kind: cite.kind, hash: cites[index].hash, sighting: cite.sighting, quote: cite.quote, note: cite.note }]),
+    cites: cited.flatMap((cite, index) => cites[index].hash === null && cite.sighting === null && cite.draft == null ? [] : [{ kind: cite.kind, hash: cites[index].hash, sighting: cite.sighting, draft: cite.draft ?? null, quote: cite.quote, note: cite.note }]),
     statements: [...work.statements, ...vias.flatMap(via => via.statements), ...cites.flatMap(cite => cite.statements)],
   }
 }
@@ -625,6 +682,38 @@ function insertCites(db: D1Database, sighting: number | string, cites: readonly 
       FROM json_each(?) j`).bind(...values, JSON.stringify(cites)),
   ]
 }
+
+function insertBatchCites(db: D1Database, place: number, cites: readonly { kind: CiteKind; hash: string | null; sighting: number | null; draft?: number | null; quote: string | null; note: string | null }[]) {
+  if (!cites.length) return []
+  const byPlace = `(SELECT id FROM (SELECT id, row_number() OVER (ORDER BY id) AS place FROM sightings WHERE entry_id = ${ENTRY_SEQ}) WHERE place = ?1)`
+  const targetByPlace = `(SELECT id FROM (SELECT id, row_number() OVER (ORDER BY id) AS place FROM sightings WHERE entry_id = ${ENTRY_SEQ}) WHERE place = json_extract(j.value, '$.draft'))`
+  return [
+    db.prepare(`INSERT INTO sighting_cites(sighting_id, position, kind, source_id, cited_id, quote, note)
+      SELECT ${byPlace}, CAST(j.key AS INTEGER), json_extract(j.value, '$.kind'),
+        CASE WHEN json_extract(j.value, '$.hash') IS NULL THEN NULL ELSE (SELECT id FROM sources WHERE hash = json_extract(j.value, '$.hash')) END,
+        CASE WHEN json_extract(j.value, '$.draft') IS NOT NULL THEN ${targetByPlace} ELSE json_extract(j.value, '$.sighting') END,
+        json_extract(j.value, '$.quote'), json_extract(j.value, '$.note')
+      FROM json_each(?2) j`).bind(place, JSON.stringify(cites)),
+  ]
+}
+const CITES_IN_SNAPSHOT = `UPDATE revisions
+  SET snapshot = json_set(
+    snapshot,
+    '$.cites',
+    json((
+      SELECT json_group_array(
+        json(json_set(c.value, '$.sighting', (
+          SELECT sc.cited_id FROM sighting_cites sc
+          WHERE sc.sighting_id = revisions.sighting_id AND sc.position = CAST(c.key AS INTEGER)
+        )))
+        ORDER BY CAST(c.key AS INTEGER)
+      )
+      FROM json_each(revisions.snapshot, '$.cites') c
+    ))
+  )
+  WHERE entry_id = ${ENTRY_SEQ}
+    AND kind = 'sighting'
+    AND EXISTS (SELECT 1 FROM sighting_cites sc WHERE sc.sighting_id = revisions.sighting_id)`
 
 const snapshotOf = <T extends object>(row: T, fields: readonly (keyof T)[]) => Object.fromEntries(fields.map(field => [field, row[field] ?? null]))
 const entrySnapshot = (fields: EntryFields) => JSON.stringify({ ...snapshotOf(fields, ENTRY_FIELDS), claims: fields.claims })
@@ -673,8 +762,10 @@ export async function createEntry(db: D1Database, fields: EntryFields, sighting:
   return withDateIndex(db, async guard => {
     const at = now()
     const drafts = [{ fields: sighting, media }, ...more]
+    const badBatch = validateBatchCites(drafts.map(draft => draft.fields))
+    if (badBatch) throw new CiteValidationError(badBatch.error)
     for (const draft of drafts) {
-      const badCite = await validateCiteTargets(db, draft.fields.cites ?? [])
+      const badCite = await validateCiteTargets(db, draft.fields.cites ?? [], null, new Set(), true)
       if (badCite) throw new CiteValidationError(badCite)
     }
     const claims = mapSightings(fields.claims, place => Number.isInteger(place) && place >= 1 && place <= drafts.length ? place : null)
@@ -683,10 +774,12 @@ export async function createEntry(db: D1Database, fields: EntryFields, sighting:
     const summary = summarize(drafts.map(draft => ({ ...draft.fields, media: draft.media })), dates.book)
     await ensureTags(db, valuesOf(claims, 'tag'), who)
     const tags = [...new Set(tagsOf({ ...fields, merged_into: null, hidden_at: null } as unknown as Entry, claims, summary))]
+    const hasDraftCites = sources.some(source => source.cites.some(cite => cite.draft != null))
+    const hasAnyCites = sources.some(source => source.cites.length > 0)
     // AUTOINCREMENT sequences are read inside the same transaction as the inserts.
     const results = await db.batch<{ id: number }>([
       db.prepare(`INSERT INTO entries(${ENTRY_FIELDS.join(', ')}, created_by, created_at, updated_at) VALUES(${ENTRY_FIELDS.map(() => '?').join(', ')}, ?, ?, ?) RETURNING id`)
-        .bind(...ENTRY_FIELDS.map(field => fields[field]), who.actor, at, at),
+        .bind(...ENTRY_FIELDS.map(field => fields[field] ?? null), who.actor, at, at),
       guard,
       ...dates.save,
       insertClaims(db, ENTRY_SEQ, claims),
@@ -695,13 +788,14 @@ export async function createEntry(db: D1Database, fields: EntryFields, sighting:
       ...drafts.flatMap((draft, index) => [
         ...sources[index].statements,
         db.prepare(`INSERT INTO sightings(entry_id, first_entry, source_id, ${OCCURRENCE_COLUMNS}, created_by, created_at, updated_at) VALUES(${ENTRY_SEQ}, ${ENTRY_SEQ}, ${SOURCE_ID}, ${OCCURRENCE_MARKS}, ?, ?, ?)`)
-          .bind(sources[index].hash, ...OCCURRENCE_FIELDS.map(field => draft.fields[field]), who.actor, at, at),
+          .bind(sources[index].hash, ...OCCURRENCE_FIELDS.map(field => draft.fields[field] ?? null), who.actor, at, at),
         ...insertVias(db, SIGHTING_SEQ, sources[index].vias),
-        ...insertCites(db, SIGHTING_SEQ, sources[index].cites),
         insertMedia(db, SIGHTING_SEQ, draft.media),
         db.prepare(`INSERT INTO revisions(entry_id, sighting_id, kind, rev, snapshot, actor, at, ip_hash) VALUES(${ENTRY_SEQ}, ${SIGHTING_SEQ}, 'sighting', 1, ?, ?, ?, ?)`)
           .bind(sightingSnapshot(draft.fields, draft.media), who.actor, at, who.ip),
       ]),
+      ...sources.flatMap((source, index) => insertBatchCites(db, index + 1, source.cites)),
+      ...(hasDraftCites ? [db.prepare(CITES_IN_SNAPSHOT)] : []),
       ...(claims.some(claim => claim.sightings.length) ? [db.prepare(CITED_BY_PLACE), db.prepare(CITED_IN_SNAPSHOT)] : []),
       db.prepare(`UPDATE entries SET ${SUMMARY_SET} WHERE id = ${ENTRY_SEQ}`).bind(...summaryValues(claims, summary)),
       db.prepare(`INSERT INTO entry_tags(tag, entry_id, sightings, year) SELECT value, ${ENTRY_SEQ}, CASE WHEN value GLOB '[wp]:*' THEN 0 ELSE ? END, CASE WHEN value GLOB '[wp]:*' THEN NULL ELSE ? END FROM json_each(?)`).bind(summary.visible.length, yearOf(summary.first_year), JSON.stringify(tags)),
@@ -710,7 +804,7 @@ export async function createEntry(db: D1Database, fields: EntryFields, sighting:
       ...formRows(db, ENTRY_SEQ, formsOf(claims)),
       ...partRoleRows(db, ENTRY_SEQ, partRoleRowsOf(primaryIdsOf(claims), compositionOf(claims))),
       recount(db, ENTRY_SEQ),
-      ...(drafts.some(draft => (draft.fields.cites ?? []).length > 0) ? sourceCitationsRefreshStatements(db, ENTRY_SEQ) : []),
+      ...(hasAnyCites ? sourceCitationsRefreshStatements(db, ENTRY_SEQ) : []),
       ...dates.reindex,
     ])
     return results[0].results[0].id
@@ -763,7 +857,7 @@ export async function editEntry(db: D1Database, id: number, baseRev: number, fie
       await db.batch([
         checkMark(db, id, mark, who),
         db.prepare(`UPDATE entries SET ${ENTRY_FIELDS.map(field => `${field} = ?`).join(', ')}, rev = ?, updated_at = ? WHERE id = ? AND rev = ? AND merged_into IS NULL`)
-          .bind(...ENTRY_FIELDS.map(field => fields[field]), rev, now(), id, baseRev),
+          .bind(...ENTRY_FIELDS.map(field => fields[field] ?? null), rev, now(), id, baseRev),
         // Abort the entire batch when a concurrent writer won the revision.
         checkChanged(db, id, who),
         ...(JSON.stringify(current) === JSON.stringify(claims) ? [] : [db.prepare('DELETE FROM claims WHERE entry_id = ?').bind(id), insertClaims(db, id, claims)]),
@@ -891,7 +985,6 @@ export async function addSighting(db: D1Database, id: number, fields: SightingFi
     if (badCite) throw new CiteValidationError(badCite)
     const dates = await prepareDates(db, sightingDates([fields]))
     const source = await sourceOf(db, fields, dates.book)
-    const index = await reindex(db, id, entry, await claimRows(db, id), [...sightings, { ...fields, media }], dates.book)
     const at = now()
     const fulfillStatements: D1PreparedStatement[] = []
     let fulfilledAny = false
@@ -977,6 +1070,13 @@ export async function addSighting(db: D1Database, id: number, fields: SightingFi
         }
       }
     }
+    const indexedSightings: SightingState[] = fulfilledAny && fulfillSourceId !== null
+      ? sightings.map(sighting => sighting.hidden_at ? sighting : {
+          ...sighting,
+          cites: sighting.cites.map(cite => cite.status === 'unseen' && cite.source_id === fulfillSourceId ? { ...cite, sighting: 1 } : cite),
+        })
+      : sightings
+    const index = await reindex(db, id, entry, await claimRows(db, id), [...indexedSightings, { ...fields, media }], dates.book)
     const before = [
       checkMark(db, id, mark, who),
       db.prepare(`INSERT INTO revisions(entry_id, kind, rev, snapshot, actor, at) SELECT ?, ${abort}, ?, ? WHERE EXISTS (SELECT 1 FROM sightings WHERE entry_id = ? LIMIT 1 OFFSET ${SIGHTINGS_MAX - 1})`).bind(id, who.actor, at, id),
@@ -987,7 +1087,7 @@ export async function addSighting(db: D1Database, id: number, fields: SightingFi
       const results = await db.batch<{ id: number }>([
         ...before,
         db.prepare(`INSERT INTO sightings(entry_id, first_entry, source_id, ${OCCURRENCE_COLUMNS}, created_by, created_at, updated_at) VALUES(?, ?, ${SOURCE_ID}, ${OCCURRENCE_MARKS}, ?, ?, ?) RETURNING id`)
-          .bind(id, id, source.hash, ...OCCURRENCE_FIELDS.map(field => fields[field]), who.actor, at, at),
+          .bind(id, id, source.hash, ...OCCURRENCE_FIELDS.map(field => fields[field] ?? null), who.actor, at, at),
         ...insertVias(db, SIGHTING_SEQ, source.vias),
         ...insertCites(db, SIGHTING_SEQ, source.cites),
         insertMedia(db, SIGHTING_SEQ, media),
@@ -1214,6 +1314,20 @@ export async function saveEntryLinks(
     }))
 
     const at = now()
+    const editedVisibleCites = new Map<number, Cite[]>()
+    for (const item of preparedChanged) {
+      const hiddenTargets = new Set(item.rawCites.map(cite => cite.sighting).filter((target): target is number => target !== null && !item.sighting.cites.some(vis => vis.sighting === target)))
+      editedVisibleCites.set(
+        item.sighting.id,
+        hiddenTargets.size
+          ? item.nextCites.flatMap(cite => cite.sighting === null || !hiddenTargets.has(cite.sighting) ? [cite] : (!blankCitation(cite) ? [{ ...cite, sighting: null }] : []))
+          : item.nextCites,
+      )
+    }
+    const indexedSightings: SightingState[] = sightings.map(sighting =>
+      editedVisibleCites.has(sighting.id) ? { ...sighting, cites: editedVisibleCites.get(sighting.id)! } : sighting,
+    )
+    const index = await reindex(db, entryId, entry, await claimRows(db, entryId), indexedSightings, dates.book)
     try {
       await db.batch([
         checkMark(db, entryId, mark, who),
@@ -1235,6 +1349,7 @@ export async function saveEntryLinks(
           db.prepare('DELETE FROM sources WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM sightings WHERE source_id = ?1) AND NOT EXISTS (SELECT 1 FROM sighting_vias WHERE source_id = ?1) AND NOT EXISTS (SELECT 1 FROM sighting_cites WHERE source_id = ?1) AND NOT EXISTS (SELECT 1 FROM source_citation_edges WHERE citing_source_id = ?1) AND NOT EXISTS (SELECT 1 FROM source_citations WHERE citing_source_id = ?1) AND NOT EXISTS (SELECT 1 FROM source_citations WHERE cited_source_id = ?1) AND NOT EXISTS (SELECT 1 FROM source_aliases WHERE source_id = ?1) AND NOT EXISTS (SELECT 1 FROM source_alias_changes WHERE source_id = ?1) AND NOT EXISTS (SELECT 1 FROM source_archives WHERE source_id = ?1) AND NOT EXISTS (SELECT 1 FROM source_archive_changes WHERE source_id = ?1)').bind(sourceId),
         ),
         db.prepare('UPDATE entries SET updated_at = ? WHERE id = ?').bind(at, entryId),
+        ...index,
         recount(db, entryId, oldCiteSources),
         ...dates.reindex,
       ])
@@ -1285,7 +1400,14 @@ async function writeSighting(db: D1Database, id: number, baseRev: number, sent: 
     }
     const dates = await prepareDates(db, sightingDates([fields]))
     const source = await sourceOf(db, fields, dates.book)
-    const index = await reindex(db, current.entry_id, entry, await claimRows(db, current.entry_id), sightings.map(s => s.id === id ? { ...s, ...fields, media: kept } : s), dates.book)
+    const hiddenTargets = new Set(rawCites.map(cite => cite.sighting).filter((target): target is number => target !== null && !current.cites.some(vis => vis.sighting === target)))
+    const visibleEditedCites = hiddenTargets.size
+      ? (fields.cites ?? []).flatMap(cite => {
+          if (cite.sighting === null || !hiddenTargets.has(cite.sighting)) return [cite]
+          return !blankCitation(cite) ? [{ ...cite, sighting: null }] : []
+        })
+      : fields.cites
+    const index = await reindex(db, current.entry_id, entry, await claimRows(db, current.entry_id), sightings.map(s => s.id === id ? { ...s, ...fields, cites: visibleEditedCites, media: kept } : s), dates.book)
     const rawCiteSources = await db.prepare('SELECT DISTINCT source_id FROM sighting_cites WHERE sighting_id = ? AND source_id IS NOT NULL').bind(id).all<{ source_id: number }>()
     const oldSources = [current.source_id, ...current.vias.map(via => via.id), ...rawCiteSources.results.map(row => row.source_id)]
     try {
@@ -1294,7 +1416,7 @@ async function writeSighting(db: D1Database, id: number, baseRev: number, sent: 
         ...dates.save,
         ...source.statements,
         db.prepare(`UPDATE sightings SET source_id = ${SOURCE_ID}, ${OCCURRENCE_FIELDS.map(column => `${column} = ?`).join(', ')}, rev = ?, updated_at = ? WHERE id = ? AND entry_id = ? AND rev = ? AND hidden_at IS NULL AND EXISTS (SELECT 1 FROM entries WHERE id = sightings.entry_id AND hidden_at IS NULL AND merged_into IS NULL)`)
-          .bind(source.hash, ...OCCURRENCE_FIELDS.map(field => fields[field]), rev, now(), id, current.entry_id, baseRev),
+          .bind(source.hash, ...OCCURRENCE_FIELDS.map(field => fields[field] ?? null), rev, now(), id, current.entry_id, baseRev),
         checkChanged(db, current.entry_id, who),
         db.prepare('DELETE FROM sighting_via_media WHERE sighting_id = ?').bind(id),
         db.prepare('DELETE FROM sighting_vias WHERE sighting_id = ?').bind(id),
@@ -1389,7 +1511,7 @@ export async function mergeEntry(db: D1Database, from: number, into: number, who
         checkMark(db, from, marks[0], who),
         checkMark(db, into, marks[1], who),
         db.prepare(`UPDATE entries SET ${ENTRY_FIELDS.map(field => `${field} = ?`).join(', ')}, rev = ?, updated_at = ? WHERE id = ? AND rev = ? AND merged_into IS NULL AND hidden_at IS NULL`)
-          .bind(...ENTRY_FIELDS.map(field => fields[field]), rev, at, into, target.rev),
+          .bind(...ENTRY_FIELDS.map(field => fields[field] ?? null), rev, at, into, target.rev),
         checkChanged(db, into, who),
         db.prepare('UPDATE entries SET merged_into = ?, updated_at = ? WHERE id = ? AND merged_into IS NULL AND hidden_at IS NULL').bind(into, at, from),
         checkChanged(db, from, who),
@@ -1467,7 +1589,7 @@ export async function unmergeEntry(db: D1Database, id: number, who: Who) {
         checkMark(db, id, marks[0], who),
         checkMark(db, into, marks[1], who),
         db.prepare(`UPDATE entries SET ${ENTRY_FIELDS.map(field => `${field} = ?`).join(', ')}, rev = ?, updated_at = ? WHERE id = ? AND rev = ? AND merged_into IS NULL`)
-          .bind(...ENTRY_FIELDS.map(field => fields[field]), rev, at, into, target.rev),
+          .bind(...ENTRY_FIELDS.map(field => fields[field] ?? null), rev, at, into, target.rev),
         checkChanged(db, into, who),
         db.prepare('UPDATE entries SET merged_into = NULL, updated_at = ? WHERE id = ? AND merged_into = ?').bind(at, id, into),
         checkChanged(db, id, who),
@@ -1571,7 +1693,7 @@ async function relocate(db: D1Database, from: number, id: number, baseRev: numbe
         checkMark(db, into, marks[1], who),
         // The making of a record tells no one, so the first record tells of the move while the evidence is still its own.
         ...(made ? [
-          db.prepare(`INSERT INTO entries(id, rev, ${ENTRY_FIELDS.join(', ')}, created_by, created_at, updated_at) VALUES(?, 0, ${ENTRY_FIELDS.map(() => '?').join(', ')}, ?, ?, ?)`).bind(into, ...ENTRY_FIELDS.map(field => made[field]), who.actor, at, at),
+          db.prepare(`INSERT INTO entries(id, rev, ${ENTRY_FIELDS.join(', ')}, created_by, created_at, updated_at) VALUES(?, 0, ${ENTRY_FIELDS.map(() => '?').join(', ')}, ?, ?, ?)`).bind(into, ...ENTRY_FIELDS.map(field => made[field] ?? null), who.actor, at, at),
           ...told,
         ] : []),
         db.prepare('UPDATE sightings SET entry_id = ?, first_entry = ?, updated_at = ? WHERE id = ? AND entry_id = ? AND rev = ? AND hidden_at IS NULL').bind(into, first, at, id, from, baseRev),
@@ -1614,9 +1736,34 @@ async function setVisible<R>(db: D1Database, target: { entry: number; sighting?:
     const refused = refuse(entry, sighting, sightings)
     if (refused !== null || !entry) return refused ?? 'done'
     const at = hidden ? now() : null
+    let nextSightings: SightingState[] = sighting ? sightings.map(s => s.id === sighting.id ? { ...s, hidden_at: at } : s) : sightings
+    if (sighting) {
+      const siblingIds = sightings.filter(s => !s.hidden_at && s.id !== sighting.id).map(s => s.id)
+      if (siblingIds.length) {
+        const rawBySibling = await rawCitesOfSightings(db, siblingIds)
+        nextSightings = sightings.map(s => {
+          if (s.id === sighting.id) return { ...s, hidden_at: at }
+          if (s.hidden_at) return s
+          const rawList = rawBySibling.get(s.id) ?? []
+          if (!rawList.some(cite => cite.sighting === sighting.id)) return s
+          const updatedCites: Cite[] = []
+          for (const rawCite of rawList) {
+            if (rawCite.sighting === sighting.id) {
+              if (!hidden) updatedCites.push(rawCite)
+              else if (!blankCitation(rawCite)) updatedCites.push({ ...rawCite, sighting: null })
+              else if (removed) updatedCites.push(rawCite)
+            } else {
+              const kept = s.cites.find(c => c.sighting === rawCite.sighting && c.kind === rawCite.kind && citationKey(c) === citationKey(rawCite))
+              if (kept) updatedCites.push(kept)
+            }
+          }
+          return { ...s, cites: updatedCites }
+        })
+      }
+    }
     const index = await reindex(db, target.entry,
       sighting ? entry : { ...entry, hidden_at: at }, await claimRows(db, target.entry),
-      sighting ? sightings.map(s => s.id === sighting.id ? { ...s, hidden_at: at } : s) : sightings)
+      nextSightings)
     const update = sighting
       ? db.prepare('UPDATE sightings SET hidden_at = ?, removed_by = ? WHERE id = ? AND entry_id = ?').bind(at, removed && hidden ? who.actor : null, sighting.id, target.entry)
       : db.prepare('UPDATE entries SET hidden_at = ? WHERE id = ?').bind(at, target.entry)
@@ -2088,7 +2235,7 @@ function listRead(plan: Plan, range = plan.keys[0] ?? 'all') {
   return { tag: range, tests, values: [...words.values, ...keys, ...plan.exclude, ...yearValues], searching: tests.length > 0 }
 }
 
-export const TILE_COLUMNS = 'e.id, e.ids, e.layout, e.cover_key, e.sightings, e.status, e.types, e.first_year, e.first_year_kind, e.marks'
+export const TILE_COLUMNS = 'e.id, e.ids, e.layout, e.glyph, e.cover_key, e.sightings, e.status, e.types, e.first_year, e.first_year_kind, e.marks'
 
 // Where each order reads its range, and the place a cursor names in it: the record alone for the orders
 // by record, the count and the record for the orders by count. Null names a cursor that is not one.
@@ -2144,8 +2291,8 @@ export function listStatement(db: D1Database, listing: Listing, range?: string, 
     .bind(...read.values, read.tag, ...(ranks ?? cursor), (read.searching ? SEARCH_WINDOW : listing.limit ?? PAGE) + 1 - taken)
 }
 
-export type TileRow = Pick<Entry, 'id' | 'ids' | 'layout' | 'cover_key' | 'sightings' | 'status' | 'types' | 'first_year' | 'first_year_kind' | 'marks'>
-export type Tile = Pick<Entry, 'id' | 'ids' | 'layout' | 'cover_key' | 'sightings' | 'status'> & { types: SightingType[]; firstYear: string | null; firstYearKind: YearKind | null; marks: string[] }
+export type TileRow = Pick<Entry, 'id' | 'ids' | 'layout' | 'glyph' | 'cover_key' | 'sightings' | 'status' | 'types' | 'first_year' | 'first_year_kind' | 'marks'>
+export type Tile = Pick<Entry, 'id' | 'ids' | 'layout' | 'glyph' | 'cover_key' | 'sightings' | 'status'> & { types: SightingType[]; firstYear: string | null; firstYearKind: YearKind | null; marks: string[] }
 export const toTile = ({ types, first_year, first_year_kind, marks, ...row }: TileRow): Tile => ({ ...row, types: parseSightingTypes(types), firstYear: first_year, firstYearKind: first_year_kind, marks: parseMarks(marks) })
 
 export async function list(db: D1Database, listing: Listing) {
@@ -2373,6 +2520,59 @@ export function chroniclePlace(at: string | null, before: string | null, from: s
   if (before !== null) { const found = parse(before); return found && { before: found } }
   if (from !== null) return isDecade(from) ? { at: [decadeStart(Number(from)), 0] } : undefined
   return { at: [YEAR_MIN, 0] }
+}
+
+export const MAP_LIMIT = 500
+const MAP_COLUMNS = `${TILE_COLUMNS}, s.id AS s_id, s.location AS s_location, s.lat AS s_lat, s.lng AS s_lng, s.place AS s_place, ${datingOriginal('s')} AS s_original, c.title AS c_title, c.author AS c_author, c.report_date AS c_report`
+type MapRow = TileRow & { s_id: number; s_location: string | null; s_lat: number | null; s_lng: number | null; s_place: string; s_original: string | null; c_title: string | null; c_author: string | null; c_report: string | null }
+export type MapSighting = {
+  sighting_id: number
+  location: string | null
+  lat: number | null
+  lng: number | null
+  place: string
+  title: string | null
+  author: string | null
+  date: string | null
+  tile: Tile
+}
+
+// Records placed on the ground through their located sightings. Sightings without a location stay off the map.
+export async function locatedRecords(db: D1Database) {
+  const [read, total] = await db.batch<Record<string, unknown>>([
+    db.prepare(`SELECT ${MAP_COLUMNS}
+      FROM sightings s INDEXED BY sightings_located
+      JOIN entries e ON e.id = s.entry_id
+      LEFT JOIN sources c ON c.id = s.source_id
+      WHERE s.hidden_at IS NULL
+        AND (s.location IS NOT NULL OR (s.lat IS NOT NULL AND s.lng IS NOT NULL))
+        AND e.hidden_at IS NULL AND e.merged_into IS NULL
+      ORDER BY s.entry_id, s.id
+      LIMIT ?`).bind(MAP_LIMIT + 1),
+    db.prepare("SELECT n FROM tag_counts WHERE tag = 'all'"),
+  ])
+  const rows = read.results as MapRow[]
+  const capped = rows.length > MAP_LIMIT
+  const shown = rows.slice(0, MAP_LIMIT)
+  const items: MapSighting[] = shown.map(({ s_id, s_location, s_lat, s_lng, s_place, s_original, c_title, c_author, c_report, ...tile }) => ({
+    sighting_id: s_id,
+    location: s_location,
+    lat: s_lat,
+    lng: s_lng,
+    place: s_place,
+    title: c_title,
+    author: c_author,
+    date: s_original ?? c_report,
+    tile: toTile(tile),
+  }))
+  const locatedEntries = new Set(items.map(item => item.tile.id)).size
+  const all = (total.results as { n: number }[])[0]?.n ?? 0
+  return {
+    items,
+    located: locatedEntries,
+    unlocated: Math.max(0, all - locatedEntries),
+    capped,
+  }
 }
 
 // The counts a page shows beside its filters. Tags are counted too, and read where they are listed. The

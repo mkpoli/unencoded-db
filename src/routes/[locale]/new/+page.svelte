@@ -32,10 +32,12 @@
   let sightings = $state(typed.length ? typed.map(sighting) : [sighting(untrack(() => form ? {} : data.seed?.values ?? {}))])
   const lists: Record<number, PictureList | null> = {}
   const sections: Record<number, HTMLElement | null> = {}
+  const fieldRefs: Record<number, SightingFields | null> = {}
   let preparing = $state<Record<number, boolean>>({}), found = $state<Record<number, boolean>>({})
   let seeding = $state(false)
   const busy = $derived(seeding || sightings.some(item => preparing[item.key] || found[item.key]))
   let sightingSources = $state<Record<number, number | null>>({})
+  let sightingDates = $state<Record<number, { report_date: string | null; original_date: string | null }>>({})
   const activeSourceIds = $derived([...new Set(sightings.map(item => sightingSources[item.key]).filter((id): id is number => id != null))])
   let sourceTags = $state<string[]>([])
   $effect(() => {
@@ -61,8 +63,15 @@
   }
   async function remove(key: number) {
     const at = sightings.findIndex(item => item.key === key)
+    if (at < 0) return
+    const removedPlace = at + 1
     sightings.splice(at, 1)
     delete sightingSources[key]
+    delete sightingDates[key]
+    delete fieldRefs[key]
+    for (const other of sightings) {
+      fieldRefs[other.key]?.remapDraftCites(place => place === removedPlace ? null : place > removedPlace ? place - 1 : place)
+    }
     await tick()
     sections[sightings[Math.max(0, at - 1)].key]?.focus()
   }
@@ -231,7 +240,7 @@
   <form class="form" method="POST" enctype="multipart/form-data" bind:this={formEl} onsubmit={weigh} oninvalidcapture={invalid} oninput={clearInvalid} onchange={clearInvalid}>
     {#if data.seed}<input type="hidden" name="seed" value={data.seed.id} />{/if}
     <section class="panel character">
-      <CharacterFields values={descriptions} {layout} bind:primary seed={data.seed ? { id: data.seed.id, entry: data.seed.entry } : null} onfill={facts => filled = facts}>
+      <CharacterFields values={descriptions} {layout} glyph={values?.glyph ?? null} bind:primary seed={data.seed ? { id: data.seed.id, entry: data.seed.entry } : null} onfill={facts => filled = facts}>
         <div class="sheet">
           <CompositionField ids={primary} value={composition} />
           <IdentityFields {claims} radical={values?.radical} strokes={values?.strokes} fill={filled} ids={primary} />
@@ -247,7 +256,15 @@
           {#if index > 0}<button type="button" class="text-button remove" aria-label={t('add.sightingRemove', { n: index + 1 })} onclick={() => remove(item.key)}>{t('form.remove')}</button>{/if}
           <input type="hidden" name={SIGHTING_START} />
           <PictureList bind:this={lists[item.key]} max={MEDIA_MAX} onready={working => preparing[item.key] = working} />
-          <SightingFields values={item.seen} onphotos={files => lists[item.key]?.offer(files)} onsource={id => sightingSources[item.key] = id} onready={working => found[item.key] = working} />
+          <SightingFields
+            bind:this={fieldRefs[item.key]}
+            values={item.seen}
+            batchSiblings={sightings.length > 1 ? sightings.flatMap((other, otherIndex) => other.key === item.key ? [] : [{ place: otherIndex + 1, label: t('add.sighting', { n: otherIndex + 1 }), ...sightingDates[other.key] }]) : []}
+            onphotos={files => lists[item.key]?.offer(files)}
+            onsource={id => sightingSources[item.key] = id}
+            ondates={dates => sightingDates[item.key] = dates}
+            onready={working => found[item.key] = working}
+          />
         </fieldset>
       {/each}
       {#if sightings.length < ADD_SIGHTINGS_MAX}<div><button type="button" class="text-button" onclick={add}>+ {t('entry.addSighting')}</button></div>{/if}

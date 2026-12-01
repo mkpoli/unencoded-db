@@ -184,7 +184,7 @@ test('0005 gives every claim a key, a list of sightings and a scope, in claims a
   expect(journal.filter(row => !versions.some(version => version.id === row.id)).map(row => row.snapshot)).toEqual([sighting, '{}', '{"revision":4}', '{}', '{"from":3}'])
 
   // An old version is restored through the store, with its keys and the sighting it rested on.
-  for (const name of ['0006_registry_tags.sql', '0007_entry_marks.sql', '0010_entry_layout.sql', '0011_no_default_status.sql', '0012_tag_sightings.sql', '0013_tag_shuffle.sql', '0014_source_order.sql', '0019_via_chain.sql', '0016_tag_year.sql', '0018_first_sighting.sql', '0023_categories.sql', '0024_category_rows.sql', '0026_typed_tags.sql', '0027_date_readings.sql', '0028_publishers.sql', '0029_via_quote.sql', '0031_sighting_quotations.sql', '0041_source_container.sql', '0048_source_kind.sql', '0045_tag_aliases.sql', '0056_forms.sql', '0055_via_pictures.sql', '0058_agent_attribution.sql', '0060_agent_model.sql', '0065_sighting_cites.sql', '0066_sighting_closeness.sql', '0067_part_functions.sql', '0069_part_role_as_function.sql', '0071_source_citations.sql', '0072_irg_ws_mark.sql']) raw.exec(migration(name))
+  for (const name of ['0006_registry_tags.sql', '0007_entry_marks.sql', '0010_entry_layout.sql', '0011_no_default_status.sql', '0012_tag_sightings.sql', '0013_tag_shuffle.sql', '0014_source_order.sql', '0019_via_chain.sql', '0016_tag_year.sql', '0018_first_sighting.sql', '0023_categories.sql', '0024_category_rows.sql', '0026_typed_tags.sql', '0027_date_readings.sql', '0028_publishers.sql', '0029_via_quote.sql', '0031_sighting_quotations.sql', '0041_source_container.sql', '0048_source_kind.sql', '0045_tag_aliases.sql', '0056_forms.sql', '0055_via_pictures.sql', '0058_agent_attribution.sql', '0060_agent_model.sql', '0065_sighting_cites.sql', '0066_sighting_closeness.sql', '0067_part_functions.sql', '0069_part_role_as_function.sql', '0071_source_citations.sql', '0072_irg_ws_mark.sql', '0073_hand_drawn_glyph.sql', '0074_sighting_location.sql']) raw.exec(migration(name))
   const db = d1Over(raw)
   expect(await revertEntry(db, 1, 1, { actor: 'p', ip: null })).toEqual({ ok: true, rev: 5 })
   expect((await getEntry(db, 1))!.claims).toEqual(first)
@@ -821,6 +821,61 @@ test('0071 backfills source_citations from visible sightings and ignores hidden 
   expect(raw.query('SELECT citing_source_id, cited_source_id, records, quotes_count, edition_count, derived_count FROM source_citations ORDER BY citing_source_id, cited_source_id').all()).toEqual([
     { citing_source_id: 2, cited_source_id: 1, records: 2, quotes_count: 1, edition_count: 0, derived_count: 1 },
     { citing_source_id: 2, cited_source_id: 3, records: 1, quotes_count: 1, edition_count: 0, derived_count: 0 },
+  ])
+  raw.close()
+})
+
+test('0075 backfills n:unseen and n:derived provenance needs tags and counts', () => {
+  const all = readdirSync(join(import.meta.dir, '../../../migrations')).filter(name => name.endsWith('.sql')).sort()
+  const raw = new Database(':memory:')
+  raw.exec('PRAGMA foreign_keys = ON')
+  for (const name of all.filter(name => name < '0075')) raw.exec(migration(name))
+  raw.exec("INSERT INTO people(id, name, created_at) VALUES ('p', 'Person', '2026')")
+  raw.exec(`INSERT INTO sources(id, hash, title, records) VALUES
+    (1, 'h1', '字彙補', 1),
+    (2, 'h2', '康熙字典', 3),
+    (3, 'h3', '龍龕手鑑', 0)`)
+  raw.exec(`INSERT INTO entries(id, sightings, first_year, hidden_at, merged_into, created_by, created_at, updated_at) VALUES
+    (1, 1, '1666', NULL, NULL, 'p', '2026', '2026'),
+    (2, 1, '1716', NULL, NULL, 'p', '2026', '2026'),
+    (3, 1, '1994', NULL, NULL, 'p', '2026', '2026'),
+    (4, 2, '1666', NULL, NULL, 'p', '2026', '2026'),
+    (5, 1, '1716', '2026', NULL, 'p', '2026', '2026'),
+    (6, 1, '1716', NULL, 1, 'p', '2026', '2026'),
+    (7, 1, '1750', NULL, NULL, 'p', '2026', '2026')`)
+  // e1: grounded primary witness; e2: unseen stub only (both n:unseen and n:derived);
+  // e3: cross-record derived only (n:derived only); e4: grounded + unseen stub (n:unseen only);
+  // e5/e6: hidden & merged (ignored); e7: degraded unseen stub (both source_id and cited_id -> hidden e5 sighting).
+  raw.exec(`INSERT INTO sightings(id, entry_id, first_entry, source_id, place, hidden_at, created_by, created_at, updated_at) VALUES
+    (1, 1, 1, 1, 'p1', NULL, 'p', '2026', '2026'),
+    (2, 2, 2, 2, 'p2', NULL, 'p', '2026', '2026'),
+    (3, 3, 3, 2, 'p3', NULL, 'p', '2026', '2026'),
+    (4, 4, 4, 1, 'p4a', NULL, 'p', '2026', '2026'),
+    (5, 4, 4, 2, 'p4b', NULL, 'p', '2026', '2026'),
+    (6, 5, 5, 2, 'p5', NULL, 'p', '2026', '2026'),
+    (7, 6, 6, 2, 'p6', NULL, 'p', '2026', '2026'),
+    (8, 7, 7, 2, 'p7', NULL, 'p', '2026', '2026')`)
+  raw.exec(`INSERT INTO sighting_cites(sighting_id, position, kind, source_id, cited_id) VALUES
+    (2, 0, 'quotes', 3, NULL),
+    (3, 0, 'derived', NULL, 1),
+    (5, 0, 'quotes', 3, NULL),
+    (6, 0, 'quotes', 3, NULL),
+    (7, 0, 'quotes', 3, NULL),
+    (8, 0, 'quotes', 3, 6)`)
+
+  for (const name of all.filter(name => name >= '0075')) raw.exec(migration(name))
+
+  expect(raw.query("SELECT tag, entry_id, sightings, year FROM entry_tags WHERE tag IN ('n:unseen', 'n:derived') ORDER BY tag, entry_id").all()).toEqual([
+    { tag: 'n:derived', entry_id: 2, sightings: 1, year: 1716 },
+    { tag: 'n:derived', entry_id: 3, sightings: 1, year: 1994 },
+    { tag: 'n:derived', entry_id: 7, sightings: 1, year: 1750 },
+    { tag: 'n:unseen', entry_id: 2, sightings: 1, year: 1716 },
+    { tag: 'n:unseen', entry_id: 4, sightings: 2, year: 1666 },
+    { tag: 'n:unseen', entry_id: 7, sightings: 1, year: 1750 },
+  ])
+  expect(raw.query("SELECT tag, n FROM tag_counts WHERE tag IN ('n:unseen', 'n:derived') ORDER BY tag").all()).toEqual([
+    { tag: 'n:derived', n: 3 },
+    { tag: 'n:unseen', n: 3 },
   ])
   raw.close()
 })
