@@ -33,6 +33,7 @@
   import Discussion from '$lib/components/Discussion.svelte'
   import CitePills from '$lib/components/CitePills.svelte'
   import ViaChain from '$lib/components/ViaChain.svelte'
+  import Switch from '$lib/components/Switch.svelte'
   import ArchiveLinks from '$lib/components/ArchiveLinks.svelte'
   import type { Fill } from '$lib/encoded'
   import { compositionOf, documentsOf, encodingsOf, idsForms, primaryLayoutOf, supportedBy, valuesOf } from '$lib/claims'
@@ -359,7 +360,7 @@
       </div>
     {/if}
     {#if analysis?.tagged}
-      <p class="formation"><span class="label">{t('field.formation')}</span><span class="method">{formationLabel(at, analysis.formation)}</span>{#each analysis.parts.filter(part => part.role || part.func) as part, index (index)}{@const key = partKey(part.part)}{@const tone = roleTone(part.role)}{#if validPartKey(key)}<a class="part part-link" data-role={tone ?? undefined} href={href(`/part/${encodeURIComponent(key)}`)}><span class="part-glyph">{part.part}</span>{#if part.role}<span class="part-role">· {roleLabel(at, part.role)}</span>{/if}{#if part.func}<span class="part-func">{part.func}</span>{/if}</a>{:else}<span class="part" data-role={tone ?? undefined}><span class="part-glyph">{part.part}</span>{#if part.role}<span class="part-role">· {roleLabel(at, part.role)}</span>{/if}{#if part.func}<span class="part-func">{part.func}</span>{/if}</span>{/if}{/each}{#if roleColors}<button type="button" class="color-toggle" aria-pressed={colorParts} onclick={() => colorParts = !colorParts}><span class="color-swatch" aria-hidden="true"></span>{t('entry.colorRoles')}</button>{/if}<EditLink field="composition" name={t('field.formation')} /></p>
+      <p class="formation"><span class="label">{t('field.formation')}</span><span class="method">{formationLabel(at, analysis.formation)}</span>{#each analysis.parts.filter(part => part.role || part.func) as part, index (index)}{@const key = partKey(part.part)}{@const tone = roleTone(part.role)}{#if validPartKey(key)}<a class="part part-link" data-role={tone ?? undefined} href={href(`/part/${encodeURIComponent(key)}`)}><span class="part-glyph">{part.part}</span>{#if part.role}<span class="part-role">· {roleLabel(at, part.role)}</span>{/if}{#if part.func}<span class="part-func">{part.func}</span>{/if}</a>{:else}<span class="part" data-role={tone ?? undefined}><span class="part-glyph">{part.part}</span>{#if part.role}<span class="part-role">· {roleLabel(at, part.role)}</span>{/if}{#if part.func}<span class="part-func">{part.func}</span>{/if}</span>{/if}{/each}{#if roleColors}<Switch size="sm" class="color-toggle" checked={colorParts} onchange={value => colorParts = value}><span class="color-swatch" aria-hidden="true"></span><span>{t('entry.colorRoles')}</span></Switch>{/if}<EditLink field="composition" name={t('field.formation')} /></p>
     {:else if analysis}
       <p class="formation"><span class="label">{t('field.formation')}</span><EditLink field="composition" name={t('entry.addFormation')} add /></p>
     {/if}
@@ -580,15 +581,12 @@
   .part-link:hover, .part-link:focus-visible { border-color:var(--role-ink, var(--accent)); color:var(--role-ink, var(--accent)); box-shadow:inset 0 0 0 1px var(--role-ink, var(--accent)) }
   .part-glyph { color:var(--role-ink, var(--ink)); font-weight:600 }
   .part-func { padding:0 6px; border-radius:999px; background:var(--surface); color:var(--role-ink, var(--accent)); font-size:11.5px }
-  .color-toggle { display:inline-flex; align-items:center; gap:5px; min-block-size:26px; padding:1px 9px; border:1px solid var(--line); border-radius:999px; background:var(--surface); color:var(--muted); font-size:12px; cursor:pointer }
-  .color-toggle:hover { border-color:var(--line-strong); color:var(--ink) }
-  .color-toggle[aria-pressed="true"] { border-color:var(--line-strong); background:var(--surface-selected); color:var(--ink) }
   .color-swatch { inline-size:10px; block-size:10px; border-radius:50%; background:linear-gradient(135deg, var(--role-semantic-ink) 50%, var(--role-phonetic-ink) 50%); flex:none }
-  .color-toggle[aria-pressed="false"] .color-swatch { background:var(--muted) }
+  :global(.color-toggle[aria-checked="false"]) .color-swatch { background:var(--muted) }
   @media (forced-colors: active) {
-    .color-toggle[aria-pressed="true"] { border:2px solid Highlight; outline:1px solid Highlight }
+    :global(.color-toggle[aria-checked="true"]) { border:2px solid Highlight; outline:1px solid Highlight }
     .color-swatch { forced-color-adjust:none; border:1px solid CanvasText; background:Canvas }
-    .color-toggle[aria-pressed="true"] .color-swatch { background:Highlight }
+    :global(.color-toggle[aria-checked="true"]) .color-swatch { background:Highlight }
   }
   .description { white-space:pre-wrap; overflow-wrap:anywhere } .badges { gap:6px }
   .chips { display:flex; flex-wrap:wrap; align-items:center; gap:6px } .chip-link { padding:2px 10px; border:1px solid var(--line); border-radius:999px; font-size:13px } .chip-link:hover { border-color:var(--accent); color:var(--accent) } .chips .tag-chip:hover { filter: brightness(0.95) }
