@@ -17,8 +17,9 @@ export function publisherSuggestions(db: D1Database, query: string) {
 
   const statement = db.prepare(`SELECT p.id, p.name,
     (SELECT json_group_array(spelling) FROM publisher_aliases a WHERE a.publisher_id = p.id) AS aliases,
-    (SELECT s.publication_kind FROM sources s WHERE s.publisher_id = p.id AND s.records > 0 AND s.publication_kind IS NOT NULL
-      GROUP BY s.publication_kind ORDER BY count(*) DESC, s.publication_kind LIMIT 1) AS publication_kind
+    (SELECT publication_kind FROM (
+      SELECT s.publication_kind FROM sources s WHERE s.publisher_id = p.id AND s.records > 0 AND s.publication_kind IS NOT NULL LIMIT 100
+    ) GROUP BY publication_kind ORDER BY count(*) DESC, publication_kind LIMIT 1) AS publication_kind
     FROM (${candidates}) m CROSS JOIN publishers p ON p.id = m.id ORDER BY p.lookup LIMIT ${SUGGESTIONS}`)
   return key ? statement.bind(key) : statement
 }

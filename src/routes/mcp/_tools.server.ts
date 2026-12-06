@@ -17,7 +17,7 @@ import { ADD_SIGHTINGS_MAX, BOXES_MAX, MEDIA_MAX, PICTURES_BODY_MAX } from '$lib
 import { REGISTRIES } from '$lib/registries'
 import { RELATION_KINDS } from '$lib/related'
 import { dateOrderWarnings } from '$lib/cites'
-import { CITE_KINDS, CITES_MAX, CLOSENESS, CONTEXTS, datingOriginal, parseContexts, parseSightingTypes, SIGHTING_TYPES, SOURCE_KINDS, STYLES, VIAS_MAX, type CiteKind } from '$lib/scripts'
+import { CITE_KINDS, CITES_MAX, CLOSENESS, CONTEXTS, datingOriginal, parseContexts, parseSightingTypes, PUBLICATION_KINDS, SIGHTING_TYPES, SOURCE_KINDS, STYLES, VIAS_MAX, type CiteKind } from '$lib/scripts'
 import { candidates } from '$lib/server/candidates'
 import { addComment, cleanComment, commentsOf, setCommentHidden } from '$lib/server/comments'
 import { tagList, taxonomy } from '$lib/server/tags'
@@ -352,8 +352,9 @@ function sightingForm(input: Json, allowDraftCites = false) {
   const form = new FormData()
   const put = (name: string, value: string) => { if (value.trim()) form.set(name, value) }
   put('url', link(input.url, 'url'))
-  for (const name of ['place', 'title', 'author', 'publisher', 'report_date', 'container', 'original_date', 'page', 'note']) put(name, text(input[name]))
+  for (const name of ['place', 'title', 'author', 'publisher', 'report_date', 'container', 'volume', 'number', 'original_date', 'page', 'note']) put(name, text(input[name]))
   put('source_kind', choice(input.source_kind, SOURCE_KINDS, 'source_kind'))
+  put('publication_kind', choice(input.publication_kind, PUBLICATION_KINDS, 'publication_kind'))
   put('style', choice(input.style, STYLES, 'style'))
   put('closeness', choice(input.closeness, CLOSENESS, 'closeness'))
   for (const context of items(input.contexts)) form.append('contexts', choice(context, CONTEXTS, 'contexts'))
@@ -368,7 +369,7 @@ function sightingForm(input: Json, allowDraftCites = false) {
   const vias = items(input.vias).map(record)
   if (vias.length > VIAS_MAX) throw new Refusal(`A sighting names up to ${VIAS_MAX} vias.`)
   for (const via of vias) {
-    for (const field of CITATION_FIELDS) form.append(`via_${field}`, field === 'url' ? link(via.url, 'A via url') : field === 'source_kind' ? choice(via.source_kind, SOURCE_KINDS, 'A via source_kind') : text(via[field]))
+    for (const field of CITATION_FIELDS) form.append(`via_${field}`, field === 'url' ? link(via.url, 'A via url') : field === 'source_kind' ? choice(via.source_kind, SOURCE_KINDS, 'A via source_kind') : field === 'publication_kind' ? choice(via.publication_kind, PUBLICATION_KINDS, 'A via publication_kind') : text(via[field]))
     form.append('via_quote', text(via.quote))
   }
   const cites = items(input.cites).map(record)
@@ -389,7 +390,7 @@ function sightingForm(input: Json, allowDraftCites = false) {
     }
     form.append('cite_kind', kind)
     form.append('cite_sighting', target)
-    for (const field of CITATION_FIELDS) form.append(`cite_${field}`, field === 'url' ? link(cite.url, 'A cite url') : field === 'source_kind' ? choice(cite.source_kind, SOURCE_KINDS, 'A cite source_kind') : text(cite[field]))
+    for (const field of CITATION_FIELDS) form.append(`cite_${field}`, field === 'url' ? link(cite.url, 'A cite url') : field === 'source_kind' ? choice(cite.source_kind, SOURCE_KINDS, 'A cite source_kind') : field === 'publication_kind' ? choice(cite.publication_kind, PUBLICATION_KINDS, 'A cite publication_kind') : text(cite[field]))
     form.append('cite_quote', text(cite.quote))
     form.append('cite_note', text(cite.note))
   }
@@ -1163,6 +1164,9 @@ const CITATION = {
   report_date: { type: 'string', description: 'Publication date as written in the source, e.g. 明萬曆34年, 1936, 168 BCE or 2026-11-14. A year with a minus sign counts as BCE: -168 is 168 BCE.' },
   container: { type: 'string', description: 'What the source appeared in: the journal and issue of an article, the site of a page, the group or channel of a chat message.' },
   source_kind: { type: 'string', enum: SOURCE_KINDS, description: 'personal for a personal communication: a letter, a private message, a conversation. Omit for anything published or sent to a group.' },
+  publication_kind: { type: 'string', enum: PUBLICATION_KINDS, description: 'Kind of publication: book, journal, newspaper, website, or other.' },
+  volume: { type: 'string', description: 'Periodical volume.' },
+  number: { type: 'string', description: 'Periodical issue number.' },
 }
 
 const SIGHTING = {
