@@ -79,7 +79,8 @@ WHERE e.hidden_at IS NULL
   )
   AND length(c.value) = 1
   AND unicode(c.value) NOT BETWEEN 0xE000 AND 0xF8FF
-  AND unicode(c.value) NOT BETWEEN 0xF0000 AND 0x10FFFF
+  AND unicode(c.value) NOT BETWEEN 0xF0000 AND 0xFFFFD
+  AND unicode(c.value) NOT BETWEEN 0x100000 AND 0x10FFFD
   AND unicode(c.value) NOT BETWEEN 0x2FF0 AND 0x2FFF
   AND unicode(c.value) <> 0x31EF;
 

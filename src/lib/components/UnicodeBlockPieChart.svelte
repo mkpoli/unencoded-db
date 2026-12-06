@@ -78,7 +78,9 @@
   const formatNum = (value: number) => new Intl.NumberFormat(page.params.locale).format(value)
   const statusLabel = $derived(t(`status.${status}`))
   const sliceSum = $derived(slices.reduce((acc, item) => acc + item.n, 0))
-  const displayTotal = $derived(total || sliceSum)
+  // The donut center and slice shares both use `sliceSum` so percentages always match the displayed total,
+  // even when a record links to multiple blocks or lacks a Unicode code point.
+  const displayTotal = $derived(sliceSum || total)
 
   const segments = $derived.by((): Segment[] => {
     const sum = sliceSum
