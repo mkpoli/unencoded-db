@@ -17,7 +17,7 @@ import { standing } from '$lib/radicals'
 import { decadeOf } from '$lib/dates'
 import { recordCode } from '$lib/code'
 import { readDates, sightingDates } from './date-readings'
-import { type Via, evidenceOrder, addSighting, moveSighting, getSighting, claimedBy, counts, countsStatement, creatorCounts, creatorCountsStatement, createEntry, cursorOf, pageCount, pageCursor, pageOf, PAGES_MAX, PAGED_MAX, entryScriptTags, entryScriptTagsStatement, facetTag, editEntry, editSighting, entryFieldsOf, exportPage, getEntry, history, list, listStatement, mediaVisible, mergeEntry, mergedInto, readBoxes, redactRevision, readEntryFields, readSightingFields, refresh, restoreSighting, revertEntry, SEARCH_WINDOW, searchTotal, TOTAL_READ, totalStatement, wordSize, searchProblem, alsoSearchIds, alsoSearchParts, PART_ALSO_MAX, searchParts, ALSO_MAX, earliestSighting, CHRONICLE_PAGE, chronicleBackStatement, chroniclePlace, chronicleStatement, chronology, decadeCountsStatement, parseSourceCursor, radicalCounts, radicalCountsStatement, shuffleRanges, sourceList, sourcePage, SOURCES_PAGE, setHidden, SightingLimitError, terms, unmergeEntry, searchFound, foundStatement, unicodeBlockCounts, unicodeBlockCountsStatement, type EntryFields, type SightingFields, type StoredImage } from './entries'
+import { type Via, evidenceOrder, addSighting, moveSighting, getSighting, claimedBy, counts, countsStatement, creatorCounts, creatorCountsStatement, createEntry, cursorOf, pageCount, pageCursor, pageOf, PAGES_MAX, PAGED_MAX, entryScriptTags, entryScriptTagsStatement, facetTag, editEntry, editSighting, entryFieldsOf, exportPage, getEntry, history, list, listStatement, mediaVisible, mergeEntry, mergedInto, readBoxes, redactRevision, readEntryFields, readSightingFields, refresh, restoreSighting, revertEntry, SEARCH_WINDOW, searchTotal, TOTAL_READ, totalStatement, wordSize, searchProblem, alsoSearchIds, alsoSearchParts, PART_ALSO_MAX, searchParts, ALSO_MAX, earliestSighting, CHRONICLE_PAGE, chronicleBackStatement, chroniclePlace, chronicleStatement, chronology, decadeCountsStatement, parseSourceCursor, radicalCounts, radicalCountsStatement, shuffleRanges, sourceList, sourcePage, SOURCES_PAGE, setHidden, SightingLimitError, terms, unmergeEntry, searchFound, foundStatement, allUnicodeBlockCounts, allUnicodeBlockCountsStatement, unicodeBlockCounts, unicodeBlockCountsStatement, type EntryFields, type SightingFields, type StoredImage } from './entries'
 import { PAGE, PAGE_SIZES, pageSizeOf } from '$lib/order'
 import { joinAtlas, createPerson, personOf, startSession } from './people'
 import { openTestDb } from './testdb'
@@ -2908,6 +2908,16 @@ test('unicodeBlockCounts tracks status block distributions and filters listings 
   const countsPlan = plan(unicodeBlockCountsStatement(db, 'homograph'))
   expect(countsPlan).toMatch(/SEARCH tag_counts USING PRIMARY KEY/)
   expect(countsPlan).not.toMatch(/SCAN |USE TEMP B-TREE/)
+
+  const allCountsPlan = plan(allUnicodeBlockCountsStatement(db))
+  expect(allCountsPlan).toMatch(/SEARCH tag_counts USING PRIMARY KEY/)
+  expect(allCountsPlan).not.toMatch(/SCAN |USE TEMP B-TREE/)
+  expect(await allUnicodeBlockCounts(db)).toEqual({
+    encoded: [{ block: 'ext-j', n: 1 }],
+    unifiable: [],
+    homograph: [{ block: 'uro', n: 1 }, { block: 'ext-b', n: 1 }],
+    variant: [{ block: 'ext-a', n: 1 }],
+  })
 
   const listPlanText = plan(listStatement(db, { filter: 'homograph', block: 'ext-b' }))
   expect(listPlanText).toMatch(/SEARCH t USING (COVERING )?INDEX entry_tags_by_sightings/)

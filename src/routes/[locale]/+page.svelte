@@ -5,7 +5,6 @@
   import { navigating, page } from '$app/state'
   import Seo from '$lib/components/Seo.svelte'
   import Tile from '$lib/components/Tile.svelte'
-  import UnicodeBlockPieChart from '$lib/components/UnicodeBlockPieChart.svelte'
   import SearchSuggestions from '$lib/components/SearchSuggestions.svelte'
   import { COLLECTIONS, arrangeTags, localized, shownNote, tagDepths, tagParents } from '$lib/tags'
   import { MARKED } from '$lib/registries'
@@ -562,6 +561,12 @@
   <nav class="states" aria-label={t('field.status')}>
     <a class="chip" class:on={!data.filter} aria-current={!data.filter ? 'true' : undefined} href={withFilter('')} onclick={event => chipClick(event, { filter: null, block: null })}>{t('browse.all')} <span class="n">{count('all')}</span></a>
     {#each STATUSES as status}{#if count(`f:${status}`) || data.filter === status}<a class="chip" class:on={data.filter === status} aria-current={data.filter === status ? 'true' : undefined} href={withFilter(status)} onclick={event => chipClick(event, { filter: status, block: null })}>{t(`status.${status}`)} <span class="n">{count(`f:${status}`)}</span></a>{/if}{/each}
+    {#if data.filter && (STATUSES as readonly string[]).includes(data.filter)}
+      {#if data.block}
+        <a class="chip on" href={withBlock(null)} aria-label="{t(`unicodeBlock.${data.block}`)} ×" onclick={event => chipClick(event, { block: null })}>{t(`unicodeBlock.${data.block}`)} <span aria-hidden="true">×</span></a>
+      {/if}
+      <a class="text-link small blocks-link" href={href(`/blocks#${data.filter}`)}>{t('unicodeBlock.title')} →</a>
+    {/if}
   </nav>
   <div class="view">
     <nav class="sort" aria-label={t('browse.sort')}>{#each SORTS as order}<a class="chip" class:on={data.order === order} aria-current={data.order === order ? 'true' : undefined} href={sorted(order)} title={order === 'earliest' || order === 'latest' ? t('browse.order.dated') : undefined} onclick={event => chipClick(event, { order, seed: null })}>{t(`browse.order.${order}`)}</a>{/each}<a class="chip shuffle" class:on={data.order === 'random'} aria-current={data.order === 'random' ? 'true' : undefined} href={sorted('random')} data-sveltekit-preload-data="off" onclick={event => chipClick(event, { order: 'random', seed: null })}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h3c4 0 8 12 12 12h3M17 14l4 4-4 4M3 18h3c1.7 0 3.5-2.3 5-5M14 8c1.5-1.4 2.6-2 4-2h3M17 2l4 4-4 4" /></svg>{t('browse.order.random')}</a></nav>
@@ -578,24 +583,6 @@
       </span>
     {/each}
   </nav>
-  {#if data.blockSlices.length && data.filter}
-    <section class="block-chart-panel stack">
-      <div class="block-chart-head">
-        <h2>{t('unicodeBlock.heading', { status: t(`status.${data.filter}`) })}</h2>
-        {#if data.block}
-          <a class="text-link small" href={withBlock(null)} onclick={event => chipClick(event, { block: null })}>{t('unicodeBlock.allBlocks')}</a>
-        {/if}
-      </div>
-      <UnicodeBlockPieChart
-        status={data.filter}
-        slices={data.blockSlices}
-        total={count(`f:${data.filter}`)}
-        selected={data.block}
-        hrefFor={block => withBlock(block)}
-        onselect={(event, block) => chipClick(event, { block })}
-      />
-    </section>
-  {/if}
   <div class="results stack" aria-busy={filtering || undefined}>
   {#if data.searchError}
     <p class="muted" id="search-error" role="alert">{t(`browse.${data.searchError}`)}</p>
@@ -679,9 +666,7 @@
   .view { display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px }
   .bar { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 16px } .marks { gap:8px }
   .pair { display:inline-flex; flex-wrap:wrap; align-items:center; max-inline-size:100%; border:1px solid var(--line); border-radius:8px } .work { padding-inline:12px 4px; font-size:13px; font-weight:500; white-space:nowrap }
-  .block-chart-panel { gap:12px; padding:16px 20px; border:1px solid var(--line); border-radius:10px; background:var(--surface) }
-  .block-chart-head { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:8px 16px }
-  .block-chart-head h2 { margin:0; font-size:15px; font-weight:600 }
+  .blocks-link { align-self:center; padding-inline:4px; white-space:nowrap }
   .states .n, .marks .n { font-size:12px; color:var(--muted); font-variant-numeric:tabular-nums }
   .pinned { display:flex; align-items:center; justify-content:space-between; gap:8px; min-block-size:max(42px,var(--target-size)); padding:9px 12px; border:1px solid var(--accent); border-radius:7px; background:var(--accent-light); color:var(--accent); font-weight:500 }
   .bar { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 16px }

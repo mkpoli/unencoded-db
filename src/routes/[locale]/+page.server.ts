@@ -1,7 +1,6 @@
 import { taxonomy } from '$lib/server/tags'
 import { error, redirect } from '@sveltejs/kit'
-import { alsoSearch, blockTag, counts, creatorCounts, creatorTag, cursorOf, decadeTag, excludeFacetTags, facetTag, list, listTag, markTags, pageCount, pageCursor, pageOf, radicalTag, searchProblem, searchTotal, unicodeBlockCounts, yearRangeOf } from '$lib/server/entries'
-import { STATUSES, type Status } from '$lib/scripts'
+import { alsoSearch, blockTag, counts, creatorCounts, creatorTag, cursorOf, decadeTag, excludeFacetTags, facetTag, list, listTag, markTags, pageCount, pageCursor, pageOf, radicalTag, searchProblem, searchTotal, yearRangeOf } from '$lib/server/entries'
 import { env } from '$lib/server/guard'
 import { tileGlyphs } from '$lib/server/glyphs'
 import { parseRecordCode, recordCode } from '$lib/code'
@@ -41,7 +40,6 @@ export const load: PageServerLoad = async (event) => {
   }
   const filter = searchParams.get('filter') || null
   const block = searchParams.get('block') || null
-  const statusFilter: Status | null = filter && (STATUSES as readonly string[]).includes(filter) ? filter as Status : null
   // A collection or a tag narrows the list: ?collection=, ?tag= (or legacy ?genre=).
   const genre = searchParams.get('genre'), collection = searchParams.get('collection'), rawTag = searchParams.get('tag')
   const requestedTag = (rawTag ?? genre)?.normalize('NFC') ?? null
@@ -81,11 +79,10 @@ export const load: PageServerLoad = async (event) => {
   const coded = placed === null && number === 1 ? parseRecordCode(query) : null
   // A merged record opens the one it was merged into, and neither may be hidden.
   const creator = creatorTag(requestedCreator)?.slice(2) ?? null
-  const [{ tags, groups }, creators, totals, blockSlices, named] = await Promise.all([
+  const [{ tags, groups }, creators, totals, named] = await Promise.all([
     taxonomy(db),
     creatorCounts(db),
     counts(db),
-    statusFilter ? unicodeBlockCounts(db, statusFilter) : Promise.resolve([]),
     coded ? db.prepare('SELECT COALESCE(m.id, e.id) AS id FROM entries e LEFT JOIN entries m ON m.id = e.merged_into WHERE e.id = ? AND e.hidden_at IS NULL AND (e.merged_into IS NULL OR m.hidden_at IS NULL)').bind(coded).first<{ id: number }>() : null,
   ])
   const tag = requestedTag ? (tags.find(item => item.name === requestedTag || item.label === requestedTag || item.aliases.includes(requestedTag))?.name ?? requestedTag) : null
@@ -128,5 +125,5 @@ export const load: PageServerLoad = async (event) => {
   const after = start ?? placed
   if (!page && !searchError) error(404)
   const glyphs = await tileGlyphs(event.platform, event.url.origin, page?.tiles ?? [], event.locals.glyphStyle)
-  return { ...(page ?? { tiles: [], next: null, partial: false, read: 0 }), counts: totals, blockSlices, tags, groups, total, pages, per, records: counted?.records ?? null, recordsFloor: counted?.floor ?? false, number, glyphs, filter, block, collection, tag, excludeTags, creator, creators, radical: radical?.normalize('NFC') ?? null, decade, yearFrom, yearTo, within, without, query, also, searchError, order, seed, continued: after !== null && query.length > 0 }
+  return { ...(page ?? { tiles: [], next: null, partial: false, read: 0 }), counts: totals, tags, groups, total, pages, per, records: counted?.records ?? null, recordsFloor: counted?.floor ?? false, number, glyphs, filter, block, collection, tag, excludeTags, creator, creators, radical: radical?.normalize('NFC') ?? null, decade, yearFrom, yearTo, within, without, query, also, searchError, order, seed, continued: after !== null && query.length > 0 }
 }

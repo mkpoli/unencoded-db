@@ -2607,6 +2607,22 @@ export async function unicodeBlockCounts(db: D1Database, status: Status): Promis
   )
 }
 
+// All statuses' Unicode block distributions in one primary-key range scan of `tag_counts` (at most 4 * 14 rows).
+export const allUnicodeBlockCountsStatement = (db: D1Database) =>
+  db.prepare(`SELECT tag, n FROM tag_counts WHERE tag >= 'u:' AND tag < 'u;' AND n > 0`)
+export async function allUnicodeBlockCounts(db: D1Database): Promise<Record<Status, UnicodeBlockSlice[]>> {
+  const { results } = await allUnicodeBlockCountsStatement(db).all<{ tag: string; n: number }>()
+  const grouped: Record<Status, UnicodeBlockSlice[]> = { encoded: [], unifiable: [], homograph: [], variant: [] }
+  for (const row of results) {
+    const [, status, block] = row.tag.split(':')
+    if ((STATUSES as readonly string[]).includes(status) && isUnicodeBlock(block)) {
+      grouped[status as Status].push({ block, n: row.n })
+    }
+  }
+  for (const status of STATUSES) grouped[status] = sortUnicodeBlockSlices(grouped[status])
+  return grouped
+}
+
 // The records each radical path holds, for the paths that can stand as a radical: a Kangxi radical in
 // use, any path with enough records and any path a record states. `under` keeps the read to one radical
 // and its branches. The paths with enough records are one range of `tag_counts_branches`, the stated
