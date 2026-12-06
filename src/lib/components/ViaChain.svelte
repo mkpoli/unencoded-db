@@ -13,7 +13,11 @@
   type Via = StoredVia & { id?: number }
   // `archives` are the copies web archives keep of each linked source, by source.
   let { vias, label = true, dates, archives, pictures = false, witnesses }: { vias: readonly Via[]; label?: boolean; dates?: Map<string, DateReading | null>; archives?: ReadonlyMap<number, readonly string[]>; pictures?: boolean; witnesses?: ReadonlyMap<number, number> } = $props()
-  const meta = (via: Via, fields: readonly NameField[]) => sourceByline(via, fields, t, ['author', 'container', 'source_kind', 'publisher'])
+  const meta = (via: Via, fields: readonly NameField[]) => [
+    sourceByline(via, fields, t, ['author', 'container', 'source_kind', 'publisher']),
+    via.volume && `${t('field.volume')} ${via.volume}`,
+    via.number && `${t('field.number')} ${via.number}`,
+  ].filter(Boolean).join(' · ')
   // As large as fits, so the frame is never wider than the picture; a long screenshot is shown by its top.
   // Many pictures are shown smaller, so a long message does not push the rest of the record away.
   const shown = ({ image_w, image_h }: ViaPicture, count: number) => {

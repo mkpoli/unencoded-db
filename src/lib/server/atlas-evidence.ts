@@ -514,6 +514,9 @@ export function mapCropToSighting(crop: AtlasCropDetail, atlasOrigin = DEFAULT_A
       report_date: null,
       container,
       source_kind: null,
+      publication_kind: null,
+      volume: null,
+      number: null,
       quote: null,
     })
   }
@@ -527,6 +530,9 @@ export function mapCropToSighting(crop: AtlasCropDetail, atlasOrigin = DEFAULT_A
     report_date: null,
     container: 'Glyph Atlas',
     source_kind: null,
+    publication_kind: 'website',
+    volume: null,
+    number: null,
     quote: null,
   })
 
@@ -545,6 +551,9 @@ export function mapCropToSighting(crop: AtlasCropDetail, atlasOrigin = DEFAULT_A
     report_date: null,
     container: null,
     source_kind: null,
+    publication_kind: null,
+    volume: null,
+    number: null,
     vias: vias.slice(0, VIAS_MAX),
     original_date: originalDate,
     page: pageNum,

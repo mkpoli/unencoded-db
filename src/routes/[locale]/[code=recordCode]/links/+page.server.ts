@@ -70,6 +70,9 @@ export const actions: Actions = {
             report_date: cite.report_date,
             container: cite.container,
             source_kind: cite.source_kind,
+            publication_kind: cite.publication_kind,
+            volume: cite.volume,
+            number: cite.number,
             quote: cite.quote,
             note: cite.note,
           })
@@ -98,7 +101,7 @@ export const actions: Actions = {
         const prev = existingByTarget.get(targetId)
         const baseCitation = prev
           ? Object.fromEntries(CITATION_FIELDS.map(field => [field, prev[field]])) as Pick<Cite, (typeof CITATION_FIELDS)[number]>
-          : { url: null, title: null, author: null, publisher: null, report_date: null, container: null, source_kind: null }
+          : { url: null, title: null, author: null, publisher: null, report_date: null, container: null, source_kind: null, publication_kind: null, volume: null, number: null }
         return {
           kind,
           sighting: targetId,

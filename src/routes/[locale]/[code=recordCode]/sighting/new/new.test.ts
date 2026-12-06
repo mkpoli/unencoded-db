@@ -50,8 +50,8 @@ test('starts from a visible sighting of another record', async () => {
   expect(seeded.seed.entry).toBe(2)
   expect(seeded.seed.values).toEqual({
     url: 'https://example.test/book', title: 'Book', author: null, publisher: null, report_date: null,
-    container: null, source_kind: null, place: 'Page 12', original_date: '1617', page: '12',
-    vias: [{ url: 'https://example.test/post', title: 'Post', author: null, publisher: null, report_date: null, container: null, source_kind: null, quote: null }],
+    container: null, source_kind: null, publication_kind: 'website', volume: null, number: null, place: 'Page 12', original_date: '1617', page: '12',
+    vias: [{ url: 'https://example.test/post', title: 'Post', author: null, publisher: null, report_date: null, container: null, source_kind: null, publication_kind: 'website', volume: null, number: null, quote: null }],
   })
   expect(seeded.seed.pictures).toHaveLength(1)
   expect((await load(event(undefined, '2', '?sighting=2')) as any).seed).toBeNull()

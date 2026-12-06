@@ -379,6 +379,9 @@ export function mapOrtSourceToSighting(record: OrtRecord, source: OrtEvidenceSou
     report_date: null,
     container: WS_LABELS[record.ws],
     source_kind: null,
+    publication_kind: 'website',
+    volume: null,
+    number: null,
     quote: null,
   }].slice(0, VIAS_MAX)
 
@@ -405,6 +408,9 @@ export function mapOrtSourceToSighting(record: OrtRecord, source: OrtEvidenceSou
     report_date: source.reportDate,
     container: null,
     source_kind: null,
+    publication_kind: null,
+    volume: null,
+    number: null,
     vias,
     original_date: null,
     page: source.page,

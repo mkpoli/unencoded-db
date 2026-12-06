@@ -1,6 +1,6 @@
 import { quotations } from '../quotations'
 import { readDates, sightingDates } from './date-readings'
-import { CITES_MAX, isCiteKind, STYLES, VIAS_MAX, closenessOf, isStoredContexts, isStoredSightingTypes, sourceKind } from '$lib/scripts'
+import { CITES_MAX, isCiteKind, STYLES, VIAS_MAX, closenessOf, isStoredContexts, isStoredSightingTypes, publicationKind, sourceKind } from '$lib/scripts'
 import { historyFeed, type FeedCursor, type FeedScope } from './entries'
 import { CITATION_FIELDS, entryFieldsOf, SIGHTING_FIELDS, VIA_INPUTS, VIA_IMAGE_FIELDS, tidyCites, tidyVias, type Cite, type EntryFields, type SightingFields, type Via, type ViaPicture } from './entries'
 
@@ -18,7 +18,11 @@ function parseVias(raw: unknown): Via[] | null {
     if (!item || typeof item !== 'object' || Array.isArray(item)) return null
     if (item.container === undefined) item.container = null
     if (item.source_kind === undefined) item.source_kind = null
+    if (item.publication_kind === undefined) item.publication_kind = null
+    if (item.volume === undefined) item.volume = null
+    if (item.number === undefined) item.number = null
     if (item.source_kind !== sourceKind(item.source_kind)) return null
+    if (item.publication_kind !== publicationKind(item.publication_kind)) return null
     for (const field of CITATION_FIELDS) if (typeof item[field] !== 'string' && item[field] !== null) return null
     if (typeof item.quote !== 'string' && item.quote !== null && item.quote !== undefined) return null
     if (item.url !== null && !/^https?:\/\//i.test(item.url)) return null
@@ -38,7 +42,11 @@ function parseCites(raw: unknown): Cite[] | null {
     if (item.sighting !== null && item.sighting !== undefined && (!Number.isSafeInteger(item.sighting) || item.sighting < 1)) return null
     if (item.container === undefined) item.container = null
     if (item.source_kind === undefined) item.source_kind = null
+    if (item.publication_kind === undefined) item.publication_kind = null
+    if (item.volume === undefined) item.volume = null
+    if (item.number === undefined) item.number = null
     if (item.source_kind !== sourceKind(item.source_kind)) return null
+    if (item.publication_kind !== publicationKind(item.publication_kind)) return null
     for (const field of CITATION_FIELDS) if (typeof item[field] !== 'string' && item[field] !== null) return null
     if (typeof item.quote !== 'string' && item.quote !== null && item.quote !== undefined) return null
     if (typeof item.note !== 'string' && item.note !== null && item.note !== undefined) return null
@@ -63,6 +71,9 @@ export function sightingSnapshot(raw: string): SightingFields | null {
     if (!('quotes' in value)) value.quotes = null
     if (!('container' in value)) value.container = null
     if (!('source_kind' in value)) value.source_kind = null
+    if (!('publication_kind' in value)) value.publication_kind = null
+    if (!('volume' in value)) value.volume = null
+    if (!('number' in value)) value.number = null
     if (!('closeness' in value)) value.closeness = null
     if (!('location' in value)) value.location = null
     if (!('lat' in value)) value.lat = null
@@ -75,6 +86,7 @@ export function sightingSnapshot(raw: string): SightingFields | null {
     if ((value.lat === null) !== (value.lng === null)) return null
     if (value.lat !== null && (value.lat < -90 || value.lat > 90 || value.lng < -180 || value.lng > 180)) return null
     if (value.source_kind !== sourceKind(value.source_kind)) return null
+    if (value.publication_kind !== publicationKind(value.publication_kind)) return null
     if (value.closeness !== closenessOf(value.closeness)) return null
     quotations(value.quotes)
     if (!isStoredContexts(value.contexts)) return null

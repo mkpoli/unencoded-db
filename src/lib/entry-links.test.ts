@@ -16,7 +16,7 @@ const sighting = (id: number, overrides: Partial<Sighting> = {}): Sighting => ({
   publisher: null,
   report_date: null,
   container: null,
-  source_kind: null,
+  source_kind: null, publication_kind: null, volume: null, number: null,
   original_date: null,
   page: null,
   contexts: null,
@@ -56,7 +56,7 @@ test('detectBatchCycles distinguishes DAGs from self-loops, 2-cycles, and longer
 })
 
 test('applyDraftToSightings updates live Stemma preview while preserving unseen stubs', () => {
-  const s1 = sighting(1, { title: '字彙補', report_date: '1666', cites: [{ kind: 'quotes', sighting: null, url: null, title: '龍龕手鑑', author: null, publisher: null, report_date: '997', container: null, source_kind: null, quote: '見《龍龕》', note: null, source_id: 99, status: 'unseen', target: null }] })
+  const s1 = sighting(1, { title: '字彙補', report_date: '1666', cites: [{ kind: 'quotes', sighting: null, url: null, title: '龍龕手鑑', author: null, publisher: null, report_date: '997', container: null, source_kind: null, publication_kind: null, volume: null, number: null, quote: '見《龍龕》', note: null, source_id: 99, status: 'unseen', target: null }] })
   const s2 = sighting(2, { title: '康熙字典', report_date: '1716' })
   const s3 = sighting(3, { title: '漢語大字典', report_date: '1990' })
   const draft = initialLinkDraft([s1, s2, s3])

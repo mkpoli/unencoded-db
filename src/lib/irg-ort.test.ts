@@ -69,7 +69,7 @@ test('parseOrtPage and mapOrtSourceToSighting handle WS2021 GZ payloads and stri
     publisher: 'IRG Online Review Tool',
     report_date: null,
     container: 'IRG Working Set 2021',
-    source_kind: null,
+    source_kind: null, publication_kind: 'website', volume: null, number: null,
     quote: null,
   }])
   expect(sighting.note).toContain('IRG source: ws2021 GZ-0381601')

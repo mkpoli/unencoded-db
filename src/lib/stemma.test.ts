@@ -14,7 +14,7 @@ function fakeSighting(overrides: Partial<Sighting> & { id: number; entry_id: num
     publisher: null,
     report_date: null,
     container: null,
-    source_kind: null,
+    source_kind: null, publication_kind: null, volume: null, number: null,
     vias: [],
     cites: [],
     cited_by: [],
@@ -46,7 +46,7 @@ test('layoutStemma orders chains left-to-right, bundles witness editions, bows s
     id: 1, entry_id: 1, title: '字彙補', report_date: '1666',
     cites: [{
       kind: 'quotes', sighting: null, source_id: 99, status: 'unseen', target: null,
-      url: null, title: '龍龕手鑑', author: null, publisher: null, report_date: '997', container: null, source_kind: null, quote: null, note: null,
+      url: null, title: '龍龕手鑑', author: null, publisher: null, report_date: '997', container: null, source_kind: null, publication_kind: null, volume: null, number: null, quote: null, note: null,
     }],
     cited_by: [
       { position: 0, kind: 'quotes', sighting_id: 2, entry_id: 1, title: '康熙字典', place: 'p.1', author: null, report_date: '1716', original_date: null, thumb_key: null, quote: null, note: null },
@@ -58,7 +58,7 @@ test('layoutStemma orders chains left-to-right, bundles witness editions, bows s
     cites: [{
       kind: 'quotes', sighting: 1, source_id: null, status: 'witness',
       target: { id: 1, entry_id: 1, title: '字彙補', place: 'p.1', author: null, report_date: '1666', original_date: null, thumb_key: null },
-      url: null, title: null, author: null, publisher: null, report_date: null, container: null, source_kind: null, quote: null, note: null,
+      url: null, title: null, author: null, publisher: null, report_date: null, container: null, source_kind: null, publication_kind: null, volume: null, number: null, quote: null, note: null,
     }],
     cited_by: [
       { position: 0, kind: 'edition', sighting_id: 3, entry_id: 1, title: '道光重訂康熙字典', place: 'p.2', author: null, report_date: '1827', original_date: null, thumb_key: null, quote: null, note: null },
@@ -70,7 +70,7 @@ test('layoutStemma orders chains left-to-right, bundles witness editions, bows s
     cites: [{
       kind: 'edition', sighting: 2, source_id: null, status: 'witness',
       target: { id: 2, entry_id: 1, title: '康熙字典', place: 'p.1', author: null, report_date: '1716', original_date: null, thumb_key: null },
-      url: null, title: null, author: null, publisher: null, report_date: null, container: null, source_kind: null, quote: null, note: null,
+      url: null, title: null, author: null, publisher: null, report_date: null, container: null, source_kind: null, publication_kind: null, volume: null, number: null, quote: null, note: null,
     }],
   })
   const s4 = fakeSighting({
@@ -79,18 +79,18 @@ test('layoutStemma orders chains left-to-right, bundles witness editions, bows s
       {
         kind: 'derived', sighting: 2, source_id: null, status: 'witness',
         target: { id: 2, entry_id: 1, title: '康熙字典', place: 'p.1', author: null, report_date: '1716', original_date: null, thumb_key: null },
-        url: null, title: null, author: null, publisher: null, report_date: null, container: null, source_kind: null, quote: null, note: 're-cut',
+        url: null, title: null, author: null, publisher: null, report_date: null, container: null, source_kind: null, publication_kind: null, volume: null, number: null, quote: null, note: 're-cut',
       },
       // Skip-column edge from s1 (col 1) directly to s4 (col 3), plus parallel edge kind!
       {
         kind: 'quotes', sighting: 1, source_id: null, status: 'witness',
         target: { id: 1, entry_id: 1, title: '字彙補', place: 'p.1', author: null, report_date: '1666', original_date: null, thumb_key: null },
-        url: null, title: null, author: null, publisher: null, report_date: null, container: null, source_kind: null, quote: null, note: null,
+        url: null, title: null, author: null, publisher: null, report_date: null, container: null, source_kind: null, publication_kind: null, volume: null, number: null, quote: null, note: null,
       },
       {
         kind: 'quotes', sighting: 2, source_id: null, status: 'witness',
         target: { id: 2, entry_id: 1, title: '康熙字典', place: 'p.1', author: null, report_date: '1716', original_date: null, thumb_key: null },
-        url: null, title: null, author: null, publisher: null, report_date: null, container: null, source_kind: null, quote: null, note: null,
+        url: null, title: null, author: null, publisher: null, report_date: null, container: null, source_kind: null, publication_kind: null, volume: null, number: null, quote: null, note: null,
       },
     ],
   })

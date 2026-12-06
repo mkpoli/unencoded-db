@@ -7,7 +7,7 @@ import { editSourceArchive, sourceArchiveChanges, sourceArchives } from './sourc
 import { openTestDb } from './testdb'
 
 const entry: EntryFields = { description: null, radical: null, strokes: null, claims: [] }
-const seen = (over: Partial<SightingFields> = {}): SightingFields => ({ place: '甲', url: null, title: null, author: null, publisher: null, report_date: null, container: null, source_kind: null, vias: [], closeness: null, original_date: null, page: null, contexts: null, style: null, types: null, quotes: null, note: null, ...over })
+const seen = (over: Partial<SightingFields> = {}): SightingFields => ({ place: '甲', url: null, title: null, author: null, publisher: null, report_date: null, container: null, source_kind: null, publication_kind: null, volume: null, number: null, vias: [], closeness: null, original_date: null, page: null, contexts: null, style: null, types: null, quotes: null, note: null, ...over })
 const snapshot = (url: string) => `https://web.archive.org/web/20260501120000/${url}`
 // Answers the availability check with a snapshot of the asked address, and counts the calls.
 const available = () => {
@@ -153,7 +153,7 @@ describe('archived copies of cited sources', () => {
 
   test('a newly cited page and its via are copied under the maintenance account', async () => {
     const work = 'https://example.org/book/1', post = 'https://example.org/post/2'
-    const sighting = seen({ title: '乙', url: work, vias: [{ url: post, title: null, author: '丙', publisher: null, report_date: null, container: null, source_kind: null, quote: null }] })
+    const sighting = seen({ title: '乙', url: work, vias: [{ url: post, title: null, author: '丙', publisher: null, report_date: null, container: null, source_kind: null, publication_kind: null, volume: null, number: null, quote: null }] })
     await createEntry(db, entry, sighting, [], who)
     const { asked, fetch } = available(), tasks: Promise<unknown>[] = []
     archiveCited(event(tasks), [sighting], fetch)

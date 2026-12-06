@@ -127,7 +127,7 @@ describe('the sightings of a form', () => {
 
 describe('the pictures of the go-betweens of a form', () => {
   const stored = (key: string): ViaPicture => ({ image_key: key, image_type: 'image/png', image_w: 20, image_h: 20, thumb_key: key })
-  const via = (author: string, pictures: ViaPicture[]) => ({ url: null, title: null, author, publisher: null, report_date: null, container: null, source_kind: null, quote: null, pictures })
+  const via = (author: string, pictures: ViaPicture[]) => ({ url: null, title: null, author, publisher: null, report_date: null, container: null, source_kind: null, publication_kind: null, volume: null, number: null, quote: null, pictures })
   const row = (form: FormData, author: string, keep: string[] = [], files: File[] = []) => {
     for (const [name, value] of [['via_url', ''], ['via_title', ''], ['via_author', author], ['via_container', ''], ['via_publisher', ''], ['via_source_kind', ''], ['via_report_date', ''], ['via_quote', '']]) form.append(name, value)
     for (const key of keep) form.append('via_keep', key)

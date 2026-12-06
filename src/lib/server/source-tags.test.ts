@@ -21,7 +21,7 @@ const seen = (over: Partial<SightingFields> = {}): SightingFields => ({
   publisher: null,
   report_date: null,
   container: null,
-  source_kind: null,
+  source_kind: null, publication_kind: null, volume: null, number: null,
   vias: [],
   original_date: null,
   page: null,
@@ -96,7 +96,7 @@ describe('source tag hints', () => {
     const hiddenSightingId = (raw.query('SELECT id FROM sightings WHERE entry_id = ?').get(hiddenSightingEntry) as { id: number }).id
     await setHidden(db, { entry: hiddenSightingEntry, sighting: hiddenSightingId }, true, who, null)
     // A via-only sighting does not join through sightings.source_id.
-    await createEntry(db, fields(['music']), seen({ place: 'Elsewhere', vias: [{ url: null, title: '集韻', author: null, publisher: null, report_date: null, container: null, source_kind: null, quote: null, quote_locator: null } as never] }), [], who)
+    await createEntry(db, fields(['music']), seen({ place: 'Elsewhere', vias: [{ url: null, title: '集韻', author: null, publisher: null, report_date: null, container: null, source_kind: null, publication_kind: null, volume: null, number: null, quote: null, quote_locator: null } as never] }), [], who)
 
     const sourceId = sourceIdOf(e1)
     // Visible live records with sightings.source_id = sourceId: e1 (nom), e2 (hakka), e3 (wu).
