@@ -446,3 +446,44 @@ test('located sightings appear on /map while unlocated records stay off', async 
   expect(mapped.items).toHaveLength(1)
   expect(mapped.items[0]).toMatchObject({ location: '汕頭', lat: 23.3541, lng: 116.682, tile: { id: 1 } })
 })
+
+test('browse returns Unicode block slices for status filters and narrows by ?block=', async () => {
+  const { db } = openTestDb()
+  const submit = (related: string) => {
+    const form = new FormData()
+    form.set('place', 'Book')
+    form.set('url', 'https://example.test/book')
+    form.set('related_characters_present', '1')
+    form.set('related_character', related)
+    form.set('related_relationship', 'homograph')
+    form.set('related_difference', '')
+    form.set('related_evidence', '')
+    return createActions.default({
+      request: { formData: async () => form }, url: new URL('https://example.test/en'),
+      params: { locale: 'en' }, locals: {}, platform: { env: { DB: db, MEDIA: {} } },
+      cookies: { set() {} }, getClientAddress: () => '127.0.0.1',
+    } as any)
+  }
+  await expect(submit('一')).rejects.toMatchObject({ status: 303 })
+  await expect(submit('𠀀')).rejects.toMatchObject({ status: 303 })
+  await expect(submit('𠀁')).rejects.toMatchObject({ status: 303 })
+
+  const load = (query: string) => browseLoad({ url: new URL(`https://example.test/en${query}`), locals: { glyphStyle: 'sans' }, platform: { env: { DB: db } } } as any) as Promise<any>
+  const unfiltered = await load('')
+  expect(unfiltered.blockSlices).toEqual([])
+
+  const homographs = await load('?filter=homograph')
+  expect(homographs.blockSlices).toEqual([
+    { block: 'ext-b', n: 2 },
+    { block: 'uro', n: 1 },
+  ])
+  expect(homographs.tiles).toHaveLength(3)
+
+  const extB = await load('?filter=homograph&block=ext-b')
+  expect(extB.block).toBe('ext-b')
+  expect(extB.tiles.map((t: { id: number }) => t.id).sort()).toEqual([2, 3])
+
+  await expect(load('?block=uro')).rejects.toMatchObject({ status: 404 })
+  await expect(load('?filter=image&block=uro')).rejects.toMatchObject({ status: 404 })
+  await expect(load('?filter=homograph&block=bogus')).rejects.toMatchObject({ status: 404 })
+})

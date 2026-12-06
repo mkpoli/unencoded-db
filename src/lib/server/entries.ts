@@ -15,6 +15,7 @@ import { cleanIds, codePoints, encodedCharacter } from '$lib/ids'
 import { isDescription } from 'ids-input'
 import { referenceComplete } from '$lib/readiness'
 import { statusOf } from '$lib/status'
+import { isUnicodeBlock, sortUnicodeBlockSlices, statusUnicodeBlocks, type UnicodeBlockId, type UnicodeBlockSlice } from '$lib/unicode-blocks'
 import { compositionOf, creatorKey, encodingsOf, joinClaims, mapSightings, moveClaims, newClaim, parseClaims, partClaims, primaryIdsOf, primaryLayoutOf, readClaims, relationsTo, restoreClaims, validCreator, valuesOf, type Brought, type Claim, type ClaimError } from '$lib/claims'
 import { partRoleRowsOf, type PartRole } from '$lib/composition'
 import { layoutText } from '$lib/layout'
@@ -407,7 +408,9 @@ export function facetTags(entry: Pick<Entry, 'status' | 'ids' | 'cover_key' | 'r
   const filed = [...pathsOf(filing?.path ?? []).map(path => `b:${path}`), ...(filing?.stated ? [`b!${filing.stated}`] : [])]
   // A record with a year is listed under its decade.
   const decade = entry.first_year === null ? [] : [`y:${decadeOf(Number(entry.first_year))}`]
-  return ['all', ...filters, ...own, ...marks, ...filed, ...decade]
+  // Status records with encoded Unicode targets are listed under their Unicode block(s) for distribution charts and filtering.
+  const blocks = statusUnicodeBlocks(entry.status, claims).map(block => `u:${entry.status}:${block}`)
+  return ['all', ...filters, ...own, ...marks, ...filed, ...decade, ...blocks]
 }
 
 const WORD_KINDS = ['ids', 'reading', 'meaning', 'encoding', 'document', 'relation', 'ivd', 'tag', 'creator']
@@ -2058,7 +2061,7 @@ export async function mediaVisible(db: D1Database, key: string) {
     UNION ALL SELECT 1 FROM sighting_via_media x INDEXED BY sighting_via_media_by_image ${live} AND x.image_key = ?1 UNION ALL SELECT 1 FROM sighting_via_media x INDEXED BY sighting_via_media_by_thumb ${live} AND x.thumb_key = ?1 LIMIT 1`).bind(key).first())
 }
 
-export type Listing = { filter?: string | null; facet?: string | null; excludeTags?: readonly string[]; creator?: string | null; radical?: string | null; decade?: string | null; yearFrom?: number | null; yearTo?: number | null; within?: readonly string[]; without?: readonly string[]; query?: string | null; also?: readonly string[]; order?: Order; seed?: number | null; after?: string | null; limit?: number }
+export type Listing = { filter?: string | null; block?: string | null; facet?: string | null; excludeTags?: readonly string[]; creator?: string | null; radical?: string | null; decade?: string | null; yearFrom?: number | null; yearTo?: number | null; within?: readonly string[]; without?: readonly string[]; query?: string | null; also?: readonly string[]; order?: Order; seed?: number | null; after?: string | null; limit?: number }
 // The candidates one read of a search tests: more than the largest page, so one read can fill a page.
 export const SEARCH_WINDOW = 288
 
@@ -2067,6 +2070,13 @@ export function listTag(filter?: string | null) {
   const f = !filter ? null : (STATUSES as readonly string[]).includes(filter) ? `f:${filter}` : (NEEDS as readonly string[]).includes(filter as Need) ? `n:${filter}` : undefined
   if (f === undefined) return null
   return f ?? 'all'
+}
+
+// A Unicode block under a status filter (`u:<status>:<block>`), null when unset, or undefined when invalid.
+export function blockTag(filter?: string | null, block?: string | null) {
+  if (!block) return null
+  if (!filter || !(STATUSES as readonly string[]).includes(filter) || !isUnicodeBlock(block)) return undefined
+  return `u:${filter}:${block}`
 }
 
 // A collection (`c:`) or a tag (`t:`), as the key it is listed under.
@@ -2195,15 +2205,16 @@ export function yearRangeOf(from?: number | null, to?: number | null) {
 
 // The keys every row of a listing holds and the words it is searched for. Each word is the rows any of which
 // holds it; `spelt` are the other spellings of a query of parts, each the rows of its parts. Null names a listing that is not one.
-function listPlan({ filter, facet, excludeTags, creator, radical, decade, yearFrom, yearTo, within, without, query, also }: Listing) {
-  const base = listTag(filter), own = facetTag(facet), exclude = excludeFacetTags(excludeTags), years = yearRangeOf(yearFrom, yearTo), maker = creatorTag(creator), filed = radicalTag(radical), period = decadeTag(decade), marks = markTags(within, without)
-  if (!base || own === undefined || !exclude || !years || maker === undefined || filed === undefined || period === undefined || !marks) return null
+function listPlan({ filter, block, facet, excludeTags, creator, radical, decade, yearFrom, yearTo, within, without, query, also }: Listing) {
+  const base = listTag(filter), unicodeBlock = blockTag(filter, block), own = facetTag(facet), exclude = excludeFacetTags(excludeTags), years = yearRangeOf(yearFrom, yearTo), maker = creatorTag(creator), filed = radicalTag(radical), period = decadeTag(decade), marks = markTags(within, without)
+  if (!base || unicodeBlock === undefined || own === undefined || !exclude || !years || maker === undefined || filed === undefined || period === undefined || !marks) return null
   if (searchProblem(query ?? '')) return null
   const { structures, words } = readQuery(query ?? '')
   // A whole description is found under its other spellings too, each one structure of its own.
   const others = alsoSearchIds(query ?? '', also).flatMap(ids => { const keys = structurePattern(ids); return keys?.length === 1 ? keys : [] })
   const held = structures.flatMap(keys => keys.map(key => [...new Set([key, ...(keys.length === 1 ? others : [])])].map(row => `p:${row}`)))
-  const keys = [...(own ? [own] : []), ...(maker ? [maker] : []), ...(filed ? [filed] : []), ...(period ? [period] : []), ...marks, ...(base !== 'all' ? [base] : [])]
+  const baseKey = unicodeBlock ?? (base !== 'all' ? base : null)
+  const keys = [...(own ? [own] : []), ...(maker ? [maker] : []), ...(filed ? [filed] : []), ...(period ? [period] : []), ...marks, ...(baseKey ? [baseKey] : [])]
   // A spelling that is one character, the one the parts make, is found wherever a record names it: as a
   // part, a related character, a code, or a word of its notes and sources.
   const spelt = alsoSearchParts(query ?? '', also).map(run => [...run]).map(run => run.map(part => run.length === 1 ? [`w:${part}`, ...partRows(part)] : partRows(part)))
@@ -2577,10 +2588,23 @@ export async function locatedRecords(db: D1Database) {
 
 // The counts a page shows beside its filters. Tags are counted too, and read where they are listed. The
 // radical paths (`b!`, `b:`) are stepped over by key, so the read does not grow with them.
-export const countsStatement = (db: D1Database) => db.prepare(`SELECT tag, n FROM tag_counts WHERE (tag < 'b!' OR tag >= 'b;') AND n > 0 AND tag NOT LIKE '%|%' AND tag NOT LIKE 't:%' AND tag NOT LIKE 'm:%'`)
+export const countsStatement = (db: D1Database) => db.prepare(`SELECT tag, n FROM tag_counts WHERE (tag < 'b!' OR tag >= 'b;') AND n > 0 AND tag NOT LIKE '%|%' AND tag NOT LIKE 't:%' AND tag NOT LIKE 'm:%' AND tag NOT LIKE 'u:%'`)
 export async function counts(db: D1Database) {
   const { results } = await countsStatement(db).all<{ tag: string; n: number }>()
   return Object.fromEntries(results.map(row => [row.tag, row.n])) as Record<string, number>
+}
+
+// Per-status Unicode block distribution (`u:<status>:<block>`), read as one small primary-key range of `tag_counts`.
+export const unicodeBlockCountsStatement = (db: D1Database, status: Status) =>
+  db.prepare(`SELECT substr(tag, ?) AS block, n FROM tag_counts WHERE tag >= ? AND tag < ? AND n > 0`)
+    .bind(`u:${status}:`.length + 1, `u:${status}:`, `u:${status};`)
+export async function unicodeBlockCounts(db: D1Database, status: Status): Promise<UnicodeBlockSlice[]> {
+  const { results } = await unicodeBlockCountsStatement(db, status).all<{ block: string; n: number }>()
+  return sortUnicodeBlockSlices(
+    results
+      .filter((row): row is { block: UnicodeBlockId; n: number } => isUnicodeBlock(row.block))
+      .map(row => ({ block: row.block, n: row.n })),
+  )
 }
 
 // The records each radical path holds, for the paths that can stand as a radical: a Kangxi radical in

@@ -1,12 +1,14 @@
 import { isLocale } from './i18n'
 import { ORDER, PAGE, orderOf, pageSizeOf, seedOf, type Order } from './order'
-import { NEEDS } from './scripts'
+import { NEEDS, STATUSES } from './scripts'
+import { isUnicodeBlock } from './unicode-blocks'
 import { cleanExcludeTags, parseYearBound } from './browse-prefs'
 
 export interface BrowseState {
   query?: string | null
   also?: readonly string[]
   filter?: string | null
+  block?: string | null
   collection?: string | null
   tag?: string | null
   excludeTags?: readonly string[]
@@ -50,6 +52,8 @@ export function browseSearchParams(state: BrowseState): URLSearchParams {
   }
   const filter = state.filter?.trim() ?? ''
   if (filter) params.set('filter', filter)
+  const block = state.block?.trim() ?? ''
+  if (block && (STATUSES as readonly string[]).includes(filter) && isUnicodeBlock(block)) params.set('block', block)
   const collection = state.collection?.trim() ?? ''
   const tag = state.tag?.trim() ?? ''
   if (collection) params.set('collection', collection)
@@ -109,6 +113,7 @@ export function cleanBrowseSearch(search: string | URLSearchParams): string {
     query: input.get('q'),
     also: input.getAll('also'),
     filter: input.get('filter'),
+    block: input.get('block'),
     collection: input.get('collection'),
     tag: rawTag?.normalize('NFC') ?? null,
     excludeTags: input.getAll('not'),

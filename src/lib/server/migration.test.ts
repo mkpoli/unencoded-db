@@ -879,3 +879,61 @@ test('0075 backfills n:unseen and n:derived provenance needs tags and counts', (
   ])
   raw.close()
 })
+
+test('0076 backfills u:<status>:<block> tags and counts for live entries', () => {
+  const all = readdirSync(join(import.meta.dir, '../../../migrations')).filter(name => name.endsWith('.sql')).sort()
+  const raw = new Database(':memory:')
+  raw.exec('PRAGMA foreign_keys = ON')
+  for (const name of all.filter(name => name < '0076')) raw.exec(migration(name))
+  raw.exec("INSERT INTO people(id, name, created_at) VALUES ('p', 'Person', '2026')")
+  raw.exec(`INSERT INTO entries(id, status, sightings, first_year, hidden_at, merged_into, created_by, created_at, updated_at) VALUES
+    (1, 'encoded',   2, '1930', NULL, NULL, 'p', '2026', '2026'),
+    (2, 'homograph', 1, '1950', NULL, NULL, 'p', '2026', '2026'),
+    (3, 'homograph', 3, NULL,   NULL, NULL, 'p', '2026', '2026'),
+    (4, 'variant',   1, '1800', NULL, NULL, 'p', '2026', '2026'),
+    (5, 'unifiable', 1, '2000', NULL, NULL, 'p', '2026', '2026'),
+    (6, 'homograph', 1, '1960', '2026', NULL, 'p', '2026', '2026'),
+    (7, 'homograph', 1, '1960', NULL, 2, 'p', '2026', '2026')`)
+  const claim = raw.prepare('INSERT INTO claims(entry_id, position, key, kind, value, data) VALUES (?, ?, ?, ?, ?, ?)')
+  // e1 encoded: U+4E00 (uro), U+20000 (ext-b), non-code note ignored
+  claim.run(1, 0, 'aaaaaaaa', 'encoding', 'U+4E00', '{"charset":"unicode"}')
+  claim.run(1, 1, 'aaaaaaab', 'encoding', 'U+20000', '{"charset":"unicode"}')
+  claim.run(1, 2, 'aaaaaaac', 'encoding', 'pending', '{"charset":"unicode"}')
+  // e2 homograph: U+20000 (ext-b); variant relation ignored because status is homograph; PUA/IDS ignored
+  claim.run(2, 0, 'bbbbbbbb', 'relation', '𠀀', '{"relationship":"homograph"}')
+  claim.run(2, 1, 'bbbbbbbc', 'relation', '一', '{"relationship":"variant"}')
+  claim.run(2, 2, 'bbbbbbbd', 'relation', '', '{"relationship":"homograph"}')
+  claim.run(2, 3, 'bbbbbbbe', 'relation', '⿰木木', '{"relationship":"homograph"}')
+  // e3 homograph: U+4E00 (uro)
+  claim.run(3, 0, 'cccccccc', 'relation', '一', '{"relationship":"homograph"}')
+  // e4 variant: erroneous U+3400 (ext-a) + variant U+323BF (ext-j)
+  claim.run(4, 0, 'dddddddd', 'relation', '㐀', '{"relationship":"erroneous"}')
+  claim.run(4, 1, 'ddddddde', 'relation', '𲎿', '{"relationship":"variant"}')
+  // e5 unifiable: U+2EBF0 (ext-i)
+  claim.run(5, 0, 'eeeeeeee', 'relation', '𮯰', '{"relationship":"unifiable"}')
+  // e6 hidden, e7 merged: ignored
+  claim.run(6, 0, 'ffffffff', 'relation', '一', '{"relationship":"homograph"}')
+  claim.run(7, 0, 'gggggggg', 'relation', '一', '{"relationship":"homograph"}')
+
+  for (const name of all.filter(name => name >= '0076')) raw.exec(migration(name))
+
+  expect(raw.query("SELECT tag, entry_id, sightings, year FROM entry_tags WHERE tag >= 'u:' AND tag < 'u;' ORDER BY tag, entry_id").all()).toEqual([
+    { tag: 'u:encoded:ext-b', entry_id: 1, sightings: 2, year: 1930 },
+    { tag: 'u:encoded:uro', entry_id: 1, sightings: 2, year: 1930 },
+    { tag: 'u:homograph:ext-b', entry_id: 2, sightings: 1, year: 1950 },
+    { tag: 'u:homograph:uro', entry_id: 3, sightings: 3, year: null },
+    { tag: 'u:unifiable:ext-i', entry_id: 5, sightings: 1, year: 2000 },
+    { tag: 'u:variant:ext-a', entry_id: 4, sightings: 1, year: 1800 },
+    { tag: 'u:variant:ext-j', entry_id: 4, sightings: 1, year: 1800 },
+  ])
+  expect(raw.query("SELECT tag, n FROM tag_counts WHERE tag >= 'u:' AND tag < 'u;' ORDER BY tag").all()).toEqual([
+    { tag: 'u:encoded:ext-b', n: 1 },
+    { tag: 'u:encoded:uro', n: 1 },
+    { tag: 'u:homograph:ext-b', n: 1 },
+    { tag: 'u:homograph:uro', n: 1 },
+    { tag: 'u:unifiable:ext-i', n: 1 },
+    { tag: 'u:variant:ext-a', n: 1 },
+    { tag: 'u:variant:ext-j', n: 1 },
+  ])
+  raw.close()
+})
