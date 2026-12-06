@@ -219,7 +219,10 @@
     { key: 'title', label: 'field.title' },
     { key: 'container', label: 'field.container' },
     { key: 'source_kind', label: 'field.sourceKind' },
+    { key: 'publication_kind', label: 'field.publicationKind' },
     { key: 'publisher', label: 'field.publisher' },
+    { key: 'volume', label: 'field.volume' },
+    { key: 'number', label: 'field.number' },
     { key: 'report_date', label: 'field.reportDate' },
     { key: 'original_date', label: 'field.originalDate' },
     { key: 'page', label: 'field.page' },
@@ -502,7 +505,7 @@
         {/if}
         {#if sighting.cites.length || sighting.cited_by.length}<CitePills entryId={entry.id} cites={sighting.cites} citedBy={sighting.cited_by} dates={data.dates} />{/if}
         {#if sighting.vias.length}<ViaChain vias={sighting.vias} dates={data.dates} archives={data.archives} witnesses={otherWitnesses} pictures />{/if}
-        <dl class="facts">{#each sourceFields as field}{#if sighting[field.key]}<div><dt>{t(field.label)}</dt><dd>{#if field.key === 'report_date' || field.key === 'original_date'}<EvidenceDate text={sighting[field.key]} reading={data.dates.get(sighting[field.key] ?? '')} />{:else if field.key === 'source_kind'}{kindName(sighting.source_kind)}{:else}{sighting[field.key]}{/if}</dd></div>{/if}{/each}
+        <dl class="facts">{#each sourceFields as field}{#if sighting[field.key]}<div><dt>{t(field.label)}</dt><dd>{#if field.key === 'report_date' || field.key === 'original_date'}<EvidenceDate text={sighting[field.key]} reading={data.dates.get(sighting[field.key] ?? '')} />{:else if field.key === 'source_kind'}{kindName(sighting.source_kind)}{:else if field.key === 'publication_kind'}{t(`publicationKind.${sighting.publication_kind}`)}{:else}{sighting[field.key]}{/if}</dd></div>{/if}{/each}
           {#if contexts.length}<div><dt>{t('field.context')}</dt><dd>{contexts.map(context => t(`context.${context}`)).join(' · ')}</dd></div>{/if}
           {#if sighting.style}<div><dt>{t('field.style')}</dt><dd>{t(`style.${sighting.style}`)}</dd></div>{/if}
           {#if sighting.location || (sighting.lat != null && sighting.lng != null)}

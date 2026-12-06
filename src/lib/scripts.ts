@@ -24,6 +24,11 @@ export const SOURCE_KINDS = ['personal'] as const
 export type SourceKind = (typeof SOURCE_KINDS)[number]
 export const sourceKind = (raw: string | null | undefined): SourceKind | null => SOURCE_KINDS.find(kind => kind === raw) ?? null
 
+// The kind of publication a citation names. A publisher is filed under the kinds of the sources that cite it.
+export const PUBLICATION_KINDS = ['book', 'journal', 'newspaper', 'website', 'other'] as const
+export type PublicationKind = (typeof PUBLICATION_KINDS)[number]
+export const publicationKind = (raw: string | null | undefined): PublicationKind | null => PUBLICATION_KINDS.find(kind => kind === raw) ?? null
+
 // How close a sighting stands to the original: the work itself or a direct reproduction of it (a photo, a scan, a
 // rubbing, a tracing, a line drawing); a compilation, a dictionary or a typeset transcription that names its own
 // source, or one that names none; or a form given from memory. One work can hold entries of either secondary kind.

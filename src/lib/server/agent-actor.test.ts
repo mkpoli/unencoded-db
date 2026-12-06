@@ -25,7 +25,7 @@ describe('agent actor attribution guard', () => {
     const entryId = await createEntry(
       db,
       { description: null, radical: null, strokes: null, claims: [newClaim('ids', '⿰木木')] },
-      { place: 'Test', url: null, title: null, author: null, publisher: null, report_date: null, container: null, source_kind: null, vias: [], closeness: null, original_date: null, page: null, contexts: null, style: null, types: null, quotes: null, note: null },
+      { place: 'Test', url: null, title: null, author: null, publisher: null, report_date: null, container: null, source_kind: null, publication_kind: null, volume: null, number: null, vias: [], closeness: null, original_date: null, page: null, contexts: null, style: null, types: null, quotes: null, note: null },
       [],
       first,
     )

@@ -9,7 +9,7 @@ import { openTestDb } from '$lib/server/testdb'
 import { load as loadHistory } from '../../../history/+page.server'
 import { actions, load } from './+page.server'
 
-const seen = (place: string, original_date: string | null = null, title: string | null = null) => ({ place, url: null, title, container: null, source_kind: null, author: null, publisher: null, report_date: null, vias: [], closeness: null, original_date, page: null, contexts: null, style: null, types: null, quotes: null, note: null }) as SightingFields
+const seen = (place: string, original_date: string | null = null, title: string | null = null) => ({ place, url: null, title, container: null, source_kind: null, publication_kind: null, volume: null, number: null, author: null, publisher: null, report_date: null, vias: [], closeness: null, original_date, page: null, contexts: null, style: null, types: null, quotes: null, note: null }) as SightingFields
 const fields = (claims: Claim[] = []) => ({ radical: null, strokes: null, claims, description: null })
 
 async function fixture() {

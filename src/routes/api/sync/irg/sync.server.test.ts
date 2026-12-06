@@ -11,7 +11,7 @@ const enc = (obj: unknown) => JSON.stringify(obj).replace(/&/g, '&amp;').replace
 
 const baseSighting: SightingFields = {
   place: 'Seed', url: 'https://example.test/seed', title: 'Seed', author: null, publisher: null,
-  report_date: null, container: null, source_kind: null, vias: [], closeness: null, original_date: null, page: null,
+  report_date: null, container: null, source_kind: null, publication_kind: null, volume: null, number: null, vias: [], closeness: null, original_date: null, page: null,
   contexts: null, style: null, types: null, note: null, quotes: null,
 }
 

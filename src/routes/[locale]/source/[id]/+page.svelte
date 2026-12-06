@@ -23,7 +23,10 @@
     { key: 'author', label: 'field.author' },
     { key: 'container', label: 'field.container' },
     { key: 'source_kind', label: 'field.sourceKind' },
+    { key: 'publication_kind', label: 'field.publicationKind' },
     { key: 'publisher', label: 'field.publisher' },
+    { key: 'volume', label: 'field.volume' },
+    { key: 'number', label: 'field.number' },
     { key: 'report_date', label: 'field.reportDate' },
   ] as const
   const seenFacts = [
@@ -44,7 +47,7 @@
     <h1>{heading}</h1>
     {#if source.url && /^https?:\/\//i.test(source.url)}<a class="text-link url" href={source.url} target="_blank" rel="noopener noreferrer">{source.url} ↗</a>{/if}
     <ArchiveLinks archives={data.archives} />
-    <dl class="facts">{#each facts as fact}{#if source[fact.key]}<div><dt>{t(fact.label)}</dt><dd>{#if fact.key === 'report_date'}<EvidenceDate text={source.report_date} reading={data.dates.get(source.report_date ?? '')} />{:else if fact.key === 'source_kind'}{kindName(source.source_kind)}{:else}{source[fact.key]}{/if}</dd></div>{/if}{/each}</dl>
+    <dl class="facts">{#each facts as fact}{#if source[fact.key]}<div><dt>{t(fact.label)}</dt><dd>{#if fact.key === 'report_date'}<EvidenceDate text={source.report_date} reading={data.dates.get(source.report_date ?? '')} />{:else if fact.key === 'source_kind'}{kindName(source.source_kind)}{:else if fact.key === 'publication_kind'}{t(`publicationKind.${source.publication_kind}`)}{:else}{source[fact.key]}{/if}</dd></div>{/if}{/each}</dl>
     {#if data.copy}<a class="text-link" href={href(`/sources/copy/${data.copy.slug}`)}>{t('sources.digitizedCopy')} · {data.copy.title} · {data.copy.collection}</a>{/if}
     {#if data.sightings.length}
     <details class="edits" open={form?.aliasError !== undefined || data.aliases.length > 0 || data.before !== null}>

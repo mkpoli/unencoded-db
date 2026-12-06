@@ -10,7 +10,7 @@ import { authorKeys, nameKey, nameLabel, sourceKeys, sourceNameKey } from '../na
 // sighting is one place it was seen, and every state of a record or a sighting is a row in `revisions`.
 // Each list reads one range of `entry_tags`, so its cost does not grow with the table, and a record is
 // in a list only while it holds that list's tag.
-import { CITES_MAX, closenessOf, closenessRank, CONTEXTS, datesOriginal, datingOriginal, isCiteKind, NEEDS, sourceKind, parseContexts, parseSightingTypes, SIGHTING_TYPES, STATUSES, storeChosen, STYLES, VIAS_MAX, type CiteKind, type Context, type Need, type SightingType, type Status } from '$lib/scripts'
+import { CITES_MAX, closenessOf, closenessRank, CONTEXTS, datesOriginal, datingOriginal, isCiteKind, NEEDS, publicationKind, sourceKind, parseContexts, parseSightingTypes, SIGHTING_TYPES, STATUSES, storeChosen, STYLES, VIAS_MAX, type CiteKind, type Context, type Need, type SightingType, type Status } from '$lib/scripts'
 import { cleanIds, codePoints, encodedCharacter } from '$lib/ids'
 import { isDescription } from 'ids-input'
 import { referenceComplete } from '$lib/readiness'
@@ -54,7 +54,7 @@ export type CiteTarget = { id: number; entry_id: number; title: string | null; p
 export type ResolvedCite = Cite & { source_id: number | null; target: CiteTarget | null; status: 'witness' | 'unseen' | 'removed' }
 export type InboundCite = { position: number; kind: CiteKind; sighting_id: number; entry_id: number; title: string | null; place: string; author: string | null; report_date: string | null; original_date: string | null; thumb_key: string | null; quote: string | null; note: string | null }
 export type CiteError = 'citeNote' | 'citeSelf' | 'citeMissing' | 'citeCycle'
-export type SightingFields = { place: string; url: string | null; title: string | null; author: string | null; publisher: string | null; report_date: string | null; container: string | null; source_kind: string | null; vias: Via[]; cites?: Cite[]; original_date: string | null; page: string | null; contexts: string | null; style: string | null; types: string | null; note: string | null; quotes: string | null; closeness: string | null; location?: string | null; lat?: number | null; lng?: number | null }
+export type SightingFields = { place: string; url: string | null; title: string | null; author: string | null; publisher: string | null; report_date: string | null; container: string | null; source_kind: string | null; publication_kind: string | null; volume: string | null; number: string | null; vias: Via[]; cites?: Cite[]; original_date: string | null; page: string | null; contexts: string | null; style: string | null; types: string | null; note: string | null; quotes: string | null; closeness: string | null; location?: string | null; lat?: number | null; lng?: number | null }
 export type StoredImage = { image_key: string; image_type: string; image_w: number; image_h: number; thumb_key: string; box: string | null }  // `box` is a JSON array of [x, y, width, height], or null
 export type ViaPicture = Omit<StoredImage, 'box'>
 export type YearKind = 'report' | 'original'
@@ -69,15 +69,17 @@ const FILLED_FIELDS = ['description', 'radical', 'strokes', 'glyph'] as const
 // it passed through, from the one nearest the cited work to the one the contributor saw: a post that shows
 // a page of the cited work, say. `container` is what the source appeared in: the journal of an article, the
 // site of a page, the group of a chat message. A message has an author, a date and a container, and no title.
-// `source_kind` marks a personal communication, which has no container to look it up in.
-export const CITATION_FIELDS = ['url', 'title', 'author', 'publisher', 'report_date', 'container', 'source_kind'] as const
-const blankCitation = (citation: Citation) => CITATION_FIELDS.every(field => field === 'source_kind' || citation[field] === null)
+// `source_kind` marks a personal communication, which has no container to look it up in. `publication_kind`
+// is the kind of publication and, with a periodical's volume and number, is part of the citation itself.
+export const CITATION_FIELDS = ['url', 'title', 'author', 'publisher', 'report_date', 'container', 'source_kind', 'publication_kind', 'volume', 'number'] as const
+const CITATION_DETAILS = ['source_kind', 'publication_kind', 'volume', 'number'] as const
+const blankCitation = (citation: Citation) => CITATION_FIELDS.every(field => (CITATION_DETAILS as readonly string[]).includes(field) || citation[field] == null)
 // The form sends each via as one value of each of these, repeated once per via and aligned by position.
-export const VIA_INPUTS = ['via_url', 'via_title', 'via_author', 'via_publisher', 'via_report_date', 'via_container', 'via_source_kind', 'via_quote'] as const
+export const VIA_INPUTS = ['via_url', 'via_title', 'via_author', 'via_publisher', 'via_report_date', 'via_container', 'via_source_kind', 'via_quote', 'via_publication_kind', 'via_volume', 'via_number'] as const
 // The form sends each cited older work as one value of each of these, aligned by position.
-export const CITE_INPUTS = ['cite_kind', 'cite_sighting', 'cite_url', 'cite_title', 'cite_author', 'cite_publisher', 'cite_report_date', 'cite_container', 'cite_source_kind', 'cite_quote', 'cite_note'] as const
+export const CITE_INPUTS = ['cite_kind', 'cite_sighting', 'cite_url', 'cite_title', 'cite_author', 'cite_publisher', 'cite_report_date', 'cite_container', 'cite_source_kind', 'cite_quote', 'cite_note', 'cite_publication_kind', 'cite_volume', 'cite_number'] as const
 export const OCCURRENCE_FIELDS = ['place', 'original_date', 'page', 'contexts', 'style', 'types', 'note', 'quotes', 'closeness', 'location', 'lat', 'lng'] as const
-export const SIGHTING_FIELDS = ['place', 'url', 'title', 'author', 'publisher', 'report_date', 'container', 'source_kind', 'original_date', 'page', 'contexts', 'style', 'types', 'note', 'quotes', 'closeness', 'location', 'lat', 'lng'] as const
+export const SIGHTING_FIELDS = ['place', 'url', 'title', 'author', 'publisher', 'report_date', 'container', 'source_kind', 'publication_kind', 'volume', 'number', 'original_date', 'page', 'contexts', 'style', 'types', 'note', 'quotes', 'closeness', 'location', 'lat', 'lng'] as const
 export const IMAGE_FIELDS = ['image_key', 'image_type', 'image_w', 'image_h', 'thumb_key', 'box'] as const
 
 export const VIA_IMAGE_FIELDS = ['image_key', 'image_type', 'image_w', 'image_h', 'thumb_key'] as const
@@ -150,16 +152,27 @@ export const citesEvidence = (fields: Pick<SightingFields, 'url' | 'vias'>) => B
 export function viaRows(form: FormData): Via[] {
   const columns = VIA_INPUTS.map(name => form.getAll(name))
   const rows = Math.max(...columns.map(column => column.length))
-  return Array.from({ length: rows }, (_, index) => ({
-    url: cleanLink(columns[0][index]),
-    title: clean(columns[1][index], 300),
-    author: clean(columns[2][index], 300),
-    publisher: clean(columns[3][index], 300),
-    report_date: dateText(columns[4][index]),
-    container: clean(columns[5][index], 300),
-    source_kind: sourceKind(clean(columns[6][index], 20)),
-    quote: clean(columns[7][index], 5000),
-  }))
+  return Array.from({ length: rows }, (_, index) => {
+    const url = cleanLink(columns[0][index])
+    const container = clean(columns[5][index], 300)
+    const source_kind = sourceKind(clean(columns[6][index], 20))
+    const volume = clean(columns[9][index], 80), number = clean(columns[10][index], 80)
+    const publication_kind = publicationKind(clean(columns[8][index], 20))
+      ?? (source_kind === 'personal' ? null : volume || number ? 'journal' : url && !container ? 'website' : null)
+    return {
+      url,
+      title: clean(columns[1][index], 300),
+      author: clean(columns[2][index], 300),
+      publisher: clean(columns[3][index], 300),
+      report_date: dateText(columns[4][index]),
+      container,
+      source_kind,
+      publication_kind,
+      volume,
+      number,
+      quote: clean(columns[7][index], 5000),
+    }
+  })
 }
 /** Whether each row of vias a form sends names a source. */
 export const namedVias = (form: FormData) => viaRows(form).map(via => !blankCitation(via))
@@ -190,6 +203,9 @@ export function tidyCites(cites: readonly Cite[] = []): Cite[] {
       report_date: blank ? null : raw.report_date,
       container: blank ? null : raw.container,
       source_kind: blank ? null : raw.source_kind,
+      publication_kind: blank ? null : (raw.publication_kind ?? null),
+      volume: blank ? null : (raw.volume ?? null),
+      number: blank ? null : (raw.number ?? null),
       quote: kind === 'edition' ? null : (raw.quote ?? null),
       note: raw.note ?? null,
     }
@@ -205,21 +221,35 @@ export function citeRows(form: FormData): Cite[] {
     const rawKind = clean(form.get(`cite_kind_${index}`) ?? columns[0][index], 20)
     const kind: CiteKind = isCiteKind(rawKind) ? rawKind : 'quotes'
     const draft = parseDraftRef(columns[1][index])
+    const url = cleanLink(columns[2][index])
+    const container = clean(columns[7][index], 300)
+    const source_kind = sourceKind(clean(columns[8][index], 20))
+    const volume = clean(columns[12][index], 80), number = clean(columns[13][index], 80)
+    const publication_kind = publicationKind(clean(columns[11][index], 20))
+      ?? (source_kind === 'personal' ? null : volume || number ? 'journal' : url && !container ? 'website' : null)
     const row: Cite = {
       kind,
       sighting: draft === null ? parseSightingRef(columns[1][index]) : null,
       ...(draft !== null ? { draft } : {}),
-      url: cleanLink(columns[2][index]),
+      url,
       title: clean(columns[3][index], 300),
       author: clean(columns[4][index], 300),
       publisher: clean(columns[5][index], 300),
       report_date: dateText(columns[6][index]),
-      container: clean(columns[7][index], 300),
-      source_kind: sourceKind(clean(columns[8][index], 20)),
+      container,
+      source_kind,
+      publication_kind,
+      volume,
+      number,
       quote: kind === 'edition' ? null : clean(columns[9][index], 5000),
       note: clean(columns[10][index], 5000),
     }
-    if (blankCitation(row)) row.source_kind = null
+    if (blankCitation(row)) {
+      row.source_kind = null
+      row.publication_kind = null
+      row.volume = null
+      row.number = null
+    }
     return row
   })
 }
@@ -316,6 +346,13 @@ export function readSightingFields(form: FormData, viaPictures: readonly ViaPict
     return text ? [{ text, locator: clean(locators[i], 300) }] : []
   })
   const chosen = (name: string) => new Set(form.getAll(name).map(String))
+  const source_kind = sourceKind(text(form, 'source_kind', 20))
+  const volume = text(form, 'volume', 80), number = text(form, 'number', 80)
+  const container = text(form, 'container', 300)
+  // A volume or number names a periodical; a link with no container is a web source. A personal
+  // communication stays outside the published kinds.
+  const publication_kind = publicationKind(text(form, 'publication_kind', 20))
+    ?? (source_kind === 'personal' ? null : volume || number ? 'journal' : safeUrl && !container ? 'website' : null)
   const fields: SightingFields = {
     // A link alone answers where it was found.
     place: text(form, 'place', 500) ?? safeUrl ?? '',
@@ -324,8 +361,11 @@ export function readSightingFields(form: FormData, viaPictures: readonly ViaPict
     author: text(form, 'author', 300),
     publisher: text(form, 'publisher', 300),
     report_date: dateText(form.get('report_date')),
-    container: text(form, 'container', 300),
-    source_kind: sourceKind(text(form, 'source_kind', 20)),
+    container,
+    source_kind,
+    publication_kind,
+    volume,
+    number,
     vias: tidyVias(viaRows(form).map((via, index) => ({ ...via, pictures: viaPictures[index] }))),
     cites: tidyCites(citeRows(form)),
     original_date: dateText(form.get('original_date')),
@@ -339,7 +379,12 @@ export function readSightingFields(form: FormData, viaPictures: readonly ViaPict
     location: cleanLocation(form.get('location')),
     ...cleanCoordinates(form.get('lat'), form.get('lng')),
   }
-  if (blankCitation(fields)) fields.source_kind = null
+  if (blankCitation(fields)) {
+    fields.source_kind = null
+    fields.publication_kind = null
+    fields.volume = null
+    fields.number = null
+  }
   return fields
 }
 
@@ -628,7 +673,7 @@ export async function citationHash(citation: Citation) {
 async function citationOf(db: D1Database, citation: Citation, dates: DateBook) {
   const hash = await citationHash(citation)
   if (hash === null) return { hash: null, statements: [] }
-  const values = CITATION_FIELDS.map(field => citation[field])
+  const values = CITATION_FIELDS.map(field => citation[field] ?? null)
   const year = datedYear(values[CITATION_FIELDS.indexOf('report_date')], dates)?.n ?? null
   const publisher = values[CITATION_FIELDS.indexOf('publisher')]
   const key = publisher && nameKey(publisher)
@@ -640,7 +685,7 @@ async function citationOf(db: D1Database, citation: Citation, dates: DateBook) {
   }
   const [url, title, author, imprint, date, container] = values
   const sourceName = sourceNameKey(title || url || author || imprint || date || container || '')
-  statements.push(db.prepare(`INSERT INTO sources(hash, ${CITATION_FIELDS.join(', ')}, year, publisher_lookup, name_lookup, container_lookup) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(hash) DO NOTHING`).bind(hash, ...values, year, key || null, sourceName, container && nameKey(container) || null))
+  statements.push(db.prepare(`INSERT INTO sources(hash, ${CITATION_FIELDS.join(', ')}, year, publisher_lookup, name_lookup, container_lookup) VALUES(${Array(CITATION_FIELDS.length + 5).fill('?').join(', ')}) ON CONFLICT(hash) DO NOTHING`).bind(hash, ...values, year, key || null, sourceName, container && nameKey(container) || null))
   const keys = sourceKeys(citation)
   if (keys.length) statements.push(db.prepare(`INSERT INTO source_keys(lookup, source_id, author)
     SELECT k.value, s.id, CASE WHEN k.value NOT IN (SELECT value FROM json_each(?3)) THEN 0 WHEN s.records > 0 THEN 1 ELSE 2 END

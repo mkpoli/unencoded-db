@@ -84,7 +84,7 @@ function fakeR2() {
 
 const baseSighting: SightingFields = {
   place: 'Initial source', url: 'https://example.test/initial', title: 'Initial', author: null, publisher: null,
-  report_date: null, container: null, source_kind: null, vias: [], closeness: null, original_date: null, page: null,
+  report_date: null, container: null, source_kind: null, publication_kind: null, volume: null, number: null, vias: [], closeness: null, original_date: null, page: null,
   contexts: null, style: null, types: null, note: null, quotes: null,
 }
 
@@ -193,7 +193,7 @@ test('mapStyle, mapContexts, computeBox and mapCropToSighting translate Glyph At
   expect(mapped.note).toContain('Licence: PDM-1.0')
 
   expect(existingAtlasCropIds([
-    { url: null, vias: [{ url: 'https://glyphatlas.org/ja/crop/k3x9a2?v=abc123', id: 1, title: null, author: null, publisher: null, report_date: null, container: null, source_kind: null, quote: null }] },
+    { url: null, vias: [{ url: 'https://glyphatlas.org/ja/crop/k3x9a2?v=abc123', id: 1, title: null, author: null, publisher: null, report_date: null, container: null, source_kind: null, publication_kind: null, volume: null, number: null, quote: null }] },
     { url: 'https://example.org/crop/other', vias: [] },
   ])).toEqual(new Set(['k3x9a2']))
 })
