@@ -14,6 +14,7 @@ import { tagList } from '$lib/server/tags'
 import { load as radicalsLoad } from './[locale]/radicals/+page.server'
 import { load as chronologyLoad } from './[locale]/chronology/+page.server'
 import { load as mapLoad } from './[locale]/map/+page.server'
+import { load as blocksLoad } from './[locale]/blocks/+page.server'
 
 const png = new Uint8Array([137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,10,0,0,0,10,8,6,0,0,0,0,0,0,0])
 
@@ -445,4 +446,47 @@ test('located sightings appear on /map while unlocated records stay off', async 
   expect(mapped.unlocated).toBe(1)
   expect(mapped.items).toHaveLength(1)
   expect(mapped.items[0]).toMatchObject({ location: '汕頭', lat: 23.3541, lng: 116.682, tile: { id: 1 } })
+})
+
+test('/blocks lists per-status Unicode block slices and browse narrows by ?block=', async () => {
+  const { db } = openTestDb()
+  const submit = (related: string) => {
+    const form = new FormData()
+    form.set('place', 'Book')
+    form.set('url', 'https://example.test/book')
+    form.set('related_characters_present', '1')
+    form.set('related_character', related)
+    form.set('related_relationship', 'homograph')
+    form.set('related_difference', '')
+    form.set('related_evidence', '')
+    return createActions.default({
+      request: { formData: async () => form }, url: new URL('https://example.test/en'),
+      params: { locale: 'en' }, locals: {}, platform: { env: { DB: db, MEDIA: {} } },
+      cookies: { set() {} }, getClientAddress: () => '127.0.0.1',
+    } as any)
+  }
+  await expect(submit('一')).rejects.toMatchObject({ status: 303 })
+  await expect(submit('𠀀')).rejects.toMatchObject({ status: 303 })
+  await expect(submit('𠀁')).rejects.toMatchObject({ status: 303 })
+
+  const appendix = await blocksLoad({ url: new URL('https://example.test/en/blocks'), platform: { env: { DB: db } } } as any) as any
+  expect(appendix.sections).toEqual([
+    {
+      status: 'homograph',
+      total: 3,
+      slices: [
+        { block: 'ext-b', n: 2 },
+        { block: 'uro', n: 1 },
+      ],
+    },
+  ])
+
+  const load = (query: string) => browseLoad({ url: new URL(`https://example.test/en${query}`), locals: { glyphStyle: 'sans' }, platform: { env: { DB: db } } } as any) as Promise<any>
+  const extB = await load('?filter=homograph&block=ext-b')
+  expect(extB.block).toBe('ext-b')
+  expect(extB.tiles.map((t: { id: number }) => t.id).sort()).toEqual([2, 3])
+
+  await expect(load('?block=uro')).rejects.toMatchObject({ status: 404 })
+  await expect(load('?filter=image&block=uro')).rejects.toMatchObject({ status: 404 })
+  await expect(load('?filter=homograph&block=bogus')).rejects.toMatchObject({ status: 404 })
 })

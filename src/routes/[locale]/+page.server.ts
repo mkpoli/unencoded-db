@@ -1,6 +1,6 @@
 import { taxonomy } from '$lib/server/tags'
 import { error, redirect } from '@sveltejs/kit'
-import { alsoSearch, counts, creatorCounts, creatorTag, cursorOf, decadeTag, excludeFacetTags, facetTag, list, listTag, markTags, pageCount, pageCursor, pageOf, radicalTag, searchProblem, searchTotal, yearRangeOf } from '$lib/server/entries'
+import { alsoSearch, blockTag, counts, creatorCounts, creatorTag, cursorOf, decadeTag, excludeFacetTags, facetTag, list, listTag, markTags, pageCount, pageCursor, pageOf, radicalTag, searchProblem, searchTotal, yearRangeOf } from '$lib/server/entries'
 import { env } from '$lib/server/guard'
 import { tileGlyphs } from '$lib/server/glyphs'
 import { parseRecordCode, recordCode } from '$lib/code'
@@ -8,7 +8,7 @@ import { orderOf, pageSizeOf, seedOf } from '$lib/order'
 import { BROWSE_PREFS_COOKIE, cleanExcludeTags, parseBrowsePrefs, parseYearBound } from '$lib/browse-prefs'
 import type { PageServerLoad } from './$types'
 
-const FILTER_PARAMS = ['q', 'filter', 'collection', 'tag', 'genre', 'script', 'creator', 'radical', 'decade', 'in', 'out', 'not', 'from', 'to', 'after', 'page'] as const
+const FILTER_PARAMS = ['q', 'filter', 'block', 'collection', 'tag', 'genre', 'script', 'creator', 'radical', 'decade', 'in', 'out', 'not', 'from', 'to', 'after', 'page'] as const
 
 export const load: PageServerLoad = async (event) => {
   const { searchParams } = event.url
@@ -39,6 +39,7 @@ export const load: PageServerLoad = async (event) => {
     redirect(301, `${next.pathname}${next.search}`)
   }
   const filter = searchParams.get('filter') || null
+  const block = searchParams.get('block') || null
   // A collection or a tag narrows the list: ?collection=, ?tag= (or legacy ?genre=).
   const genre = searchParams.get('genre'), collection = searchParams.get('collection'), rawTag = searchParams.get('tag')
   const requestedTag = (rawTag ?? genre)?.normalize('NFC') ?? null
@@ -72,7 +73,7 @@ export const load: PageServerLoad = async (event) => {
     dealt.searchParams.set('seed', String(crypto.getRandomValues(new Uint32Array(1))[0]))
     redirect(302, `${dealt.pathname}${dealt.search}`)
   }
-  if (!listTag(filter) || facetTag(rawFacet) === undefined || !excludeFacetTags(rawExcluded) || rawFrom === undefined || rawTo === undefined || !yearRangeOf(rawFrom, rawTo) || creatorTag(requestedCreator) === undefined || radicalTag(radical) === undefined || decadeTag(decade) === undefined || !markTags(within, without)) error(404)
+  if (!listTag(filter) || blockTag(filter, block) === undefined || facetTag(rawFacet) === undefined || !excludeFacetTags(rawExcluded) || rawFrom === undefined || rawTo === undefined || !yearRangeOf(rawFrom, rawTo) || creatorTag(requestedCreator) === undefined || radicalTag(radical) === undefined || decadeTag(decade) === undefined || !markTags(within, without)) error(404)
   const searchError = searchProblem(query)
   // A record's code typed whole, R+0022 or 天天玄玄, opens the record it names.
   const coded = placed === null && number === 1 ? parseRecordCode(query) : null
@@ -91,7 +92,7 @@ export const load: PageServerLoad = async (event) => {
   if (named) redirect(303, `/${event.params.locale}/${recordCode(named.id)}`)
   // A whole description, or a query of parts alone, is also searched under the other spellings the browser found for it: ?also=, at most a few.
   const also = searchError ? [] : alsoSearch(query, searchParams.getAll('also'))
-  const unplaced = { filter, facet, excludeTags, creator, radical, decade, yearFrom, yearTo, within, without, query, also, order, seed, limit: per }
+  const unplaced = { filter, block, facet, excludeTags, creator, radical, decade, yearFrom, yearTo, within, without, query, also, order, seed, limit: per }
   // The pages are counted where the list is opened, not on the reads that add to it.
   // On page 1 (or cursor reads), there is no page cursor to look up first, so list/count/total run in one wave.
   let start: string | null | undefined = null
@@ -124,5 +125,5 @@ export const load: PageServerLoad = async (event) => {
   const after = start ?? placed
   if (!page && !searchError) error(404)
   const glyphs = await tileGlyphs(event.platform, event.url.origin, page?.tiles ?? [], event.locals.glyphStyle)
-  return { ...(page ?? { tiles: [], next: null, partial: false, read: 0 }), counts: totals, tags, groups, total, pages, per, records: counted?.records ?? null, recordsFloor: counted?.floor ?? false, number, glyphs, filter, collection, tag, excludeTags, creator, creators, radical: radical?.normalize('NFC') ?? null, decade, yearFrom, yearTo, within, without, query, also, searchError, order, seed, continued: after !== null && query.length > 0 }
+  return { ...(page ?? { tiles: [], next: null, partial: false, read: 0 }), counts: totals, tags, groups, total, pages, per, records: counted?.records ?? null, recordsFloor: counted?.floor ?? false, number, glyphs, filter, block, collection, tag, excludeTags, creator, creators, radical: radical?.normalize('NFC') ?? null, decade, yearFrom, yearTo, within, without, query, also, searchError, order, seed, continued: after !== null && query.length > 0 }
 }

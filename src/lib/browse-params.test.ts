@@ -84,6 +84,10 @@ test('cleanBrowseSearch strips empty, default, stale and unknown params and norm
   expect(cleanBrowseSearch('?also=%E2%BF%B0%E6%9C%A8%E6%9C%A8&script=han')).toBe('?tag=han')
   expect(cleanBrowseSearch('?script=other')).toBe('')
   expect(cleanBrowseSearch('?sort=random&seed=12345&page=2')).toBe('?sort=random&seed=12345&page=2')
+  expect(cleanBrowseSearch('?filter=homograph&block=ext-b')).toBe('?filter=homograph&block=ext-b')
+  expect(cleanBrowseSearch('?block=ext-b')).toBe('')
+  expect(cleanBrowseSearch('?filter=image&block=ext-b')).toBe('?filter=image')
+  expect(cleanBrowseSearch('?filter=homograph&block=bogus')).toBe('?filter=homograph')
 })
 
 test('browseSearchFromReferrer accepts only same-origin locale browse roots', () => {
