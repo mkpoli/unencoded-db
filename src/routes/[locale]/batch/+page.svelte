@@ -134,6 +134,7 @@
     notice?.scrollIntoView({ block: 'center' })
   }
 
+  const partial = $derived(form && 'partial' in form ? form.partial : null)
   const message = $derived(
     heavy
       ? t('error.tooLarge')
@@ -148,6 +149,17 @@
 <div class="page narrow stack">
   <div class="stack heading"><h1>{t('batch.title')}</h1><p class="muted">{t('batch.intro')}</p></div>
   {#if message}<p class="notice bad" role="alert" bind:this={notice}>{message}</p>{/if}
+  {#if partial}
+    <div class="notice bad stack" role="alert" bind:this={notice}>
+      <p>{t('batch.partialSaved', { n: partial.saved.length })} {#each partial.saved as item, i (item.id)}{#if i > 0}{', '}{/if}<a class="text-link" href={href(`/${item.code}`)}>{item.code}</a>{/each}</p>
+      <p>{t('batch.partialFailed')}</p>
+      <ul>
+        {#each partial.failed as item (`${item.row}:${item.error}`)}
+          <li>{t('batch.row', { n: item.row })} · {t(`error.${item.error}`, { most: MEDIA_MAX, max: BATCH_ROWS_MAX, n: item.row })}</li>
+        {/each}
+      </ul>
+    </div>
+  {/if}
   <form class="stack" method="POST" enctype="multipart/form-data" onsubmit={weigh}>
     {#if seed}<input type="hidden" name="seed" value={seed.id} />{/if}
     <section class="panel stack">

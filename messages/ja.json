@@ -993,5 +993,7 @@
   "source.editCitationError.tooMany": "典拠が{max}件を超える出典は個別に編集してください。",
   "source.editCitationError.missing": "出典が見つかりません。",
   "mcp.tool.edit_source": "共通の出典に紐づくすべての典拠の書誌情報を一括更新する。",
-  "source.editCitationError.slow": "編集が集中しています。少し待ってからもう一度お試しください。"
+  "source.editCitationError.slow": "編集が集中しています。少し待ってからもう一度お試しください。",
+  "batch.partialSaved": "{n}件の項目を保存しました：",
+  "batch.partialFailed": "以下の行は保存できなかったため、再試行できるようにフォームに残しています："
 }

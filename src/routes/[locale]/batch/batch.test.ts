@@ -199,3 +199,55 @@ test('seeds from an existing sighting and mixes new characters with existing rec
   expect(failed.status).toBe(400)
   expect(failed.data.error).toBe('batchRecord')
 })
+
+test('reports partial commit when an existing target disappears after an earlier row commits', async () => {
+  const { db, raw } = openTestDb()
+  const baseEvent = (data: FormData, customDb = db) => ({
+    request: { formData: async () => data },
+    url: new URL('https://example.test/en/batch'),
+    params: { locale: 'en' },
+    locals: { person: null, theme: 'system' },
+    platform: { env: { DB: customDb, MEDIA: { put: async () => {} } } },
+    cookies: { set() {} },
+    getClientAddress: () => '127.0.0.1',
+  }) as any
+
+  // Create target R+0001.
+  await expect(actions.default(baseEvent(form([{ ids: '⿰亻上', picture: true }], { place: 'Doc', url: 'https://example.test/doc' })))).rejects.toMatchObject({ status: 303 })
+
+  // Hide R+0001 right after the first createEntry commits, simulating a concurrent hide mid-batch.
+  let hid = false
+  const racingDb = new Proxy(db, {
+    get(target, prop, receiver) {
+      if (prop === 'batch') {
+        return async (statements: any[]) => {
+          const result = await target.batch(statements)
+          if (!hid && raw.query('SELECT count(*) AS n FROM entries').get() && (raw.query('SELECT count(*) AS n FROM entries').get() as { n: number }).n >= 2) {
+            hid = true
+            raw.run("UPDATE entries SET hidden_at = '2026-12-08T00:00:00Z' WHERE id = 1")
+          }
+          return result
+        }
+      }
+      return Reflect.get(target, prop, receiver)
+    },
+  })
+
+  const mixed = new FormData()
+  mixed.set('place', 'Doc')
+  mixed.set('url', 'https://example.test/doc')
+  mixed.append('ids', '⿱艹𫠆')
+  mixed.append('row_record', '')
+  mixed.append('row_note', 'new row')
+  mixed.append('ids', '')
+  mixed.append('row_record', 'R+0001')
+  mixed.append('row_note', 'existing row')
+
+  const result = await actions.default(baseEvent(mixed, racingDb)) as any
+  expect(result.status).toBe(409)
+  expect(result.data.partial).toEqual({
+    saved: [{ id: 2, code: 'R+0002' }],
+    failed: [{ row: 2, error: 'batchRecord' }],
+  })
+  expect(result.data.values.rows).toEqual([{ ids: '', record: 'R+0001', note: 'existing row' }])
+})
