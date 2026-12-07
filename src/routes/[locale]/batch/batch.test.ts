@@ -1,7 +1,8 @@
 import { expect, test } from 'bun:test'
 import { BATCH_ROWS_MAX } from '$lib/limits'
+import { getEntry } from '$lib/server/entries'
 import { openTestDb } from '$lib/server/testdb'
-import { actions } from './+page.server'
+import { actions, load } from './+page.server'
 
 const png = new Uint8Array([137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,10,0,0,0,10,8,6,0,0,0,0,0,0,0])
 const picture = () => new File([png], 'page.png', { type: 'image/png' })
@@ -91,4 +92,110 @@ test('validates each row ids independently even when combined rows exceed IDS_MA
   const rows = Array.from({ length: 7 }, () => ({ ids: '⿰山東\n⿱木木\n⿰木木', picture: true }))
   await expect(actions.default(event(form(rows, { place: 'A book', tag: 'han' })))).rejects.toMatchObject({ status: 303, location: '/en/R+0001' })
   expect(count('entries')).toBe(7)
+})
+
+test('shares one uploaded evidence image across multiple rows with per-row crop marks', async () => {
+  const { event, count, raw } = fixture()
+  const data = new FormData()
+  data.set('place', '1959 document')
+  data.set('title', '百色气象台资料')
+  data.set('report_date', '1959')
+  data.set('shared_image', picture())
+  data.append('ids', '⿰亻上')
+  data.append('row_record', '')
+  data.append('row_note', '仩')
+  data.append('row_shared_box', '[[1,1,4,4]]')
+  data.append('row_shared_thumb', new File([], ''))
+  data.append('ids', '⿱艹𫠆')
+  data.append('row_record', '')
+  data.append('row_note', '𦭒')
+  data.append('row_shared_box', '[[5,5,4,4]]')
+  data.append('row_shared_thumb', new File([], ''))
+
+  await expect(actions.default(event(data))).rejects.toMatchObject({ status: 303, location: '/en/R+0001' })
+  expect(count('entries')).toBe(2)
+  expect(count('sightings')).toBe(2)
+  expect(count('sources')).toBe(1)
+  const media = raw.query('SELECT sighting_id, image_key, box FROM sighting_media ORDER BY sighting_id').all() as { sighting_id: number; image_key: string; box: string }[]
+  expect(media).toHaveLength(2)
+  expect(media[0].image_key).toBe(media[1].image_key)
+  expect(media[0].box).toBe('[[1,1,4,4]]')
+  expect(media[1].box).toBe('[[5,5,4,4]]')
+})
+
+test('seeds from an existing sighting and mixes new characters with existing records without re-uploading the image', async () => {
+  const { db, raw } = openTestDb()
+  const objects = new Map<string, Uint8Array>()
+  const makeEvent = (data?: FormData, query = '') => ({
+    request: { formData: async () => data ?? new FormData() },
+    url: new URL(`https://example.test/en/batch${query}`),
+    params: { locale: 'en' },
+    locals: { person: null, theme: 'system' },
+    platform: { env: { DB: db, MEDIA: { put: async (key: string, bytes: Uint8Array) => objects.set(key, bytes) } } },
+    cookies: { set() {} },
+    getClientAddress: () => '127.0.0.1',
+  }) as any
+
+  // Seed first entry with one image.
+  const first = new FormData()
+  first.set('place', '1959 document')
+  first.set('title', '百色气象台资料')
+  first.set('shared_image', picture())
+  first.append('ids', '⿰亻上')
+  first.append('row_record', '')
+  first.append('row_note', '仩')
+  first.append('row_shared_box', '[[1,1,4,4]]')
+  first.append('row_shared_thumb', new File([], ''))
+  await expect(actions.default(makeEvent(first))).rejects.toMatchObject({ status: 303, location: '/en/R+0001' })
+  const savedKey = (raw.query('SELECT image_key FROM sighting_media WHERE sighting_id = 1').get() as { image_key: string }).image_key
+  objects.clear()
+
+  // Load with ?sighting=1 returns seed with stored media; ?source=1 returns sourceSeed.
+  const loaded = await load(makeEvent(undefined, '?sighting=1')) as any
+  expect(loaded.seed?.id).toBe(1)
+  expect(loaded.seed?.media).toHaveLength(1)
+  expect(loaded.seed?.media[0].image_key).toBe(savedKey)
+  const loadedSource = await load(makeEvent(undefined, '?source=1')) as any
+  expect(loadedSource.sourceSeed?.id).toBe(1)
+  expect(loadedSource.sourceSeed?.values.title).toBe('百色气象台资料')
+
+  // Submit batch reusing seed_media_key: Row 1 attaches to existing R+0001, Row 2 creates new entry.
+  const next = new FormData()
+  next.set('seed', '1')
+  next.set('seed_media_key', savedKey)
+  next.set('place', '1959 document')
+  next.set('title', '百色气象台资料')
+  next.append('ids', '')
+  next.append('row_record', 'R+0001')
+  next.append('row_note', 'second occurrence on R+0001')
+  next.append('row_shared_box', '[[2,2,4,4]]')
+  next.append('row_shared_thumb', new File([], ''))
+  next.append('ids', '⿱艹𫠆')
+  next.append('row_record', '')
+  next.append('row_note', '𦭒')
+  next.append('row_shared_box', '[[5,5,4,4]]')
+  next.append('row_shared_thumb', new File([], ''))
+  await expect(actions.default(makeEvent(next))).rejects.toMatchObject({ status: 303, location: '/en/R+0001' })
+  // No full image was re-uploaded to R2!
+  expect(objects.size).toBe(0)
+  const e1 = (await getEntry(db, 1))!
+  const e2 = (await getEntry(db, 2))!
+  expect(e1.sightings).toHaveLength(2)
+  expect(e2.sightings).toHaveLength(1)
+  expect(e2.sightings[0].media[0].image_key).toBe(savedKey)
+  expect(e2.sightings[0].media[0].box).toBe('[[5,5,4,4]]')
+
+  // Rejects unknown row_record cleanly without creating anything.
+  const bad = new FormData()
+  bad.set('seed', '1')
+  bad.set('seed_media_key', savedKey)
+  bad.set('place', '1959 document')
+  bad.append('ids', '')
+  bad.append('row_record', 'R+9999')
+  bad.append('row_note', '')
+  bad.append('row_shared_box', '')
+  bad.append('row_shared_thumb', new File([], ''))
+  const failed = await actions.default(makeEvent(bad)) as any
+  expect(failed.status).toBe(400)
+  expect(failed.data.error).toBe('batchRecord')
 })

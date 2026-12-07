@@ -534,6 +534,7 @@
           {#if sighting.source_id}<a class="text-link small" href={href(`/source/${sighting.source_id}`)}>{t('source.view')}</a>{/if}
           <a class="text-link small" href={href(`/${recordCode(entry.id)}/sighting/${sighting.id}/edit`)}>{t('sighting.edit')}</a>
           <a class="text-link small" href={href(`/new?sighting=${sighting.id}`)}>{t('sighting.addAnother')}</a>
+          <a class="text-link small" href={href(`/batch?sighting=${sighting.id}`)}>{t('sighting.addSeveral')}</a>
           <a class="text-link small" href="{href(`/${recordCode(entry.id)}?about=${sighting.id}`)}#discussion">{t('sighting.discuss')}</a>
           <a class="text-link small" href={href(`/${recordCode(entry.id)}/report?sighting=${sighting.id}`)}>{t('entry.report')}</a>
         </div>

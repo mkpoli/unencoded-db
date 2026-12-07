@@ -336,6 +336,34 @@ export function readEntryFields(form: FormData, tags: readonly Pick<Tag, 'name' 
   }
 }
 
+export function readCitationFields(form: FormData): Citation {
+  const safeUrl = link(form, 'url')
+  const source_kind = sourceKind(text(form, 'source_kind', 20))
+  const volume = text(form, 'volume', 80), number = text(form, 'number', 80)
+  const container = text(form, 'container', 300)
+  const publication_kind = publicationKind(text(form, 'publication_kind', 20))
+    ?? (source_kind === 'personal' ? null : volume || number ? 'journal' : safeUrl && !container ? 'website' : null)
+  const citation: Citation = {
+    url: safeUrl,
+    title: text(form, 'title', 300),
+    author: text(form, 'author', 300),
+    publisher: text(form, 'publisher', 300),
+    report_date: dateText(form.get('report_date')),
+    container,
+    source_kind,
+    publication_kind,
+    volume,
+    number,
+  }
+  if (blankCitation(citation)) {
+    citation.source_kind = null
+    citation.publication_kind = null
+    citation.volume = null
+    citation.number = null
+  }
+  return citation
+}
+
 export function readSightingFields(form: FormData, viaPictures: readonly ViaPicture[][] = []): SightingFields {
   const safeUrl = link(form, 'url')
   const locators = form.getAll('quote_locator')
@@ -1160,6 +1188,217 @@ export async function addSighting(db: D1Database, id: number, fields: SightingFi
 // `media` is the whole list the sighting should hold, or null to leave its pictures as they are.
 export async function editSighting(db: D1Database, id: number, baseRev: number, fields: SightingFields, media: StoredImage[] | null, who: Who, summary: string | null, expectedEntry: number): Promise<SightingEditResult> {
   return writeSighting(db, id, baseRev, fields, media, who, summary, expectedEntry)
+}
+
+export const SHARED_SYNC_MAX = 25
+export const IMAGE_SHARED_FIELDS = ['place', 'original_date', 'page', 'location', 'lat', 'lng'] as const
+export type LinkedSighting = { id: number; entry_id: number; rev: number; ids: string | null; viaSource: boolean; viaImage: boolean }
+export type SyncedSighting = { id: number; entry_id: number; rev: number }
+export type SourceEditResult =
+  | { ok: true; sourceId: number; updated: SyncedSighting[]; skipped: number }
+  | { ok: false; code: 'missing' | 'blank' | 'tooMany' | 'unchanged'; count?: number }
+
+// Visible sightings on live records that share this sighting's source or any of its pictures.
+// Inner subqueries cap scanned index rows so hidden/merged rows cannot cause unbounded reads.
+export async function linkedSightings(
+  db: D1Database,
+  sighting: Pick<Sighting, 'id' | 'source_id' | 'media'>,
+  limit = SHARED_SYNC_MAX,
+): Promise<{ items: LinkedSighting[]; more: boolean }> {
+  const cap = Math.max(1, limit)
+  const scanCap = (cap + 1) * 4
+  const found = new Map<number, LinkedSighting>()
+  let more = false
+
+  if (sighting.source_id != null) {
+    const { results } = await db.prepare(`
+      SELECT s.id, s.entry_id, s.rev, e.ids
+      FROM (
+        SELECT id, entry_id, rev, hidden_at
+        FROM sightings INDEXED BY sightings_by_source
+        WHERE source_id = ?1 AND id != ?2
+        ORDER BY id
+        LIMIT ?3
+      ) s
+      CROSS JOIN entries e ON e.id = s.entry_id
+      WHERE s.hidden_at IS NULL AND ${LIVE}
+    `).bind(sighting.source_id, sighting.id, scanCap).all<{ id: number; entry_id: number; rev: number; ids: string | null }>()
+    if (results.length > cap) more = true
+    for (const row of results.slice(0, cap)) {
+      found.set(row.id, { ...row, viaSource: true, viaImage: false })
+    }
+  }
+
+  const imageKeys = [...new Set(sighting.media.map(picture => picture.image_key))].slice(0, MEDIA_MAX)
+  const mediaScanCap = (cap + 1) * MEDIA_MAX
+  for (const key of imageKeys) {
+    const { results } = await db.prepare(`
+      SELECT s.id, s.entry_id, s.rev, e.ids
+      FROM (
+        SELECT sighting_id
+        FROM sighting_media INDEXED BY sighting_media_by_image
+        WHERE image_key = ?1
+        LIMIT ?3
+      ) x
+      JOIN sightings s ON s.id = x.sighting_id
+      JOIN entries e ON e.id = s.entry_id
+      WHERE s.id != ?2 AND s.hidden_at IS NULL AND ${LIVE}
+    `).bind(key, sighting.id, mediaScanCap).all<{ id: number; entry_id: number; rev: number; ids: string | null }>()
+    const unique = new Map<number, { id: number; entry_id: number; rev: number; ids: string | null }>()
+    for (const row of results) unique.set(row.id, row)
+    if (unique.size > cap) more = true
+    for (const row of [...unique.values()].slice(0, cap)) {
+      const existing = found.get(row.id)
+      if (existing) existing.viaImage = true
+      else found.set(row.id, { ...row, viaSource: false, viaImage: true })
+    }
+  }
+
+  const items = [...found.values()].sort((a, b) => a.id - b.id)
+  if (items.length > cap) more = true
+  return { items: items.slice(0, cap), more }
+}
+
+// Propagates changed citation fields (and matching document-level fields on same-image sightings)
+// to sightings still linked to `before` at write time.
+export async function syncLinkedSightings(
+  db: D1Database,
+  before: Pick<Sighting, 'id' | 'source_id' | 'media'>,
+  prev: SightingFields,
+  next: SightingFields,
+  who: Who,
+  summary: string | null,
+  onlyIds?: readonly number[],
+): Promise<{ updated: SyncedSighting[]; skipped: number }> {
+  const changedCitation = CITATION_FIELDS.filter(field => prev[field] !== next[field])
+  const changedImageFields = IMAGE_SHARED_FIELDS.filter(field => prev[field] !== next[field])
+  if (!changedCitation.length && !changedImageFields.length) return { updated: [], skipped: 0 }
+
+  const { items } = await linkedSightings(db, before, SHARED_SYNC_MAX)
+  const allow = onlyIds ? new Set(onlyIds) : null
+  const targets = allow ? items.filter(item => allow.has(item.id)) : items
+  const beforeImageKeys = new Set(before.media.map(picture => picture.image_key))
+  const updated: SyncedSighting[] = []
+  let skipped = 0
+
+  for (const target of targets) {
+    let saved: SyncedSighting | null = null
+    let untouched = false
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const live = await getSighting(db, target.id)
+      if (!live || live.hidden_at) break
+      const stillSameSource = target.viaSource && before.source_id != null && live.source_id === before.source_id
+      const stillSameImage = target.viaImage && live.media.some(picture => beforeImageKeys.has(picture.image_key))
+      if (!stillSameSource && !stillSameImage) break
+      const rawCites = await rawCitesOfSighting(db, target.id)
+      const fields: SightingFields = {
+        ...snapshotOf(live, SIGHTING_FIELDS),
+        vias: live.vias.map(({ id: _, ...via }) => via),
+        cites: rawCites,
+      } as SightingFields
+      let dirty = false
+      for (const field of changedCitation) {
+        if (fields[field] !== next[field]) {
+          ;(fields as Record<string, unknown>)[field] = next[field]
+          dirty = true
+        }
+      }
+      if (stillSameImage) {
+        for (const field of changedImageFields) {
+          if (field === 'lat' || field === 'lng') continue
+          if (live[field] === prev[field] && fields[field] !== next[field]) {
+            ;(fields as Record<string, unknown>)[field] = next[field]
+            dirty = true
+          }
+        }
+        if ((prev.lat !== next.lat || prev.lng !== next.lng) && live.lat === prev.lat && live.lng === prev.lng && (fields.lat !== next.lat || fields.lng !== next.lng)) {
+          fields.lat = next.lat
+          fields.lng = next.lng
+          dirty = true
+        }
+      }
+      if (!dirty) { untouched = true; break }
+      if (!live.media.length && !citesEvidence(fields) && !fields.place) break
+      const result = await writeSighting(db, target.id, live.rev, fields, null, who, summary, live.entry_id)
+      if (result.ok) {
+        saved = { id: target.id, entry_id: live.entry_id, rev: result.rev }
+        break
+      }
+      if (result.code !== 'conflict') break
+    }
+    if (saved) updated.push(saved)
+    else if (!untouched) skipped++
+  }
+  return { updated, skipped }
+}
+
+// Updates the bibliographic citation of all visible sightings directly citing `sourceId`,
+// carrying over any aliases and archive URLs to the resulting source row.
+export async function editSource(
+  db: D1Database,
+  sourceId: number,
+  citation: Citation,
+  who: Who,
+  summary: string | null,
+): Promise<SourceEditResult> {
+  const source = await getVisibleSource(db, sourceId)
+  if (!source) return { ok: false, code: 'missing' }
+  if (blankCitation(citation)) return { ok: false, code: 'blank' }
+  const [oldHash, newHash] = await Promise.all([citationHash(source), citationHash(citation)])
+  if (!newHash) return { ok: false, code: 'blank' }
+  if (oldHash === newHash) return { ok: false, code: 'unchanged' }
+
+  const scanCap = (SHARED_SYNC_MAX + 1) * 4
+  const { results: rawRows } = await db.prepare(`
+    SELECT s.id, s.entry_id, (s.hidden_at IS NULL AND ${LIVE}) AS visible
+    FROM (
+      SELECT id, entry_id, hidden_at
+      FROM sightings INDEXED BY sightings_by_source
+      WHERE source_id = ?1
+      ORDER BY id
+      LIMIT ?2
+    ) s
+    LEFT JOIN entries e ON e.id = s.entry_id
+  `).bind(sourceId, scanCap).all<{ id: number; entry_id: number; visible: number }>()
+  if (rawRows.length >= scanCap) return { ok: false, code: 'tooMany', count: rawRows.length }
+  const results = rawRows.filter(row => row.visible === 1)
+  if (!results.length) return { ok: false, code: 'missing' }
+  if (results.length > SHARED_SYNC_MAX) return { ok: false, code: 'tooMany', count: results.length }
+
+  const updated: SyncedSighting[] = []
+  let skipped = 0
+  for (const row of results) {
+    let saved: SyncedSighting | null = null
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const live = await getSighting(db, row.id)
+      if (!live || live.hidden_at || live.source_id !== sourceId) break
+      const rawCites = await rawCitesOfSighting(db, row.id)
+      const fields: SightingFields = {
+        ...snapshotOf(live, SIGHTING_FIELDS),
+        ...citation,
+        vias: live.vias.map(({ id: _, ...via }) => via),
+        cites: rawCites,
+      } as SightingFields
+      if (!live.media.length && !citesEvidence(fields) && !fields.place) break
+      const result = await writeSighting(db, row.id, live.rev, fields, null, who, summary, live.entry_id)
+      if (result.ok) {
+        saved = { id: row.id, entry_id: live.entry_id, rev: result.rev }
+        break
+      }
+      if (result.code !== 'conflict') break
+    }
+    if (saved) updated.push(saved)
+    else skipped++
+  }
+  const nextSource = await db.prepare('SELECT id FROM sources WHERE hash = ?').bind(newHash).first<{ id: number }>()
+  const nextId = nextSource?.id ?? sourceId
+  if (nextId !== sourceId && updated.length > 0) {
+    await db.batch([
+      db.prepare('INSERT OR IGNORE INTO source_aliases(source_id, spelling, lookup) SELECT ?1, spelling, lookup FROM source_aliases WHERE source_id = ?2').bind(nextId, sourceId),
+      db.prepare('INSERT OR IGNORE INTO source_archives(source_id, url) SELECT ?1, url FROM source_archives WHERE source_id = ?2').bind(nextId, sourceId),
+    ])
+  }
+  return { ok: true, sourceId: nextId, updated, skipped }
 }
 
 export async function restoreSighting(db: D1Database, entryId: number, sightingId: number, baseRev: number, fields: SightingFields, who: Who, sourceRev: number, from: number | null = null): Promise<SightingEditResult> {

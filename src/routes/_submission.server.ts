@@ -1,7 +1,7 @@
 import { parseRecordCode, parseRecordUrlCode } from '$lib/code'
 import { isLocale } from '$lib/i18n'
 import { readShortRecordCode } from '$lib/short-record'
-import { CITATION_FIELDS, CITE_INPUTS, getEntryRow, getSighting, namedVias, readBoxes, SIGHTING_FIELDS, VIA_INPUTS, type SightingFields, type StoredImage, type Via, type ViaPicture } from '$lib/server/entries'
+import { CITATION_FIELDS, CITE_INPUTS, getEntryRow, getSighting, getVisibleSource, namedVias, readBoxes, SIGHTING_FIELDS, VIA_INPUTS, type Citation, type SightingFields, type StoredImage, type Via, type ViaPicture } from '$lib/server/entries'
 import { MAX_IMAGE, MAX_THUMB, prepareImage, storeImage } from '$lib/server/image'
 import { MEDIA_MAX } from '$lib/limits'
 import { SIGHTING_START } from '$lib/scripts'
@@ -181,18 +181,38 @@ function recordFromUrl(text: string): number | null {
 export const recordNamed = (text: string) => positiveId(text.trim()) ?? parseRecordCode(text) ?? recordFromUrl(text)
 
 export type SightingSeed = { id: number; entry: number; values: Partial<SightingFields>; pictures: string[] }
+export type BatchSightingSeed = SightingSeed & { media: StoredImage[] }
+export type SourceSeed = { id: number; values: Partial<SightingFields> }
 
 // A visible sighting's citation, where it was found and its pictures, to pre-fill another form from it.
 export async function loadSightingSeed(db: D1Database, raw: string | null): Promise<SightingSeed | null> {
+  const loaded = await loadBatchSightingSeed(db, raw)
+  if (!loaded) return null
+  const { media: _, values: { location: _l, lat: _lat, lng: _lng, ...values }, ...seed } = loaded
+  return { ...seed, values }
+}
+
+// Same as `loadSightingSeed`, also returning full stored image metadata so `/batch` can reuse the
+// stored image without re-uploading it.
+export async function loadBatchSightingSeed(db: D1Database, raw: string | null): Promise<BatchSightingSeed | null> {
   const id = positiveId(raw)
   if (!id) return null
   const sighting = await getSighting(db, id)
   const entry = sighting && !sighting.hidden_at ? await getEntryRow(db, sighting.entry_id) : null
   if (!sighting || !entry || entry.hidden_at || entry.merged_into) return null
   const values: Partial<SightingFields> = {
-    ...Object.fromEntries((['place', 'original_date', 'page', ...CITATION_FIELDS] as const).map(field => [field, sighting[field]])),
+    ...Object.fromEntries((['place', 'original_date', 'page', 'location', 'lat', 'lng', ...CITATION_FIELDS] as const).map(field => [field, sighting[field]])),
     // The pictures of its chain come along; the form that is sent names them by `seed`.
     vias: sighting.vias.map(({ id: _, ...via }) => via),
   }
-  return { id, entry: sighting.entry_id, values, pictures: sighting.media.map(picture => picture.image_key) }
+  return { id, entry: sighting.entry_id, values, pictures: sighting.media.map(picture => picture.image_key), media: sighting.media }
+}
+
+export async function loadSourceSeed(db: D1Database, raw: string | null): Promise<SourceSeed | null> {
+  const id = positiveId(raw)
+  if (!id) return null
+  const source = await getVisibleSource(db, id)
+  if (!source) return null
+  const values: Partial<SightingFields> = Object.fromEntries(CITATION_FIELDS.map(field => [field, source[field]])) as Partial<Citation>
+  return { id: source.id, values }
 }

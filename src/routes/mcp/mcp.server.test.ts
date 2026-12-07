@@ -79,7 +79,7 @@ test('the protocol answers its own methods and refuses the rest', async () => {
   const { result } = await (await send({ jsonrpc: '2.0', id: 2, method: 'tools/list' })).json() as any
   expect(result.tools.map((tool: { name: string }) => tool.name)).toEqual([
     'find_similar_records', 'search_records', 'get_record', 'list_tags', 'get_history',
-    'add_record', 'add_sighting', 'edit_record', 'edit_sighting', 'link_sightings',
+    'add_record', 'add_sighting', 'edit_record', 'edit_sighting', 'edit_source', 'link_sightings',
     'remove_sighting', 'merge_records', 'unmerge_record', 'add_comment', 'edit_source_alias', 'restore_revision',
   ])
   expect(result.tools.every((tool: Record<string, unknown>) => !('run' in tool) && (tool.inputSchema as any).type === 'object')).toBe(true)
@@ -1134,4 +1134,74 @@ test('add_record accepts inline base64 data:image URLs without fetching', async 
     ids: ['⿰立咸'],
     sightings: [{ place: 'Not png bytes', pictures: [{ url: 'data:image/png;base64,SGVsbG8=' }] }],
   })).toMatchObject({ failed: true, value: expect.stringContaining('inline picture') })
+})
+
+test('from_sighting reuses shared evidence with per-character marks, and sync_linked / edit_source update all linked entries', async () => {
+  const { call, raw } = fixture()
+  const dataUrl = `data:image/png;base64,${Buffer.from(png).toString('base64')}`
+
+  // First record with an image and citation.
+  const first = await call('add_record', {
+    ids: ['⿰亻上'],
+    sightings: [{
+      place: '1959 document',
+      title: '百色气象台资料',
+      report_date: '1959',
+      note: '仩',
+      pictures: [{ url: dataUrl, marks: [[1, 1, 4, 4]] }],
+    }],
+  })
+  expect(first.failed).toBe(false)
+  const firstRec = await call('get_record', { record: first.value.code })
+  const firstSighting = firstRec.value.sightings[0]
+
+  // Second record reuses sighting 1 via from_sighting with its own crop marks and note.
+  const second = await call('add_record', {
+    ids: ['⿱艹𫠆'],
+    sightings: [{
+      from_sighting: firstSighting.id,
+      marks: [[5, 5, 4, 4]],
+      note: '𦭒',
+    }],
+  })
+  expect(second.failed).toBe(false)
+  const secondRec = await call('get_record', { record: second.value.code })
+  const secondSighting = secondRec.value.sightings[0]
+  expect(secondSighting.title).toBe('百色气象台资料')
+  expect(secondSighting.note).toBe('𦭒')
+  expect(secondSighting.source_id).toBe(firstSighting.source_id)
+  expect(raw.query('SELECT sighting_id, box FROM sighting_media ORDER BY sighting_id').all()).toEqual([
+    { sighting_id: firstSighting.id, box: '[[1,1,4,4]]' },
+    { sighting_id: secondSighting.id, box: '[[5,5,4,4]]' },
+  ])
+
+  // edit_sighting with sync_linked propagates citation change to secondSighting without touching its note or box.
+  const edited = await call('edit_sighting', {
+    record: first.value.code,
+    sighting: firstSighting.id,
+    rev: firstSighting.rev,
+    title: '广西仩族自治区百色气象台资料',
+    publisher: '百色气象台',
+    sync_linked: true,
+    summary: 'sync full title',
+  })
+  expect(edited.failed).toBe(false)
+  expect(edited.value.synced).toHaveLength(1)
+  expect(edited.value.synced[0].sighting).toBe(secondSighting.id)
+
+  const secondAfterSync = (await call('get_record', { record: second.value.code })).value.sightings[0]
+  expect(secondAfterSync.title).toBe('广西仩族自治区百色气象台资料')
+  expect(secondAfterSync.publisher).toBe('百色气象台')
+  expect(secondAfterSync.note).toBe('𦭒')
+
+  // edit_source updates both sightings at once by source_id.
+  const sourceEdit = await call('edit_source', {
+    source: secondAfterSync.source_id,
+    report_date: '1960',
+    summary: 'fix publication year',
+  })
+  expect(sourceEdit.failed).toBe(false)
+  expect(sourceEdit.value.updated).toHaveLength(2)
+  expect((await call('get_record', { record: first.value.code })).value.sightings[0].report_date).toBe('1960')
+  expect((await call('get_record', { record: second.value.code })).value.sightings[0].report_date).toBe('1960')
 })

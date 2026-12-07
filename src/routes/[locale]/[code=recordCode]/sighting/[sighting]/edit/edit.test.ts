@@ -208,3 +208,37 @@ test('retains, marks and removes duplicate image_key pictures by position', asyn
   await expect(actions.default(event(removeFirst))).rejects.toMatchObject({ status: 303 })
   expect(media(raw)).toEqual([{ position: 0, image_key: 'same.webp', thumb_key: second.thumb_key, box: '[[20,30,40,20]]' }])
 })
+
+test('loads linked sightings and syncs shared citation when sync_linked is checked', async () => {
+  const { raw, event } = await fixture()
+  const db = event().platform.env.DB
+  // Add a second entry sharing the same source title and image_key.
+  const { createEntry, getEntry } = await import('$lib/server/entries')
+  raw.prepare("INSERT INTO sighting_media(sighting_id, position, image_key, image_type, image_w, image_h, thumb_key, box) VALUES (1, 0, 'shared.webp', 'image/webp', 100, 80, 't1.webp', '[[1,1,10,10]]')").run()
+  const first = (await getEntry(db, 1))!.sightings[0]
+  const secondEntry = await createEntry(
+    db,
+    { description: null, radical: null, strokes: null, glyph: null, claims: [{ key: 'ids:⿱艹𫠆', kind: 'ids', value: '⿱艹𫠆', data: null, sightings: [], under: [] }] },
+    { place: first.place, url: first.url, title: first.title, author: first.author, publisher: first.publisher, report_date: first.report_date, container: first.container, source_kind: first.source_kind, publication_kind: first.publication_kind, volume: first.volume, number: first.number, vias: [], original_date: first.original_date, page: first.page, contexts: null, style: null, types: null, note: 'keep my note', quotes: null, closeness: null, location: null, lat: null, lng: null },
+    [{ image_key: 'shared.webp', image_type: 'image/webp', image_w: 100, image_h: 80, thumb_key: 't2.webp', box: '[[40,10,10,10]]' }],
+    { actor: 'p1', ip: null },
+  )
+
+  const loaded = await load(event()) as any
+  expect(loaded.linked.items).toHaveLength(1)
+  expect(loaded.linked.items[0].entry_id).toBe(secondEntry)
+  expect(loaded.linked.items[0].viaImage).toBe(true)
+
+  const data = form('1')
+  data.set('title', 'Updated Shared Title')
+  data.set('report_date', '1959')
+  data.set('sync_linked', '1')
+  data.set('summary', 'sync citation')
+  await expect(actions.default(event(data))).rejects.toMatchObject({ status: 303 })
+
+  const afterSecond = (await getEntry(db, secondEntry))!
+  expect(afterSecond.sightings[0].title).toBe('Updated Shared Title')
+  expect(afterSecond.sightings[0].report_date).toBe('1959')
+  expect(afterSecond.sightings[0].note).toBe('keep my note')
+  expect(afterSecond.sightings[0].media[0].box).toBe('[[40,10,10,10]]')
+})

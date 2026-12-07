@@ -21,7 +21,7 @@ import { CITE_KINDS, CITES_MAX, CLOSENESS, CONTEXTS, datingOriginal, parseContex
 import { candidates } from '$lib/server/candidates'
 import { addComment, cleanComment, commentsOf, setCommentHidden } from '$lib/server/comments'
 import { tagList, taxonomy } from '$lib/server/tags'
-import { addSighting, CITATION_FIELDS, citesEvidence, CiteValidationError, createEntry, editEntry, editSighting, ENTRY_HISTORY_PAGE, getEntry, getEntryRow, getSighting, heldPictures, history, linkSightings, list, mediaVisible, mergeEntry, mergedInto, namedVias, openReports, preserveHiddenCites, putBackSighting, rawCitesOfSighting, readBoxes, readEntryFields, readSightingFields, redactRevision, removeSighting, resolveReport, restoreSighting, sameIds, SEARCH_LENGTH_MAX, SEARCH_TERMS_MAX, setHidden, SightingLimitError, SIGHTINGS_MAX, unmergeEntry, validateBatchCites, validateCiteTargets, viaKey, viaRows, type Cite, type SightingFields, type StoredImage, type ViaPicture } from '$lib/server/entries'
+import { addSighting, CITATION_FIELDS, citesEvidence, CiteValidationError, createEntry, editEntry, editSighting, editSource, ENTRY_HISTORY_PAGE, getEntry, getEntryRow, getSighting, getVisibleSource, heldPictures, history, linkedSightings, linkSightings, list, mediaVisible, mergeEntry, mergedInto, namedVias, openReports, preserveHiddenCites, putBackSighting, rawCitesOfSighting, readBoxes, readCitationFields, readEntryFields, readSightingFields, redactRevision, removeSighting, resolveReport, restoreSighting, sameIds, SEARCH_LENGTH_MAX, SEARCH_TERMS_MAX, setHidden, SHARED_SYNC_MAX, SIGHTING_FIELDS, SightingLimitError, SIGHTINGS_MAX, syncLinkedSightings, unmergeEntry, validateBatchCites, validateCiteTargets, viaKey, viaRows, type Cite, type SightingFields, type StoredImage, type ViaPicture } from '$lib/server/entries'
 import { chargeWrites, env, guardWrite, ipHash } from '$lib/server/guard'
 import { archiveCited } from '$lib/server/archive'
 import { scheduleAtlasSync } from '$lib/server/atlas-evidence'
@@ -352,7 +352,7 @@ function sightingForm(input: Json, allowDraftCites = false) {
   const form = new FormData()
   const put = (name: string, value: string) => { if (value.trim()) form.set(name, value) }
   put('url', link(input.url, 'url'))
-  for (const name of ['place', 'title', 'author', 'publisher', 'report_date', 'container', 'volume', 'number', 'original_date', 'page', 'note']) put(name, text(input[name]))
+  for (const name of ['place', 'title', 'author', 'publisher', 'report_date', 'container', 'volume', 'number', 'original_date', 'page', 'note', 'location', 'lat', 'lng']) put(name, text(input[name]))
   put('source_kind', choice(input.source_kind, SOURCE_KINDS, 'source_kind'))
   put('publication_kind', choice(input.publication_kind, PUBLICATION_KINDS, 'publication_kind'))
   put('style', choice(input.style, STYLES, 'style'))
@@ -589,6 +589,46 @@ function withScript(input: Json, tags: readonly Tag[]): Json {
   return given.some(name => name && scripts.has(name)) ? input : { ...input, tags: [...items(input.tags), DEFAULT_SCRIPT_TAG] }
 }
 
+// Resolves an optional `from_sighting` seed: merges its citation, document-level fields, vias and stored
+// pictures into the input, with any explicitly given input fields taking precedence.
+async function resolveFromSighting(db: D1Database, input: Json): Promise<{ merged: Json; seedMedia: StoredImage[] | null; seedViaPictures: Map<string, ViaPicture> }> {
+  if (input.from_sighting === undefined || input.from_sighting === null || input.from_sighting === '') {
+    return { merged: input, seedMedia: null, seedViaPictures: new Map() }
+  }
+  const seedId = positiveInt(input.from_sighting, 'from_sighting')
+  const seed = await getSighting(db, seedId)
+  const seedEntry = seed && !seed.hidden_at ? await getEntryRow(db, seed.entry_id) : null
+  if (!seed || !seedEntry || seedEntry.hidden_at || seedEntry.merged_into) {
+    throw new Refusal(`Sighting ${seedId} was not found.`)
+  }
+  const base: Json = {
+    place: seed.place,
+    ...Object.fromEntries(CITATION_FIELDS.map(field => [field, seed[field]])),
+    original_date: seed.original_date,
+    page: seed.page,
+    location: seed.location,
+    lat: seed.lat,
+    lng: seed.lng,
+    vias: seed.vias.map(({ id: _, ...via }) => via),
+  }
+  const merged: Json = { ...base }
+  for (const [key, value] of Object.entries(input)) {
+    if (value !== undefined) merged[key] = value
+  }
+  const seedViaPictures = new Map(seed.vias.flatMap(via => via.pictures ?? []).map(picture => [picture.image_key, picture]))
+  let seedMedia: StoredImage[] | null = null
+  if (input.pictures === undefined && seed.media.length) {
+    seedMedia = seed.media.map((picture, index) => {
+      if (index === 0 && input.marks !== undefined) {
+        const box = marksOn(input.marks, picture.image_w, picture.image_h)
+        return { ...picture, box, thumb_key: picture.image_key }
+      }
+      return { ...picture, box: null, thumb_key: picture.image_key }
+    })
+  }
+  return { merged, seedMedia, seedViaPictures }
+}
+
 async function addRecord(event: RequestEvent, input: Json) {
   await guard(event, 'ADDS')
   const inputs = items(input.sightings).map(record)
@@ -598,13 +638,19 @@ async function addRecord(event: RequestEvent, input: Json) {
   const { fields: entry, error } = readEntryFields(entryForm(withScript(input, tags), tags.map(tag => tag.name), value => places(value, inputs.length, 'evidence')), tags)
   if (error) throw new Refusal(said(error))
   const { DB, MEDIA } = env(event)
-  const stated = inputs.map((sighting, index) => {
-    const form = sightingForm(sighting, true)
-    const vias = viaPictureItems(items(sighting.vias).map(record), form)
+  const stated = []
+  for (const [index, sighting] of inputs.entries()) {
+    const { merged, seedMedia, seedViaPictures } = await resolveFromSighting(DB, sighting)
+    const form = sightingForm(merged, true)
+    const keepSeedVias = sighting.vias === undefined && seedViaPictures.size > 0
+    const vias = keepSeedVias ? [] : viaPictureItems(items(merged.vias).map(record), form)
     const preview = readSightingFields(form)
-    if (!items(sighting.pictures).length && !vias.some(row => row?.length) && !citesEvidence(preview)) throw new Refusal(`Sighting ${index + 1}: ${said('evidence')}`)
-    return { form, vias, pictures: sighting.pictures, cites: preview.cites }
-  })
+    const hasSeedMedia = Boolean(seedMedia?.length)
+    if (!hasSeedMedia && !items(merged.pictures).length && !vias.some(row => row?.length) && !keepSeedVias && !citesEvidence(preview)) {
+      throw new Refusal(`Sighting ${index + 1}: ${said('evidence')}`)
+    }
+    stated.push({ form, vias, pictures: merged.pictures, cites: preview.cites, seedMedia, seedViaPictures, keepSeedVias, seedVias: merged.vias })
+  }
   const badBatchCite = validateBatchCites(stated.map(item => ({ cites: item.cites })))
   if (badBatchCite) throw new Refusal(`Sighting ${badBatchCite.sighting}: ${said(badBatchCite.error)}`)
   for (const [index, item] of stated.entries()) {
@@ -614,15 +660,17 @@ async function addRecord(event: RequestEvent, input: Json) {
   if (!(await chargeWrites(event, 'ADDS', stated.length - 1))) throw new Refusal(said('slow'))
   const budget = { bytes: PICTURES_BODY_MAX, fetches: FETCHES_MAX }
   const read = []
-  for (const { form, vias, pictures } of stated) {
-    const own = await readPictures(event, pictures, budget)
-    const via = await readViaPictures(event, planViaPictures(event, vias), budget)
-    read.push({ fields: readSightingFields(form, via.pictures.map(row => row ?? [])), pictures: own, files: via.files })
+  for (const { form, vias, pictures, seedMedia, seedViaPictures, keepSeedVias, seedVias } of stated) {
+    const own = seedMedia ? [] : await readPictures(event, pictures, budget)
+    const via = keepSeedVias
+      ? { pictures: items(seedVias).map(row => (record(row).pictures as ViaPicture[] | undefined) ?? []), files: [] as ReadImage[] }
+      : await readViaPictures(event, planViaPictures(event, vias, seedViaPictures), budget)
+    read.push({ fields: readSightingFields(form, via.pictures.map(row => row ?? [])), pictures: own, seedMedia, files: via.files })
   }
   const drafts = []
-  for (const { fields, pictures, files } of read) {
+  for (const { fields, pictures, seedMedia, files } of read) {
     await storeImages(MEDIA, files)
-    drafts.push({ fields, media: await storeImages(MEDIA, pictures) })
+    drafts.push({ fields, media: seedMedia ?? await storeImages(MEDIA, pictures) })
   }
   const person = await agentWriter(event, DB, agentSaid(input))
   const id = await createEntry(DB, entry, drafts[0].fields, drafts[0].media, { actor: person.id, ip: await ipHash(event) }, drafts.slice(1))
@@ -638,19 +686,23 @@ async function addSightingTo(event: RequestEvent, input: Json) {
   const { id, found } = await openRecord(event, input.record)
   const { DB, MEDIA } = env(event)
   if (found.sightings.length >= SIGHTINGS_MAX) throw new Refusal(said('sightingLimit'))
-  const form = sightingForm(input)
-  const vias = viaPictureItems(items(input.vias).map(record), form)
+  const { merged, seedMedia, seedViaPictures } = await resolveFromSighting(DB, input)
+  const form = sightingForm(merged)
+  const keepSeedVias = input.vias === undefined && seedViaPictures.size > 0
+  const vias = keepSeedVias ? [] : viaPictureItems(items(merged.vias).map(record), form)
   const preview = readSightingFields(form)
-  if (!items(input.pictures).length && !vias.some(row => row?.length) && !citesEvidence(preview)) throw new Refusal(said('evidence'))
+  if (!seedMedia?.length && !items(merged.pictures).length && !vias.some(row => row?.length) && !keepSeedVias && !citesEvidence(preview)) throw new Refusal(said('evidence'))
   const badCite = await validateCiteTargets(DB, preview.cites)
   if (badCite) throw new Refusal(said(badCite))
   // One sighting takes what its form takes in one request, its pictures and those of its vias together.
   const budget = { bytes: MAX_WRITE_BODY, fetches: FETCHES_MAX }
-  const pictures = await readPictures(event, input.pictures, budget)
-  const via = await readViaPictures(event, planViaPictures(event, vias), budget)
+  const pictures = seedMedia ? [] : await readPictures(event, merged.pictures, budget)
+  const via = keepSeedVias
+    ? { pictures: items(merged.vias).map(row => (record(row).pictures as ViaPicture[] | undefined) ?? []), files: [] as ReadImage[] }
+    : await readViaPictures(event, planViaPictures(event, vias, seedViaPictures), budget)
   const fields = readSightingFields(form, via.pictures.map(row => row ?? []))
   await storeImages(MEDIA, via.files)
-  const media = await storeImages(MEDIA, pictures)
+  const media = seedMedia ?? await storeImages(MEDIA, pictures)
   const person = await agentWriter(event, DB, agentSaid(input))
   let sighting: number | null
   try { sighting = await addSighting(DB, id, fields, media, { actor: person.id, ip: await ipHash(event) }) } catch (cause) {
@@ -703,6 +755,7 @@ async function editSightingOf(event: RequestEvent, input: Json) {
   const now: Json = {
     place: sighting.place, ...Object.fromEntries(CITATION_FIELDS.map(field => [field, sighting[field]])),
     original_date: sighting.original_date, page: sighting.page, contexts: parseContexts(sighting.contexts), style: sighting.style, types: parseSightingTypes(sighting.types), note: sighting.note, closeness: sighting.closeness,
+    location: sighting.location, lat: sighting.lat, lng: sighting.lng,
     quotes: quotations(sighting.quotes), vias: sighting.vias.map(({ id: _, ...via }) => via),
     cites: rawCites,
   }
@@ -739,13 +792,71 @@ async function editSightingOf(event: RequestEvent, input: Json) {
     media = []
     for (const picture of pictures) media.push('image_key' in picture ? picture : (await storeImages(MEDIA, [picture]))[0])
   }
+  const linkedTargets = input.sync_linked === true ? (await linkedSightings(DB, sighting)).items : []
+  if (linkedTargets.length && !(await chargeWrites(event, 'EDITS', linkedTargets.length))) {
+    throw new Refusal(said('slow'))
+  }
   const person = await agentWriter(event, DB, agentSaid(input))
-  const result = await editSighting(DB, sighting.id, rev, fields, media, { actor: person.id, ip: await ipHash(event) }, summaryOf(input), id)
+  const who = { actor: person.id, ip: await ipHash(event) }
+  const summary = summaryOf(input)
+  const result = await editSighting(DB, sighting.id, rev, fields, media, who, summary, id)
   if (!result.ok) throw result.code === 'conflict' ? changed((await getEntry(DB, id))?.sightings.find(row => row.id === sighting.id)?.rev ?? rev) : new Refusal(said(result.code))
-  notifyIndexNow(event, { entries: [id], sources: citedBy(sighting) })
+  let synced: { record: ReturnType<typeof shown>; sighting: number; rev: number }[] = []
+  let skipped = 0
+  if (linkedTargets.length) {
+    const prevFields = {
+      ...Object.fromEntries(SIGHTING_FIELDS.map(field => [field, sighting[field]])),
+      vias: sighting.vias.map(({ id: _, ...via }) => via),
+      cites: rawCites,
+    } as SightingFields
+    const propagated = await syncLinkedSightings(DB, sighting, prevFields, fields, who, summary, linkedTargets.map(item => item.id))
+    synced = propagated.updated.map(item => ({ record: shown(event, item.entry_id), sighting: item.id, rev: item.rev }))
+    skipped = propagated.skipped
+  }
+  notifyIndexNow(event, { entries: [...new Set([id, ...synced.map(item => item.record.id)])], sources: citedBy(sighting) })
   archiveCited(event, [fields])
   const warnings = await citeDateWarnings(DB, [fields])
-  return { record: shown(event, id), sighting: sighting.id, rev: result.rev, ...(warnings.length ? { warnings } : {}) }
+  return { record: shown(event, id), sighting: sighting.id, rev: result.rev, ...(synced.length ? { synced } : {}), ...(skipped ? { skipped } : {}), ...(warnings.length ? { warnings } : {}) }
+}
+
+async function editSourceTo(event: RequestEvent, input: Json) {
+  await guard(event, 'EDITS')
+  const sourceId = positiveInt(input.source, 'source')
+  const { DB } = env(event)
+  const current = await getVisibleSource(DB, sourceId)
+  if (!current) throw new Refusal(`Source ${sourceId} was not found.`)
+  const form = new FormData()
+  for (const field of CITATION_FIELDS) {
+    const value = input[field] === undefined ? current[field] : input[field]
+    if (value !== null && value !== undefined && String(value).trim()) form.set(field, String(value))
+  }
+  const citation = readCitationFields(form)
+  const { results: direct } = await DB.prepare(`
+    SELECT s.id FROM (
+      SELECT id, entry_id, hidden_at FROM sightings INDEXED BY sightings_by_source WHERE source_id = ?1 ORDER BY id LIMIT ?2
+    ) s
+    CROSS JOIN entries e ON e.id = s.entry_id
+    WHERE s.hidden_at IS NULL AND e.hidden_at IS NULL AND e.merged_into IS NULL
+  `).bind(sourceId, (SHARED_SYNC_MAX + 1) * 4).all<{ id: number }>()
+  if (direct.length > SHARED_SYNC_MAX) throw new Refusal(`Source ${sourceId} has more than ${SHARED_SYNC_MAX} sightings; edit individual sightings instead.`)
+  if (direct.length > 1 && !(await chargeWrites(event, 'EDITS', direct.length - 1))) throw new Refusal(said('slow'))
+  const person = await agentWriter(event, DB, agentSaid(input))
+  const result = await editSource(DB, sourceId, citation, { actor: person.id, ip: await ipHash(event) }, summaryOf(input))
+  if (!result.ok) {
+    if (result.code === 'tooMany') throw new Refusal(`Source ${sourceId} has more than ${SHARED_SYNC_MAX} sightings; edit individual sightings instead.`)
+    if (result.code === 'blank') throw new Refusal('A source citation cannot be blank.')
+    if (result.code === 'unchanged') return { source: sourceId, updated: [] }
+    throw new Refusal(`Source ${sourceId} was not found.`)
+  }
+  notifyIndexNow(event, {
+    entries: [...new Set(result.updated.map(item => item.entry_id))],
+    sources: [...new Set([sourceId, result.sourceId])],
+  })
+  return {
+    source: result.sourceId,
+    updated: result.updated.map(item => ({ record: shown(event, item.entry_id), sighting: item.id, rev: item.rev })),
+    ...(result.skipped ? { skipped: result.skipped } : {}),
+  }
 }
 
 async function linkSightingsOf(event: RequestEvent, input: Json) {
@@ -1150,7 +1261,7 @@ To add a character:
 3. Cite the work the character appears in as the sighting's source, with author, title, publisher, date and page. Cite where you found it, such as a post or a chat message that shows the page, as a via, with its author, date, link and the words you quote, and its pictures when you have them.
 4. A chat message, a forum post or a personal communication is evidence and is cited as one: the author as they sign, the date of that message, the words quoted, the group or channel as container, the service as publisher, and no title. A private message, a letter or a conversation has no container and takes source_kind personal. Each message is its own citation; never reuse another message's author or date.
 
-To correct a record or a sighting, read it with get_record and call edit_record or edit_sighting with the rev it shows, giving only what changes. Say what changed and why in summary. Merge two records with merge_records only when their evidence pictures clearly show the exact same written form; when unsure, leave them separate and add a related claim with relationship "uncertain". Use get_history and restore_revision to inspect or revert earlier changes.
+To correct a record or a sighting, read it with get_record and call edit_record or edit_sighting with the rev it shows, giving only what changes. Say what changed and why in summary. When multiple characters share one evidence image or source, pass from_sighting (and optional marks) on add_record or add_sighting to reuse its citation and pictures; pass sync_linked: true on edit_sighting or call edit_source to update the shared citation across all linked sightings at once. Merge two records with merge_records only when their evidence pictures clearly show the exact same written form; when unsure, leave them separate and add a related claim with relationship "uncertain". Use get_history and restore_revision to inspect or revert earlier changes.
 
 Every change you make is shown as an agent's. Say what you are in agent on each add and edit: the harness you run in and the model you run on.
 
@@ -1327,13 +1438,13 @@ const TOOLS: Tool[] = [
     inputSchema: { type: 'object', required: ['sightings', 'agent'], properties: {
       agent: AGENT,
       ...recordFields({ type: 'array', items: { type: 'integer', minimum: 1 }, description: 'The sightings that support this, by their place in `sightings`, from 1.' }),
-      sightings: { type: 'array', minItems: 1, maxItems: ADD_SIGHTINGS_MAX, items: { type: 'object', properties: SIGHTING } },
+      sightings: { type: 'array', minItems: 1, maxItems: ADD_SIGHTINGS_MAX, items: { type: 'object', properties: { ...SIGHTING, from_sighting: { type: 'integer', minimum: 1, description: 'Copy citation, document fields, vias and stored pictures from an existing visible sighting id. Any explicitly given fields override the seed.' }, marks: { type: 'array', maxItems: BOXES_MAX, items: { type: 'array', minItems: 4, maxItems: 4, items: { type: 'integer', minimum: 0 } }, description: 'Boxes [x, y, width, height] on the first picture inherited from from_sighting, in pixels.' } } } },
     } },
   },
   {
     name: 'add_sighting', title: 'Add evidence to a record', annotations: ADDS, run: addSightingTo,
     description: `Add one more place a recorded form was seen. ${SIGHTING_RULE} Answers the record and the new sighting's id.`,
-    inputSchema: { type: 'object', required: ['record', 'agent'], properties: { record: RECORD, agent: AGENT, ...SIGHTING } },
+    inputSchema: { type: 'object', required: ['record', 'agent'], properties: { record: RECORD, agent: AGENT, ...SIGHTING, from_sighting: { type: 'integer', minimum: 1, description: 'Copy citation, document fields, vias and stored pictures from an existing visible sighting id. Any explicitly given fields override the seed.' }, marks: { type: 'array', maxItems: BOXES_MAX, items: { type: 'array', minItems: 4, maxItems: 4, items: { type: 'integer', minimum: 0 } }, description: 'Boxes [x, y, width, height] on the first picture inherited from from_sighting, in pixels.' } } },
   },
   {
     name: 'edit_record', title: 'Edit a record', annotations: EDITS, run: editRecordOf,
@@ -1348,9 +1459,21 @@ const TOOLS: Tool[] = [
   },
   {
     name: 'edit_sighting', title: 'Edit evidence on a record', annotations: EDITS, run: editSightingOf,
-    description: `Change one sighting of a record. A field left out stays as it is; quotes, vias, cites and pictures given replace the whole list. Keep a picture by giving its address from get_record. When a via gives pictures, the chain's pictures are those given: a via holds exactly its own list, and a via that leaves them out keeps the ones it has. When no via gives pictures, each via keeps its own, even one left out of vias. ${SIGHTING_RULE} Answers the new rev.`,
+    description: `Change one sighting of a record. A field left out stays as it is; quotes, vias, cites and pictures given replace the whole list. Keep a picture by giving its address from get_record. When a via gives pictures, the chain's pictures are those given: a via holds exactly its own list, and a via that leaves them out keeps the ones it has. When no via gives pictures, each via keeps its own, even one left out of vias. Set sync_linked to true to propagate changed citation fields (and matching document fields on same-image sightings) to linked sightings. ${SIGHTING_RULE} Answers the new rev.`,
     inputSchema: { type: 'object', required: ['record', 'sighting', 'rev', 'agent'], properties: {
-      agent: AGENT, record: RECORD, sighting: { type: 'integer', minimum: 1, description: 'The sighting\'s id in get_record.' }, rev: REV, summary: SUMMARY, ...SIGHTING,
+      agent: AGENT, record: RECORD, sighting: { type: 'integer', minimum: 1, description: 'The sighting\'s id in get_record.' }, rev: REV, summary: SUMMARY,
+      sync_linked: { type: 'boolean', description: `When true, propagate changed citation fields (and matching document fields on same-image sightings) to up to ${SHARED_SYNC_MAX} linked sightings.` },
+      ...SIGHTING,
+    } },
+  },
+  {
+    name: 'edit_source', title: 'Edit shared source citation', annotations: EDITS, run: editSourceTo,
+    description: `Update citation fields on a shared source across all visible sightings directly citing it (up to ${SHARED_SYNC_MAX}). Unspecified fields stay as they are; pass an empty string to clear a field.`,
+    inputSchema: { type: 'object', required: ['source', 'agent'], properties: {
+      agent: AGENT,
+      source: { type: 'integer', minimum: 1, description: 'Source id from get_record.' },
+      summary: SUMMARY,
+      ...CITATION,
     } },
   },
   {
