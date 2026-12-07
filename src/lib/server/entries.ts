@@ -1305,10 +1305,16 @@ export async function syncLinkedSightings(
       }
       if (stillSameImage) {
         for (const field of changedImageFields) {
+          if (field === 'lat' || field === 'lng') continue
           if (live[field] === prev[field] && fields[field] !== next[field]) {
             ;(fields as Record<string, unknown>)[field] = next[field]
             dirty = true
           }
+        }
+        if ((prev.lat !== next.lat || prev.lng !== next.lng) && live.lat === prev.lat && live.lng === prev.lng && (fields.lat !== next.lat || fields.lng !== next.lng)) {
+          fields.lat = next.lat
+          fields.lng = next.lng
+          dirty = true
         }
       }
       if (!dirty) { untouched = true; break }
@@ -1343,8 +1349,8 @@ export async function editSource(
   if (oldHash === newHash) return { ok: false, code: 'unchanged' }
 
   const scanCap = (SHARED_SYNC_MAX + 1) * 4
-  const { results } = await db.prepare(`
-    SELECT s.id, s.entry_id
+  const { results: rawRows } = await db.prepare(`
+    SELECT s.id, s.entry_id, (s.hidden_at IS NULL AND ${LIVE}) AS visible
     FROM (
       SELECT id, entry_id, hidden_at
       FROM sightings INDEXED BY sightings_by_source
@@ -1352,9 +1358,10 @@ export async function editSource(
       ORDER BY id
       LIMIT ?2
     ) s
-    CROSS JOIN entries e ON e.id = s.entry_id
-    WHERE s.hidden_at IS NULL AND ${LIVE}
-  `).bind(sourceId, scanCap).all<{ id: number; entry_id: number }>()
+    LEFT JOIN entries e ON e.id = s.entry_id
+  `).bind(sourceId, scanCap).all<{ id: number; entry_id: number; visible: number }>()
+  if (rawRows.length >= scanCap) return { ok: false, code: 'tooMany', count: rawRows.length }
+  const results = rawRows.filter(row => row.visible === 1)
   if (!results.length) return { ok: false, code: 'missing' }
   if (results.length > SHARED_SYNC_MAX) return { ok: false, code: 'tooMany', count: results.length }
 

@@ -30,6 +30,7 @@
   let sharedPreviewUrl = $state<string | null>(null)
   let sharedPdf = $state<{ file: Blob; pages: number; page: number } | null>(null)
   let sharedBusy = $state(false)
+  let sharedTurn = 0
   let sharedBad = $state<'field.imageBad' | 'field.pdfTooLarge' | null>(null)
   let sharedOver = $state(false)
   let seededMedia = $state(untrack(() => seed?.media[0] ?? null))
@@ -52,6 +53,7 @@
 
   async function takeShared(source: Blob | null | undefined, page = 1) {
     if (!source) return
+    const turn = ++sharedTurn
     sharedBad = null
     sharedBusy = true
     try {
@@ -61,23 +63,29 @@
         sheet = { file: source, pages: drawn.pages, page }
         image = drawn.image
       }
-      sharedPicture = await prepare(image, sheet !== null)
+      const prepared = await prepare(image, sheet !== null)
+      const thumb = await thumbnail(prepared.bitmap, null)
+      if (turn !== sharedTurn) return
+      sharedPicture = prepared
       sharedPdf = sheet
       seededMedia = null
       seededBitmap = null
-      setFiles(sharedInput, sharedPicture.file)
+      setFiles(sharedInput, prepared.file)
       if (sharedPreviewUrl) URL.revokeObjectURL(sharedPreviewUrl)
-      sharedPreviewUrl = URL.createObjectURL(sharedPicture.file)
-      setFiles(sharedThumbInput, await thumbnail(sharedPicture.bitmap, null))
+      sharedPreviewUrl = URL.createObjectURL(prepared.file)
+      setFiles(sharedThumbInput, thumb)
     } catch (error) {
+      if (turn !== sharedTurn) return
       sharedBad = error instanceof Error && error.message === 'large' ? 'field.pdfTooLarge' : 'field.imageBad'
       clearShared()
     } finally {
-      sharedBusy = false
+      if (turn === sharedTurn) sharedBusy = false
     }
   }
 
   function clearShared() {
+    sharedTurn++
+    sharedBusy = false
     sharedPicture = null
     sharedPdf = null
     seededMedia = null
