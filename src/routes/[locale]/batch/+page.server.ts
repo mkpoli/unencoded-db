@@ -2,28 +2,37 @@ import { fail, redirect } from '@sveltejs/kit'
 import { valuesOf } from '$lib/claims'
 import { recordCode } from '$lib/code'
 import { BATCH_ROWS_MAX } from '$lib/limits'
-import { citesEvidence, createEntry, readEntryFields, readSightingFields, validateCiteTargets } from '$lib/server/entries'
+import { addSighting, citesEvidence, createEntry, getEntryRow, readBoxes, readEntryFields, readSightingFields, SightingLimitError, SIGHTINGS_MAX, validateCiteTargets, type StoredImage } from '$lib/server/entries'
 import { chargeWrites, env, guardWrite, ipHash } from '$lib/server/guard'
 import { archiveCited } from '$lib/server/archive'
 import { scheduleAtlasSync } from '$lib/server/atlas-evidence'
+import { MAX_IMAGE, MAX_THUMB, prepareImage, storeImage } from '$lib/server/image'
 import { notifyIndexNow } from '$lib/server/indexnow'
 import { writer } from '$lib/server/people'
 import { taxonomy } from '$lib/server/tags'
-import { readViaPictures, storeImages, uploadedImages } from '../../_submission.server'
+import { loadBatchSightingSeed, loadSourceSeed, readImages, readViaPictures, recordNamed, storeImages, type ReadImage } from '../../_submission.server'
 import type { Actions, PageServerLoad } from './$types'
 
-export const load: PageServerLoad = async (event) => taxonomy(env(event).DB)
+export const load: PageServerLoad = async (event) => {
+  const { DB } = env(event)
+  const [{ tags, groups }, seed, sourceSeed] = await Promise.all([
+    taxonomy(DB),
+    loadBatchSightingSeed(DB, event.url.searchParams.get('sighting')),
+    loadSourceSeed(DB, event.url.searchParams.get('source')),
+  ])
+  return { tags, groups, seed, sourceSeed: seed ? null : sourceSeed }
+}
 
 // Row 0 names no row.
 const reject = <Values>(status: 400 | 429, error: string, values: Values, row = 0) => fail(status, { error, row, values })
-const filled = (value: FormDataEntryValue | undefined) => value instanceof File && value.size > 0
+const filled = (value: FormDataEntryValue | null | undefined) => value instanceof File && value.size > 0
+type Prepared = NonNullable<Awaited<ReturnType<typeof prepareImage>>>
 
 export const actions: Actions = {
-  // One source and shared tags, and a row for each character: `ids`, `row_note` and the picker's `image`,
-  // `thumb` and `box` repeat once per row, so the nth of each belongs to the nth row. Each row is saved by
-  // `createEntry`, as a single add is. The request has paid for one add in `guardWrite`; the other rows are
-  // charged to the same allowance below, before anything is written, so a batch never gets past the rate
-  // limit that the same characters added one at a time would meet.
+  // One source, optional shared evidence image, and shared tags, with a row for each character.
+  // Each row either creates a new record (`ids`) or attaches evidence to an existing record (`row_record`),
+  // with its own crop mark (`row_shared_box` / `row_shared_thumb`) on the shared image, or its own picture
+  // (`image` / `thumb` / `box`) when no shared image is used.
   default: async (event) => {
     await guardWrite(event, 'ADDS')
     const { DB, MEDIA } = env(event)
@@ -33,52 +42,174 @@ export const actions: Actions = {
     for (const name of ['tags_present', 'tag', 'tags', 'genres_present', 'genre', 'collections_present', 'collection']) {
       for (const value of form.getAll(name)) sharedFiling.append(name, value)
     }
+    const seed = await loadBatchSightingSeed(DB, String(form.get('seed') ?? ''))
     const { fields: base, error: baseError } = readEntryFields(sharedFiling, tags), shared = readSightingFields(form)
-    const ids = form.getAll('ids').map(String), notes = form.getAll('row_note').map(String)
+    const ids = form.getAll('ids').map(String)
+    const records = form.getAll('row_record').map(String)
+    const notes = form.getAll('row_note').map(String)
+    const sharedBoxes = form.getAll('row_shared_box').map(String)
+    const sharedThumbs = form.getAll('row_shared_thumb')
     const files = form.getAll('image'), thumbs = form.getAll('thumb'), boxes = form.getAll('box')
-    const count = Math.max(ids.length, notes.length, files.length)
-    const typed = Array.from({ length: Math.min(count, BATCH_ROWS_MAX) }, (_, i) => ({ ids: ids[i] ?? '', note: notes[i] ?? '' }))
+    const count = Math.max(ids.length, records.length, notes.length, files.length, sharedBoxes.length)
+    const typed = Array.from({ length: Math.min(count, BATCH_ROWS_MAX) }, (_, i) => ({
+      ids: ids[i] ?? '',
+      record: records[i] ?? '',
+      note: notes[i] ?? '',
+    }))
     const sharedTags = valuesOf(base.claims, 'tag')
     const sharedCollections = valuesOf(base.claims, 'collection')
     const values = { tags: sharedTags, collections: sharedCollections, ...shared, rows: typed }
     if (baseError) return reject(400, baseError, values)
-    const shots = await readViaPictures(form)
+    const shots = await readViaPictures(form, seed?.values.vias)
     if (shots.error) return reject(400, shots.error, values)
     const cited = readSightingFields(form, shots.all)
     if (count > BATCH_ROWS_MAX) return reject(400, 'batchTooMany', values)
+
+    // Optional shared image: either uploaded once (`shared_image`) or kept from the seed sighting (`seed_media_key`).
+    const sharedFile = form.get('shared_image')
+    const sharedThumbFile = form.get('shared_thumb')
+    const seedMediaKey = String(form.get('seed_media_key') ?? '').trim()
+    let uploadedShared: { image: Prepared; thumb: Prepared } | null = null
+    let seededShared: StoredImage | null = null
+
+    if (filled(sharedFile)) {
+      if ((sharedFile as File).size > MAX_IMAGE) return reject(400, 'image', values)
+      const image = await prepareImage(sharedFile as File, MAX_IMAGE)
+      if (!image) return reject(400, 'image', values)
+      let thumb = image
+      if (filled(sharedThumbFile)) {
+        if ((sharedThumbFile as File).size > MAX_THUMB) return reject(400, 'image', values)
+        const preparedThumb = await prepareImage(sharedThumbFile as File, MAX_THUMB)
+        if (!preparedThumb) return reject(400, 'image', values)
+        thumb = preparedThumb
+      }
+      uploadedShared = { image, thumb }
+    } else if (seedMediaKey) {
+      const matched = seed?.media.find(picture => picture.image_key === seedMediaKey) ?? null
+      if (!matched) return reject(400, 'image', values)
+      seededShared = matched
+    }
+
+    const hasSharedPicture = Boolean(uploadedShared || seededShared)
+    const sharedWidth = uploadedShared?.image.width ?? seededShared?.image_w ?? 0
+    const sharedHeight = uploadedShared?.image.height ?? seededShared?.image_h ?? 0
+
     // A row with nothing in it is skipped, so a spare row costs nothing.
-    const chosen = typed.map((row, index) => ({ ...row, index, picture: filled(files[index]) })).filter(row => row.ids.trim() || row.note.trim() || row.picture)
+    const chosen = typed
+      .map((row, index) => ({
+        ...row,
+        index,
+        picture: filled(files[index]),
+        sharedBox: (sharedBoxes[index] ?? '').trim(),
+      }))
+      .filter(row => row.ids.trim() || row.record.trim() || row.note.trim() || row.picture || (hasSharedPicture && row.sharedBox))
     if (!chosen.length) return reject(400, 'batchRows', values)
 
-    const rows = []
-    for (const row of chosen) {
-      const entry = new FormData()
-      entry.set('ids', row.ids)
-      for (const tag of sharedTags) entry.append('tag', tag)
-      if (sharedCollections.length) {
-        entry.set('collections_present', '1')
-        for (const collection of sharedCollections) entry.append('collection', collection)
-      }
-      const { fields, error } = readEntryFields(entry, tags)
-      if (error) return reject(400, error, values, row.index + 1)
-      if (!row.picture && !citesEvidence(cited)) return reject(400, 'evidence', values, row.index + 1)
-      rows.push({ ...row, fields })
+    type PlannedRow = {
+      index: number
+      note: string
+      targetId: number | null
+      fields: ReturnType<typeof readEntryFields>['fields'] | null
+      sharedBox: string | null
+      sharedThumb: Prepared | null
+      ownPictures: ReadImage[]
     }
+
+    const rows: PlannedRow[] = []
+    const targetCounts = new Map<number, number>()
+    for (const row of chosen) {
+      const targetText = row.record.trim()
+      let targetId: number | null = null
+      let fields: PlannedRow['fields'] = null
+
+      if (targetText) {
+        targetId = recordNamed(targetText)
+        if (!targetId) return reject(400, 'batchRecord', values, row.index + 1)
+        const existing = await getEntryRow(DB, targetId)
+        if (!existing || existing.hidden_at || existing.merged_into) return reject(400, 'batchRecord', values, row.index + 1)
+        const nextCount = (targetCounts.get(targetId) ?? existing.sightings) + 1
+        if (nextCount > SIGHTINGS_MAX) return reject(400, 'sightingLimit', values, row.index + 1)
+        targetCounts.set(targetId, nextCount)
+      } else {
+        const entry = new FormData()
+        entry.set('ids', row.ids)
+        for (const tag of sharedTags) entry.append('tag', tag)
+        if (sharedCollections.length) {
+          entry.set('collections_present', '1')
+          for (const collection of sharedCollections) entry.append('collection', collection)
+        }
+        const read = readEntryFields(entry, tags)
+        if (read.error) return reject(400, read.error, values, row.index + 1)
+        fields = read.fields
+      }
+
+      if (!hasSharedPicture && !row.picture && !citesEvidence(cited)) return reject(400, 'evidence', values, row.index + 1)
+
+      let sharedBox: string | null = null
+      let sharedThumb: Prepared | null = null
+      if (hasSharedPicture) {
+        if (row.sharedBox) {
+          sharedBox = readBoxes(row.sharedBox, sharedWidth, sharedHeight)
+          if (!sharedBox) return reject(400, 'image', values, row.index + 1)
+        }
+        const rowThumb = sharedThumbs[row.index]
+        if (filled(rowThumb)) {
+          if ((rowThumb as File).size > MAX_THUMB) return reject(400, 'image', values, row.index + 1)
+          const prepared = await prepareImage(rowThumb as File, MAX_THUMB)
+          if (!prepared) return reject(400, 'image', values, row.index + 1)
+          sharedThumb = prepared
+        }
+      }
+
+      let ownPictures: ReadImage[] = []
+      if (!hasSharedPicture && row.picture) {
+        const own = new FormData()
+        own.set('image', files[row.index])
+        if (thumbs.length === files.length) own.set('thumb', thumbs[row.index])
+        if (boxes.length === files.length) own.set('box', boxes[row.index])
+        const read = await readImages(own)
+        if (read === 'invalid') return reject(400, 'image', values, row.index + 1)
+        ownPictures = read
+      }
+
+      rows.push({ index: row.index, note: row.note, targetId, fields, sharedBox, sharedThumb, ownPictures })
+    }
+
     if (!(await chargeWrites(event, 'ADDS', rows.length - 1))) return reject(429, 'slow', values)
 
     const badCite = await validateCiteTargets(DB, cited.cites)
     if (badCite) return reject(400, badCite, values)
-    const pictures = []
-    for (const row of rows) {
-      const own = new FormData()
-      if (row.picture) {
-        own.set('image', files[row.index])
-        if (thumbs.length === files.length) own.set('thumb', thumbs[row.index])
-        if (boxes.length === files.length) own.set('box', boxes[row.index])
+
+    // Store shared image once (if uploaded) and per-row thumbnails/pictures.
+    // For a seeded image, clear both box and thumb_key so unmarked rows use the uncropped image rather than the seed character's crop.
+    let baseShared: StoredImage | null = seededShared ? { ...seededShared, box: null, thumb_key: seededShared.image_key } : null
+    if (uploadedShared) {
+      await storeImage(MEDIA, uploadedShared.image)
+      if (uploadedShared.thumb.key !== uploadedShared.image.key) await storeImage(MEDIA, uploadedShared.thumb)
+      baseShared = {
+        image_key: uploadedShared.image.key,
+        image_type: uploadedShared.image.type,
+        image_w: uploadedShared.image.width,
+        image_h: uploadedShared.image.height,
+        thumb_key: uploadedShared.thumb.key,
+        box: null,
       }
-      const media = await uploadedImages(own, MEDIA)
-      if (media === 'invalid') return reject(400, 'image', values, row.index + 1)
-      pictures.push(media)
+    }
+
+    const rowMedia: StoredImage[][] = []
+    for (const row of rows) {
+      if (baseShared) {
+        let thumbKey = baseShared.thumb_key
+        if (row.sharedThumb) {
+          await storeImage(MEDIA, row.sharedThumb)
+          thumbKey = row.sharedThumb.key
+        } else if (row.sharedBox) {
+          thumbKey = baseShared.image_key
+        }
+        rowMedia.push([{ ...baseShared, thumb_key: thumbKey, box: row.sharedBox }])
+      } else {
+        rowMedia.push(await storeImages(MEDIA, row.ownPictures))
+      }
     }
 
     await storeImages(MEDIA, shots.files)
@@ -86,13 +217,34 @@ export const actions: Actions = {
     const who = { actor: person.id, ip: await ipHash(event) }
     let first = 0
     const created: number[] = []
+    const touched: number[] = []
     for (const [i, row] of rows.entries()) {
-      const id = await createEntry(DB, row.fields, { ...cited, note: row.note.trim() || cited.note }, pictures[i], who)
-      first ||= id
-      created.push(id)
+      const sightingFields = { ...cited, note: row.note.trim() || cited.note }
+      if (row.targetId !== null) {
+        try {
+          const added = await addSighting(DB, row.targetId, sightingFields, rowMedia[i], who)
+          if (!added) {
+            if (touched.length === 0) return reject(400, 'batchRecord', values, row.index + 1)
+            continue
+          }
+        } catch (cause) {
+          if (cause instanceof SightingLimitError) {
+            if (touched.length === 0) return reject(400, 'sightingLimit', values, row.index + 1)
+            continue
+          }
+          throw cause
+        }
+        first ||= row.targetId
+        touched.push(row.targetId)
+      } else {
+        const id = await createEntry(DB, row.fields!, sightingFields, rowMedia[i], who)
+        first ||= id
+        created.push(id)
+        touched.push(id)
+      }
     }
-    notifyIndexNow(event, { entries: created })
-    scheduleAtlasSync(event, created)
+    notifyIndexNow(event, { entries: [...new Set(touched)] })
+    if (created.length) scheduleAtlasSync(event, created)
     archiveCited(event, [cited])
     redirect(303, `/${event.params.locale}/${recordCode(first)}`)
   },

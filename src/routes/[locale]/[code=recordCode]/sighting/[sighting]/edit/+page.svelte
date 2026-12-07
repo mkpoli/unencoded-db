@@ -49,13 +49,32 @@
       <SightingFields values={form?.values ?? data.sighting} siblings={data.siblings} onphotos={files => pictures?.offer(files)} onready={working => found = working} />
       <div class="field"><label for="summary">{t('form.summary')}</label><input id="summary" class="input" name="summary" maxlength="500" value={form?.summary ?? ''} /></div>
     </section>
+    {#if data.linked.items.length}
+      <fieldset class="panel stack sync">
+        <legend>{t('sighting.syncTitle')}</legend>
+        <label class="sync-check">
+          <input type="checkbox" name="sync_linked" value="1" checked={form?.syncLinked ?? false} />
+          <span>{t(data.linked.more ? 'sighting.syncMore' : 'sighting.syncLabel', { n: data.linked.items.length })}</span>
+        </label>
+        <div class="row linked-list">
+          {#each data.linked.items as item (item.id)}
+            <a class="badge linked" href={href(`/${recordCode(item.entry_id)}#sighting-${item.id}`)} target="_blank" rel="noopener">{recordCode(item.entry_id)} #{item.id}{#if item.ids}{' · '}{item.ids}{/if}</a>
+          {/each}
+        </div>
+      </fieldset>
+    {/if}
     {#if form?.error === 'conflict'}<button class="button" type="submit" disabled>{t('form.save')}</button>{:else}<SubmitBar {busy} cancel={href(`/${recordCode(data.id)}`)} />{/if}
   </form>
   <div class="row elsewhere"><a class="text-link" href={href(`/${recordCode(data.id)}/sighting/${data.sighting.id}/move`)}>{t('sighting.moveLink')}</a><a class="text-link remove" href={href(`/${recordCode(data.id)}/sighting/${data.sighting.id}/remove`)}>{t('sighting.removeLink')}</a></div>
 </div>
 <style>
   .elsewhere { gap:8px 20px } .remove { color:var(--wrong) }
-  .panel { padding:20px; border:1px solid var(--line); border-radius:10px; background:var(--surface) }
+  .panel { padding:20px; border:1px solid var(--line); border-radius:10px; background:var(--surface); margin:0 }
   .current { display:flex; flex-direction:column; gap:16px }
+  .sync legend { padding:0 6px; font-weight:600 }
+  .sync-check { display:flex; align-items:flex-start; gap:10px; cursor:pointer }
+  .sync-check input { flex:none; margin:3px 0 0; accent-color:var(--accent) }
+  .linked-list { gap:6px; flex-wrap:wrap }
+  .linked { text-decoration:none }
   @media(max-width:700px) { .panel { padding:16px } }
 </style>

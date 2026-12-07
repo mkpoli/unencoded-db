@@ -1,9 +1,9 @@
 import { copyOfSource } from '$lib/server/digitized-copies'
 import { readDates } from '$lib/server/date-readings'
-import { error, fail, type RequestEvent } from '@sveltejs/kit'
-import { sourcePage } from '$lib/server/entries'
+import { error, fail, redirect, type RequestEvent } from '@sveltejs/kit'
+import { editSource, readCitationFields, SHARED_SYNC_MAX, sourcePage } from '$lib/server/entries'
 import { sourceLineage } from '$lib/server/source-graph'
-import { env, guardWrite } from '$lib/server/guard'
+import { chargeWrites, env, guardWrite, ipHash } from '$lib/server/guard'
 import { notifyIndexNow } from '$lib/server/indexnow'
 import { tileGlyphs } from '$lib/server/glyphs'
 import { positiveId } from '../../../_submission.server'
@@ -38,7 +38,7 @@ export const load: PageServerLoad = async (event) => {
     ...lineage.citedBy.map(peer => peer.report_date),
   ])
   return { ...found, glyphs, dates, aliases, copy, lineage, ...history, before, archives, archiveChanges: archiveHistory.changes, olderArchives: archiveHistory.older, archivesBefore,
-    archiveNow: offersArchiveNow(found.source.url, archives) }
+    archiveNow: offersArchiveNow(found.source.url, archives), syncMax: SHARED_SYNC_MAX }
 }
 
 async function aliasAction(event: RequestEvent, remove: boolean) {
@@ -78,10 +78,48 @@ async function archiveNowAction(event: RequestEvent) {
   return { archiveError: null, archive: '' }
 }
 
+async function editCitationAction(event: RequestEvent) {
+  await guardWrite(event, 'EDITS')
+  const id = positiveId(event.params.id)
+  if (!id) error(404)
+  const form = await event.request.formData()
+  const citation = readCitationFields(form)
+  const summary = String(form.get('summary') ?? '').trim().slice(0, 500)
+  const db = env(event).DB
+  const { results: direct } = await db.prepare(`
+    SELECT s.id FROM (
+      SELECT id, entry_id, hidden_at FROM sightings INDEXED BY sightings_by_source WHERE source_id = ?1 ORDER BY id LIMIT ?2
+    ) s
+    CROSS JOIN entries e ON e.id = s.entry_id
+    WHERE s.hidden_at IS NULL AND e.hidden_at IS NULL AND e.merged_into IS NULL
+  `).bind(id, (SHARED_SYNC_MAX + 1) * 4).all<{ id: number }>()
+  if (direct.length > SHARED_SYNC_MAX) {
+    return fail(400, { citationError: 'tooMany' as const, citationValues: citation, citationSummary: summary })
+  }
+  if (direct.length > 1 && !(await chargeWrites(event, 'EDITS', direct.length - 1))) {
+    return fail(429, { citationError: 'slow' as const, citationValues: citation, citationSummary: summary })
+  }
+  const person = await writer(event, db)
+  const result = await editSource(db, id, citation, { actor: person.id, ip: await ipHash(event) }, summary || null)
+  if (!result.ok) {
+    return fail(result.code === 'missing' ? 404 : 400, {
+      citationError: result.code,
+      citationValues: citation,
+      citationSummary: summary,
+    })
+  }
+  notifyIndexNow(event, {
+    entries: [...new Set(result.updated.map(item => item.entry_id))],
+    sources: [...new Set([id, result.sourceId])],
+  })
+  redirect(303, `/${event.params.locale}/source/${result.sourceId}`)
+}
+
 export const actions: Actions = {
   addAlias: event => aliasAction(event, false),
   removeAlias: event => aliasAction(event, true),
   addArchive: event => archiveAction(event, false),
   removeArchive: event => archiveAction(event, true),
   archiveNow: archiveNowAction,
+  editCitation: editCitationAction,
 }

@@ -14,8 +14,11 @@
   import { pictureAlt } from '$lib/picture'
   import { sourceData } from '$lib/structured-data'
   import { ARCHIVES_MAX, ARCHIVE_URL_MAX } from '$lib/source-archives'
+  import { PUBLICATION_KINDS, SOURCE_KINDS } from '$lib/scripts'
   let { data, form } = $props()
   const source = $derived(data.source)
+  const directCount = $derived(data.sightings.filter(sighting => !sighting.via).length)
+  const editValues = $derived(form?.citationValues ?? source)
   const heading = $derived(sourceHeading(source, t))
   const structured = $derived(sourceData({ locale: locale(), source, archives: data.archives, name: heading, siteName: t('app.name'), sourcesName: t('nav.sources') }))
   const facts = [
@@ -49,6 +52,41 @@
     <ArchiveLinks archives={data.archives} />
     <dl class="facts">{#each facts as fact}{#if source[fact.key]}<div><dt>{t(fact.label)}</dt><dd>{#if fact.key === 'report_date'}<EvidenceDate text={source.report_date} reading={data.dates.get(source.report_date ?? '')} />{:else if fact.key === 'source_kind'}{kindName(source.source_kind)}{:else if fact.key === 'publication_kind'}{t(`publicationKind.${source.publication_kind}`)}{:else}{source[fact.key]}{/if}</dd></div>{/if}{/each}</dl>
     {#if data.copy}<a class="text-link" href={href(`/sources/copy/${data.copy.slug}`)}>{t('sources.digitizedCopy')} · {data.copy.title} · {data.copy.collection}</a>{/if}
+    <div class="row"><a class="button small" href={href(`/batch?source=${source.id}`)}>{t('source.addSeveral')}</a></div>
+    {#if directCount > 0 && directCount <= data.syncMax}
+    <details class="edits" open={form?.citationError !== undefined}>
+      <summary>{t('source.editCitation')}</summary>
+      <form class="stack cite-edit" method="POST" action="?/editCitation">
+        <div class="cite-grid">
+          <div class="field"><label for="src-title">{t('field.title')}</label><input id="src-title" class="input" name="title" maxlength="300" value={editValues.title ?? ''} /></div>
+          <div class="field"><label for="src-author">{t('field.author')}</label><input id="src-author" class="input" name="author" maxlength="300" value={editValues.author ?? ''} /></div>
+          <div class="field"><label for="src-publisher">{t('field.publisher')}</label><input id="src-publisher" class="input" name="publisher" maxlength="300" value={editValues.publisher ?? ''} /></div>
+          <div class="field"><label for="src-date">{t('field.reportDate')}</label><input id="src-date" class="input" name="report_date" maxlength="80" value={editValues.report_date ?? ''} /></div>
+          <div class="field"><label for="src-container">{t('field.container')}</label><input id="src-container" class="input" name="container" maxlength="300" value={editValues.container ?? ''} /></div>
+          <div class="field"><label for="src-url">{t('field.url')}</label><input id="src-url" class="input" type="url" name="url" maxlength="1000" autocorrect="off" autocapitalize="none" spellcheck="false" value={editValues.url ?? ''} /></div>
+          <div class="field"><label for="src-volume">{t('field.volume')}</label><input id="src-volume" class="input" name="volume" maxlength="80" value={editValues.volume ?? ''} /></div>
+          <div class="field"><label for="src-number">{t('field.number')}</label><input id="src-number" class="input" name="number" maxlength="80" value={editValues.number ?? ''} /></div>
+          <div class="field">
+            <label for="src-kind">{t('field.sourceKind')}</label>
+            <select id="src-kind" class="input" name="source_kind">
+              <option value=""></option>
+              {#each SOURCE_KINDS as kind}<option value={kind} selected={editValues.source_kind === kind}>{kindName(kind)}</option>{/each}
+            </select>
+          </div>
+          <div class="field">
+            <label for="src-pub-kind">{t('field.publicationKind')}</label>
+            <select id="src-pub-kind" class="input" name="publication_kind">
+              <option value=""></option>
+              {#each PUBLICATION_KINDS as kind}<option value={kind} selected={editValues.publication_kind === kind}>{t(`publicationKind.${kind}`)}</option>{/each}
+            </select>
+          </div>
+        </div>
+        <div class="field"><label for="src-summary">{t('form.summary')}</label><input id="src-summary" class="input" name="summary" maxlength="500" value={form?.citationSummary ?? ''} /></div>
+        {#if form?.citationError}<p class="notice bad small" role="alert">{t(`source.editCitationError.${form.citationError}`, { max: data.syncMax })}</p>{/if}
+        <div><button class="button primary" type="submit">{t('source.editCitationSave', { n: directCount })}</button></div>
+      </form>
+    </details>
+    {/if}
     {#if data.sightings.length}
     <details class="edits" open={form?.aliasError !== undefined || data.aliases.length > 0 || data.before !== null}>
       <summary>{t('source.aliases')}{#if data.aliases.length}{` (${data.aliases.length})`}{/if}</summary>
@@ -165,7 +203,10 @@
           </dl>
           {#if !sighting.via}<SourceQuotations quotes={sighting.quotes} url={source.url} />{/if}
           {#if sighting.note}<p class="note">{sighting.note}</p>{/if}
-          <div class="row"><a class="button small" href={href(`/new?sighting=${sighting.id}`)}>{t('sighting.addAnother')}</a></div>
+          <div class="row">
+            <a class="button small" href={href(`/new?sighting=${sighting.id}`)}>{t('sighting.addAnother')}</a>
+            <a class="button small" href={href(`/batch?sighting=${sighting.id}`)}>{t('sighting.addSeveral')}</a>
+          </div>
         </div>
       </article>
     {/each}
@@ -205,6 +246,8 @@
   .intro { gap:8px } .intro .badge { align-self:start }
   .edits summary { cursor:pointer; width:fit-content }
   .edits form { margin-top:8px; overflow-wrap:anywhere } .edits li { overflow-wrap:anywhere }
+  .cite-edit { gap:12px; margin-top:10px }
+  .cite-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr)); gap:10px 14px }
   .add .input { width:min(100%, 18rem) } .add [type=url] { flex:1 1 16rem; min-width:0; max-width:32rem }
   .url { overflow-wrap:anywhere }
   .facts { display:flex; flex-wrap:wrap; gap:12px 28px; margin:0 } .facts:empty { display:none } dt { color:var(--muted); font-size:12px } dd { margin:2px 0 0; overflow-wrap:anywhere }
