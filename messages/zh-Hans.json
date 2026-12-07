@@ -993,5 +993,7 @@
   "source.editCitationError.tooMany": "见载超过{max}条的出处请逐条编辑。",
   "source.editCitationError.missing": "找不到该出处。",
   "mcp.tool.edit_source": "批量更新共用出处下所有关联见载的出处信息。",
-  "source.editCitationError.slow": "当前编辑过于频繁，请稍后再试。"
+  "source.editCitationError.slow": "当前编辑过于频繁，请稍后再试。",
+  "batch.partialSaved": "已保存{n}个条目：",
+  "batch.partialFailed": "以下行未能保存，已保留在表单中以便重试："
 }

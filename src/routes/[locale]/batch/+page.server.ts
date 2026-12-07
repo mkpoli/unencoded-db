@@ -218,18 +218,19 @@ export const actions: Actions = {
     let first = 0
     const created: number[] = []
     const touched: number[] = []
+    const failed: { row: number; error: 'batchRecord' | 'sightingLimit'; input: { ids: string; record: string; note: string } }[] = []
     for (const [i, row] of rows.entries()) {
       const sightingFields = { ...cited, note: row.note.trim() || cited.note }
       if (row.targetId !== null) {
         try {
           const added = await addSighting(DB, row.targetId, sightingFields, rowMedia[i], who)
           if (!added) {
-            if (touched.length === 0) return reject(400, 'batchRecord', values, row.index + 1)
+            failed.push({ row: row.index + 1, error: 'batchRecord', input: typed[row.index] })
             continue
           }
         } catch (cause) {
           if (cause instanceof SightingLimitError) {
-            if (touched.length === 0) return reject(400, 'sightingLimit', values, row.index + 1)
+            failed.push({ row: row.index + 1, error: 'sightingLimit', input: typed[row.index] })
             continue
           }
           throw cause
@@ -243,9 +244,21 @@ export const actions: Actions = {
         touched.push(id)
       }
     }
+    if (!touched.length && failed.length) return reject(400, failed[0].error, values, failed[0].row)
     notifyIndexNow(event, { entries: [...new Set(touched)] })
     if (created.length) scheduleAtlasSync(event, created)
     archiveCited(event, [cited])
+    if (failed.length) {
+      return fail(409, {
+        error: null as string | null,
+        row: 0,
+        partial: {
+          saved: [...new Set(touched)].map(id => ({ id, code: recordCode(id) })),
+          failed: failed.map(({ row, error }) => ({ row, error })),
+        },
+        values: { ...values, rows: failed.map(item => item.input) },
+      })
+    }
     redirect(303, `/${event.params.locale}/${recordCode(first)}`)
   },
 }

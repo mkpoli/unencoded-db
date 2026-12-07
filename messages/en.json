@@ -993,5 +993,7 @@
   "source.editCitationError.tooMany": "Sources with more than {max} sightings must be edited per sighting.",
   "source.editCitationError.missing": "That source was not found.",
   "mcp.tool.edit_source": "Update citation metadata on a shared source across all linked sightings.",
-  "source.editCitationError.slow": "Too many edits right now. Try again in a moment."
+  "source.editCitationError.slow": "Too many edits right now. Try again in a moment.",
+  "batch.partialSaved": "Saved {n} record(s):",
+  "batch.partialFailed": "The remaining row(s) could not be saved and are ready below to retry:"
 }
