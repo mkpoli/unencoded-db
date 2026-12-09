@@ -1,5 +1,5 @@
 import { error, json } from '@sveltejs/kit'
-import { CRON_BATCH_SIZE, ATLAS_SIGHTINGS_MAX, syncAtlasBatch } from '$lib/server/atlas-evidence'
+import { CRON_BATCH_SIZE, ATLAS_SIGHTINGS_MAX, DISCOVER_BATCH_SIZE, discoverEntriesFromAtlas, syncAtlasBatch } from '$lib/server/atlas-evidence'
 import { env } from '$lib/server/guard'
 import { notifyIndexNow } from '$lib/server/indexnow'
 import { SIGHTINGS_MAX } from '$lib/server/entries'
@@ -48,6 +48,8 @@ export const POST: RequestHandler = async (event) => {
   if (limit === undefined) return json({ error: 'invalid_limit' }, { status: 400 })
   const maxPerEntry = body.maxPerEntry === undefined ? ATLAS_SIGHTINGS_MAX : positiveInt(body.maxPerEntry, SIGHTINGS_MAX)
   if (maxPerEntry === undefined) return json({ error: 'invalid_maxPerEntry' }, { status: 400 })
+  const discoverLimit = body.discoverLimit === undefined ? DISCOVER_BATCH_SIZE : positiveInt(body.discoverLimit, 50)
+  if (discoverLimit === undefined) return json({ error: 'invalid_discoverLimit' }, { status: 400 })
 
   const result = await syncAtlasBatch(bindings, {
     entryId,
@@ -57,10 +59,23 @@ export const POST: RequestHandler = async (event) => {
     dryRun: body.dryRun === true,
   })
 
+  const shouldDiscover = entryId === undefined && body.discover !== false
+  const discovered = shouldDiscover
+    ? await discoverEntriesFromAtlas(bindings, {
+      limit: discoverLimit,
+      maxPerEntry,
+      fromStart: body.fromStart === true,
+      dryRun: body.dryRun === true,
+    })
+    : null
+
   if (!body.dryRun) {
-    const changed = result.results.filter(item => item.added > 0 || item.removed > 0).map(item => item.entryId)
+    const changed = [
+      ...result.results.filter(item => item.added > 0 || item.removed > 0).map(item => item.entryId),
+      ...(discovered?.entryIds ?? []),
+    ]
     if (changed.length) notifyIndexNow(event, { entries: changed })
   }
 
-  return json(result, { headers: { 'cache-control': 'no-store' } })
+  return json(discovered ? { ...result, discovered } : result, { headers: { 'cache-control': 'no-store' } })
 }

@@ -3,13 +3,13 @@
 // and via the backfill CLI (`scripts/sync-atlas-evidence.ts`).
 import { isDescription } from 'ids-input'
 import type { RequestEvent } from '@sveltejs/kit'
-import { encodingsOf, valuesOf, type Claim } from '$lib/claims'
+import { encodingsOf, newClaim, valuesOf, type Claim } from '$lib/claims'
 import { dateText } from '$lib/dates'
 import { cleanIds, encodedCharacter } from '$lib/ids'
 import { cleanSourceUrl } from '$lib/source-url'
 import { CONTEXTS, SIGHTING_TYPES, storeChosen, STYLES, VIAS_MAX, type Context } from '$lib/scripts'
 import { boundedBody } from './body-limit'
-import { addSighting, getEntry, readBoxes, removeSighting, SIGHTINGS_MAX, SightingLimitError, type Sighting, type SightingFields, type StoredImage, type Via } from './entries'
+import { addSighting, createEntry, getEntry, readBoxes, removeSighting, SIGHTINGS_MAX, SightingLimitError, type EntryFields, type Sighting, type SightingFields, type StoredImage, type Via } from './entries'
 import { MAX_IMAGE, MAX_THUMB, prepareImage, storeImage } from './image'
 import { notifyIndexNow } from './indexnow'
 
@@ -22,6 +22,10 @@ export const DEFAULT_ATLAS_ORIGIN = 'https://glyphatlas.org'
 export const ATLAS_SIGHTINGS_MAX = 10
 /** Default number of RCC entries visited per scheduled cron run. */
 export const CRON_BATCH_SIZE = 10
+/** Minimum number of reviewed, non-withheld Glyph Atlas crops required before auto-creating an RCC record. */
+export const DISCOVER_MIN_CHECKED = 2
+/** Default maximum number of new RCC entries auto-created per discovery run. */
+export const DISCOVER_BATCH_SIZE = 5
 /** Minimum interval before an already-synced entry is re-checked by the scheduled pass. */
 export const CRON_RESYNC_MS = 24 * 60 * 60 * 1000
 /** Lease duration for a pending `sighting_id IS NULL` reservation before an interrupted run expires. */
@@ -116,9 +120,23 @@ export class AtlasTransientError extends Error {
   }
 }
 
+export type AtlasDescribedItem = {
+  ids: string
+  code_point?: string | null
+  checked_count: number
+  grapheme?: string | null
+}
+
+export type AtlasDescribedPage = {
+  min_checked: number
+  items: AtlasDescribedItem[]
+  next: string | null
+}
+
 export type AtlasClient = {
   origin: string
   listCheckedCrops(codePoint: string, options?: { maxPages?: number }): Promise<AtlasListingItem[]>
+  listDescribedIds?(options?: { minChecked?: number; after?: string | null; limit?: number }): Promise<AtlasDescribedPage>
   getCrop(cropId: string): Promise<AtlasCropDetail | null>
   fetchImage(pathOrUrl: string, limit: number): Promise<Uint8Array | null>
 }
@@ -300,6 +318,20 @@ export function createAtlasClient(options: {
         listEndpoint(`/layers/candidates?code_point=${encoded}&order=year&limit=${LIST_LIMIT}&scope=character`, maxPages),
       ])
       return [...occ, ...cand]
+    },
+    async listDescribedIds(opts?: { minChecked?: number; after?: string | null; limit?: number }): Promise<AtlasDescribedPage> {
+      const minChecked = Math.max(1, Math.min(opts?.minChecked ?? DISCOVER_MIN_CHECKED, 100))
+      const limit = Math.max(1, Math.min(opts?.limit ?? 50, 100))
+      const params = new URLSearchParams({ min_checked: String(minChecked), limit: String(limit) })
+      if (opts?.after) params.set('after', opts.after)
+      const res = await requestJson(`/layers/described?${params.toString()}`)
+      if (!res?.data || typeof res.data !== 'object') return { min_checked: minChecked, items: [], next: null }
+      const payload = res.data as { min_checked?: unknown; items?: unknown; next?: unknown }
+      const items: AtlasDescribedItem[] = Array.isArray(payload.items)
+        ? (payload.items as AtlasDescribedItem[]).filter(item => item && typeof item.ids === 'string' && typeof item.checked_count === 'number')
+        : []
+      const next = typeof payload.next === 'string' && payload.next ? payload.next : null
+      return { min_checked: typeof payload.min_checked === 'number' ? payload.min_checked : minChecked, items, next }
     },
     async getCrop(cropId: string): Promise<AtlasCropDetail | null> {
       const found = await requestJson(`/atlas/characters/${cropPathSegment(cropId)}`)
@@ -882,4 +914,226 @@ export function scheduleAtlasSync(
     }
     if (updated.length) notifyIndexNow({ platform }, { entries: updated })
   })())
+}
+
+// ---------- Discovery of unencoded IDS from Glyph Atlas ----------
+
+export type DiscoverOptions = {
+  client?: AtlasClient
+  minChecked?: number
+  limit?: number
+  maxPerEntry?: number
+  after?: string | null
+  fromStart?: boolean
+  budgetMs?: number
+  dryRun?: boolean
+  now?: () => number
+}
+
+export type DiscoverItemResult = {
+  ids: string
+  status: 'created' | 'existing' | 'skipped'
+  entryId: number | null
+  sightings: number
+}
+
+export type DiscoverResult = {
+  scanned: number
+  created: number
+  existing: number
+  skipped: number
+  next: string | null
+  entryIds: number[]
+  items: DiscoverItemResult[]
+  errors: { ids: string; message: string }[]
+}
+
+/** Find a live, unmerged RCC record that already carries the given normalized IDS claim. */
+export async function findEntryByIds(db: D1Database, rawIds: string): Promise<number | null> {
+  const cleaned = cleanIds(rawIds)
+  if (!cleaned) return null
+  const row = await db.prepare(
+    `SELECT e.id
+     FROM claims c
+     JOIN entries e ON e.id = c.entry_id
+     WHERE c.kind = 'ids' AND c.value = ? AND e.merged_into IS NULL AND e.hidden_at IS NULL
+     ORDER BY e.id ASC
+     LIMIT 1`,
+  ).bind(cleaned).first<{ id: number }>()
+  return row?.id ?? null
+}
+
+function isSingleEncodedHan(value: unknown): value is string {
+  if (typeof value !== 'string') return false
+  const chars = [...value.normalize('NFC').trim()]
+  if (chars.length !== 1) return false
+  const cp = chars[0].codePointAt(0)!
+  // Exclude IDCs (U+2FF0..U+2FFF) and Private Use Areas (BMP/Plane 15/16).
+  if ((cp >= 0x2ff0 && cp <= 0x2fff) || (cp >= 0xe000 && cp <= 0xf8ff) || cp >= 0xf0000) return false
+  return true
+}
+
+/**
+ * Discover unencoded IDS descriptions from Glyph Atlas (`/layers/described`) with at least
+ * `minChecked` (default 2) reviewed, non-withheld crops and auto-create RCC records for new ones.
+ * Idempotent: records already present in RCC or previously discovered in `atlas_discovered` are never duplicated.
+ */
+export async function discoverEntriesFromAtlas(env: AtlasSyncEnv, options: DiscoverOptions = {}): Promise<DiscoverResult> {
+  if (env.WRITES_PAUSED === '1' && !options.dryRun) {
+    return { scanned: 0, created: 0, existing: 0, skipped: 0, next: null, entryIds: [], items: [], errors: [] }
+  }
+  const now = options.now ?? Date.now
+  const startedMs = now()
+  const deadlineMs = options.budgetMs !== undefined ? startedMs + options.budgetMs : Infinity
+  const overBudget = () => now() >= deadlineMs
+  const minChecked = Math.max(1, Math.min(options.minChecked ?? DISCOVER_MIN_CHECKED, 100))
+  const limit = Math.max(1, Math.min(options.limit ?? DISCOVER_BATCH_SIZE, 50))
+  const maxPerEntry = Math.max(1, Math.min(options.maxPerEntry ?? ATLAS_SIGHTINGS_MAX, SIGHTINGS_MAX))
+
+  const client = options.client ?? createAtlasClient({
+    origin: env.ATLAS_ORIGIN,
+    service: env.ATLAS,
+    pass: env.ATLAS_RATE_LIMIT_PASS,
+  })
+  if (!client.listDescribedIds) {
+    return { scanned: 0, created: 0, existing: 0, skipped: 0, next: null, entryIds: [], items: [], errors: [] }
+  }
+
+  let cursor: string | null = options.after !== undefined
+    ? options.after
+    : options.fromStart
+      ? null
+      : (await env.DB.prepare('SELECT cursor FROM atlas_discovery_cursor WHERE id = 0').first<{ cursor: string | null }>())?.cursor ?? null
+
+  const page = await client.listDescribedIds({ minChecked, after: cursor, limit: Math.min(Math.max(limit * 4, 20), 100) })
+  const at = new Date(startedMs).toISOString()
+
+  const items: DiscoverItemResult[] = []
+  const entryIds: number[] = []
+  const errors: { ids: string; message: string }[] = []
+  let created = 0
+  let existing = 0
+  let skipped = 0
+  let scanned = 0
+  let lastProcessedIds: string | null = null
+  let hitCapOrBudget = false
+
+  for (const item of page.items) {
+    if (created >= limit || overBudget()) {
+      hitCapOrBudget = true
+      break
+    }
+    scanned++
+    lastProcessedIds = item.ids
+    const cleaned = cleanIds(item.ids)
+    if (!cleaned || !isDescription(cleaned) || item.checked_count < minChecked) {
+      skipped++
+      items.push({ ids: item.ids, status: 'skipped', entryId: null, sightings: 0 })
+      continue
+    }
+
+    try {
+      const prior = await env.DB.prepare('SELECT entry_id FROM atlas_discovered WHERE ids = ?').bind(cleaned).first<{ entry_id: number | null }>()
+      if (prior) {
+        skipped++
+        items.push({ ids: cleaned, status: 'skipped', entryId: prior.entry_id, sightings: 0 })
+        continue
+      }
+
+      const matched = await findEntryByIds(env.DB, cleaned)
+      if (matched !== null) {
+        if (!options.dryRun) {
+          await env.DB.prepare('INSERT OR IGNORE INTO atlas_discovered(ids, entry_id, discovered_at) VALUES (?, ?, ?)').bind(cleaned, matched, at).run()
+        }
+        existing++
+        items.push({ ids: cleaned, status: 'existing', entryId: matched, sightings: 0 })
+        continue
+      }
+
+      const listed = await client.listCheckedCrops(toCodePointSlug(cleaned))
+      const liveIds = new Set<string>()
+      for (const crop of listed) {
+        if (crop.id && crop.state === 'checked' && !crop.withheld) liveIds.add(crop.id)
+      }
+      if (liveIds.size < minChecked) {
+        skipped++
+        items.push({ ids: cleaned, status: 'skipped', entryId: null, sightings: 0 })
+        continue
+      }
+
+      const chosen = selectCandidates(listed, { existingCrops: new Set(), existingBooks: new Set(), limit: maxPerEntry })
+      const drafts: { cropId: string; bookKey: string; fields: SightingFields; media: StoredImage[] }[] = []
+      const seenBooks = new Set<string>()
+      const seenCrops = new Set<string>()
+      for (const candidate of chosen) {
+        if (overBudget()) break
+        const detail = await client.getCrop(candidate.id)
+        if (!detail || detail.state !== 'checked' || detail.withheld) continue
+        const canonicalId = typeof detail.id === 'string' && detail.id ? detail.id : candidate.id
+        const bookKey = bookKeyOf(detail)
+        if (seenCrops.has(canonicalId) || seenBooks.has(bookKey)) continue
+        const merged = { ...candidate, ...detail, id: canonicalId }
+        const fields = mapCropToSighting(merged, client.origin)
+        const media = options.dryRun ? [] : await prepareCropMedia(client, env.MEDIA, merged)
+        seenCrops.add(canonicalId)
+        seenBooks.add(bookKey)
+        drafts.push({ cropId: canonicalId, bookKey, fields, media })
+      }
+
+      if (!drafts.length) {
+        skipped++
+        items.push({ ids: cleaned, status: 'skipped', entryId: null, sightings: 0 })
+        continue
+      }
+
+      if (options.dryRun) {
+        created++
+        items.push({ ids: cleaned, status: 'created', entryId: null, sightings: drafts.length })
+        continue
+      }
+
+      const claims: Claim[] = [newClaim('ids', cleaned)]
+      if (isSingleEncodedHan(item.grapheme) && item.grapheme !== cleaned) {
+        claims.push(newClaim('relation', item.grapheme.normalize('NFC').trim(), { relationship: 'variant' }))
+      }
+      const entryFields: EntryFields = { description: null, radical: null, strokes: null, glyph: null, claims }
+      await ensureAtlasActor(env.DB, now)
+      const entryId = await createEntry(
+        env.DB,
+        entryFields,
+        drafts[0].fields,
+        drafts[0].media,
+        { actor: ATLAS_ACTOR_ID, ip: null },
+        drafts.slice(1).map(draft => ({ fields: draft.fields, media: draft.media })),
+      )
+      const insertedSightings = (await env.DB.prepare('SELECT id FROM sightings WHERE entry_id = ? ORDER BY id ASC').bind(entryId).all<{ id: number }>()).results
+      for (let i = 0; i < drafts.length; i++) {
+        const sightingId = insertedSightings[i]?.id ?? null
+        await env.DB.prepare(
+          'INSERT OR IGNORE INTO atlas_sightings(entry_id, crop_id, book_key, sighting_id, synced_at) VALUES (?, ?, ?, ?, ?)',
+        ).bind(entryId, drafts[i].cropId, drafts[i].bookKey, sightingId, at).run()
+      }
+      await env.DB.prepare('INSERT OR IGNORE INTO atlas_discovered(ids, entry_id, discovered_at) VALUES (?, ?, ?)').bind(cleaned, entryId, at).run()
+      const keys = lookupKeysOf(claims)
+      await markSynced(env.DB, entryId, now(), CRON_RESYNC_MS, queryKeyOf(keys))
+
+      created++
+      entryIds.push(entryId)
+      items.push({ ids: cleaned, status: 'created', entryId, sightings: drafts.length })
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : String(cause)
+      console.error('Glyph Atlas IDS discovery failed', { ids: cleaned, message })
+      errors.push({ ids: cleaned, message })
+    }
+  }
+
+  const nextCursor = hitCapOrBudget ? lastProcessedIds : page.next
+  if (!options.dryRun && options.after === undefined) {
+    await env.DB.prepare(
+      `INSERT INTO atlas_discovery_cursor(id, cursor, updated_at) VALUES (0, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET cursor = excluded.cursor, updated_at = excluded.updated_at`,
+    ).bind(nextCursor, new Date(now()).toISOString()).run()
+  }
+
+  return { scanned, created, existing, skipped, next: nextCursor, entryIds, items, errors }
 }
