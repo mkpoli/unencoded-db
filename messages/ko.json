@@ -108,6 +108,7 @@
   "needs.unseen": "인용 원전 필요",
   "needs.derived": "재인용만 있음",
   "add.title": "문자 추가",
+  "add.atlasExisting": "이 IDS 항목은 이미 등록되어 있습니다:",
   "add.again": "다른 문자 추가",
   "add.sighting": "증거 {n}",
   "add.sightingRemove": "증거 {n} 삭제",

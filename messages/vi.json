@@ -108,6 +108,7 @@
   "needs.unseen": "Cần chứng cứ được dẫn",
   "needs.derived": "Chỉ có chứng cứ dẫn lại",
   "add.title": "Thêm chữ",
+  "add.atlasExisting": "Đã có mục từ với IDS này:",
   "add.again": "Thêm chữ khác",
   "add.sighting": "Bằng chứng {n}",
   "add.sightingRemove": "Xóa bằng chứng {n}",

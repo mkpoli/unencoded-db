@@ -108,6 +108,7 @@
   "needs.unseen": "引用元証例募集中",
   "needs.derived": "転引のみ",
   "add.title": "文字を追加",
+  "add.atlasExisting": "このIDSの項目は既に登録されています：",
   "add.again": "続けて追加",
   "add.sighting": "証拠{n}",
   "add.sightingRemove": "証拠{n}を削除",

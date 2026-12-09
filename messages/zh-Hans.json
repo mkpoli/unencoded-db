@@ -108,6 +108,7 @@
   "needs.unseen": "缺少所引书证",
   "needs.derived": "仅见转引",
   "add.title": "添加字",
+  "add.atlasExisting": "珍字集览已收录此IDS字条：",
   "add.again": "再添加一个",
   "add.sighting": "证据{n}",
   "add.sightingRemove": "移除证据{n}",
