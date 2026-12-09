@@ -182,6 +182,7 @@
     <a class="text-link" href="https://creativecommons.org/licenses/by-sa/4.0/" rel="license noopener" target="_blank">{t('footer.licence')}</a>
     · {t('footer.images')} · {t('footer.code')}
     · <a class="text-link" href="https://glyphatlas.org/" target="_blank" rel="noopener">Glyph Atlas</a>
+    · <a class="text-link" href={`https://writing-fails.mkpo.li/${locale() === 'en' ? '' : `${locale()}/`}`} target="_blank" rel="noopener">{t('footer.writingFails')}</a>
     · <a class="text-link" href={href('/data')}>{t('footer.data')}</a>
     · <a class="text-link" href={href('/mcp')}>{t('footer.mcp')}</a>
   </p>

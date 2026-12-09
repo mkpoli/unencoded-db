@@ -859,6 +859,7 @@
   "tags.change.name": "设置名称",
   "tags.groupChange.name": "设置中分类名称",
   "footer.mcp": "MCP",
+  "footer.writingFails": "误写",
   "mcp.title": "MCP服务器",
   "mcp.intro": "通过Model Context Protocol，从智能体搜索记录，添加或修改字与证据。",
   "mcp.setupLink": "连接智能体",
