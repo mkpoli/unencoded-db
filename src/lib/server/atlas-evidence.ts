@@ -1033,6 +1033,11 @@ export async function discoverEntriesFromAtlas(env: AtlasSyncEnv, options: Disco
     }
 
     try {
+      const staleLease = new Date(startedMs - RESERVATION_TTL_MS).toISOString()
+      if (!options.dryRun) {
+        await env.DB.prepare('DELETE FROM atlas_discovered WHERE ids = ? AND entry_id IS NULL AND discovered_at < ?').bind(cleaned, staleLease).run()
+      }
+
       const prior = await env.DB.prepare('SELECT entry_id FROM atlas_discovered WHERE ids = ?').bind(cleaned).first<{ entry_id: number | null }>()
       if (prior) {
         skipped++
@@ -1051,11 +1056,11 @@ export async function discoverEntriesFromAtlas(env: AtlasSyncEnv, options: Disco
       }
 
       const listed = await client.listCheckedCrops(toCodePointSlug(cleaned))
-      const liveIds = new Set<string>()
+      const liveById = new Map<string, AtlasListingItem>()
       for (const crop of listed) {
-        if (crop.id && crop.state === 'checked' && !crop.withheld) liveIds.add(crop.id)
+        if (crop.id && crop.state === 'checked' && !crop.withheld && !liveById.has(crop.id)) liveById.set(crop.id, crop)
       }
-      if (liveIds.size < minChecked) {
+      if (liveById.size < minChecked) {
         skipped++
         items.push({ ids: cleaned, status: 'skipped', entryId: null, sightings: 0 })
         continue
@@ -1065,11 +1070,13 @@ export async function discoverEntriesFromAtlas(env: AtlasSyncEnv, options: Disco
       const drafts: { cropId: string; bookKey: string; fields: SightingFields; media: StoredImage[] }[] = []
       const seenBooks = new Set<string>()
       const seenCrops = new Set<string>()
+      const validCrops = new Set<string>()
       for (const candidate of chosen) {
         if (overBudget()) break
         const detail = await client.getCrop(candidate.id)
         if (!detail || detail.state !== 'checked' || detail.withheld) continue
         const canonicalId = typeof detail.id === 'string' && detail.id ? detail.id : candidate.id
+        validCrops.add(canonicalId)
         const bookKey = bookKeyOf(detail)
         if (seenCrops.has(canonicalId) || seenBooks.has(bookKey)) continue
         const merged = { ...candidate, ...detail, id: canonicalId }
@@ -1079,8 +1086,20 @@ export async function discoverEntriesFromAtlas(env: AtlasSyncEnv, options: Disco
         seenBooks.add(bookKey)
         drafts.push({ cropId: canonicalId, bookKey, fields, media })
       }
+      // If book deduplication kept fewer than `minChecked` candidates (e.g. multiple crops in the same book),
+      // verify remaining distinct live crops so `validCrops.size` reflects live `getCrop` checks.
+      if (validCrops.size < minChecked) {
+        for (const extra of liveById.values()) {
+          if (validCrops.size >= minChecked || overBudget()) break
+          if (seenCrops.has(extra.id) || validCrops.has(extra.id)) continue
+          const detail = await client.getCrop(extra.id)
+          if (!detail || detail.state !== 'checked' || detail.withheld) continue
+          const canonicalId = typeof detail.id === 'string' && detail.id ? detail.id : extra.id
+          validCrops.add(canonicalId)
+        }
+      }
 
-      if (!drafts.length) {
+      if (validCrops.size < minChecked || !drafts.length) {
         skipped++
         items.push({ ids: cleaned, status: 'skipped', entryId: null, sightings: 0 })
         continue
@@ -1092,34 +1111,49 @@ export async function discoverEntriesFromAtlas(env: AtlasSyncEnv, options: Disco
         continue
       }
 
-      const claims: Claim[] = [newClaim('ids', cleaned)]
-      if (isSingleEncodedHan(item.grapheme) && item.grapheme !== cleaned) {
-        claims.push(newClaim('relation', item.grapheme.normalize('NFC').trim(), { relationship: 'variant' }))
+      // Atomically reserve discovery ownership before creating the entry so overlapping runs never duplicate it.
+      const reserved = (await env.DB.prepare(
+        'INSERT OR IGNORE INTO atlas_discovered(ids, entry_id, discovered_at) VALUES (?, NULL, ?) RETURNING ids',
+      ).bind(cleaned, at).all<{ ids: string }>()).results
+      if (!reserved.length) {
+        skipped++
+        items.push({ ids: cleaned, status: 'skipped', entryId: null, sightings: 0 })
+        continue
       }
-      const entryFields: EntryFields = { description: null, radical: null, strokes: null, glyph: null, claims }
-      await ensureAtlasActor(env.DB, now)
-      const entryId = await createEntry(
-        env.DB,
-        entryFields,
-        drafts[0].fields,
-        drafts[0].media,
-        { actor: ATLAS_ACTOR_ID, ip: null },
-        drafts.slice(1).map(draft => ({ fields: draft.fields, media: draft.media })),
-      )
-      const insertedSightings = (await env.DB.prepare('SELECT id FROM sightings WHERE entry_id = ? ORDER BY id ASC').bind(entryId).all<{ id: number }>()).results
-      for (let i = 0; i < drafts.length; i++) {
-        const sightingId = insertedSightings[i]?.id ?? null
-        await env.DB.prepare(
-          'INSERT OR IGNORE INTO atlas_sightings(entry_id, crop_id, book_key, sighting_id, synced_at) VALUES (?, ?, ?, ?, ?)',
-        ).bind(entryId, drafts[i].cropId, drafts[i].bookKey, sightingId, at).run()
-      }
-      await env.DB.prepare('INSERT OR IGNORE INTO atlas_discovered(ids, entry_id, discovered_at) VALUES (?, ?, ?)').bind(cleaned, entryId, at).run()
-      const keys = lookupKeysOf(claims)
-      await markSynced(env.DB, entryId, now(), CRON_RESYNC_MS, queryKeyOf(keys))
 
-      created++
-      entryIds.push(entryId)
-      items.push({ ids: cleaned, status: 'created', entryId, sightings: drafts.length })
+      try {
+        const claims: Claim[] = [newClaim('ids', cleaned)]
+        if (isSingleEncodedHan(item.grapheme) && item.grapheme !== cleaned) {
+          claims.push(newClaim('relation', item.grapheme.normalize('NFC').trim(), { relationship: 'variant' }))
+        }
+        const entryFields: EntryFields = { description: null, radical: null, strokes: null, glyph: null, claims }
+        await ensureAtlasActor(env.DB, now)
+        const entryId = await createEntry(
+          env.DB,
+          entryFields,
+          drafts[0].fields,
+          drafts[0].media,
+          { actor: ATLAS_ACTOR_ID, ip: null },
+          drafts.slice(1).map(draft => ({ fields: draft.fields, media: draft.media })),
+        )
+        const insertedSightings = (await env.DB.prepare('SELECT id FROM sightings WHERE entry_id = ? ORDER BY id ASC').bind(entryId).all<{ id: number }>()).results
+        const trackingStatements = [
+          ...drafts.map((draft, i) => env.DB.prepare(
+            'INSERT OR IGNORE INTO atlas_sightings(entry_id, crop_id, book_key, sighting_id, synced_at) VALUES (?, ?, ?, ?, ?)',
+          ).bind(entryId, draft.cropId, draft.bookKey, insertedSightings[i]?.id ?? null, at)),
+          env.DB.prepare('UPDATE atlas_discovered SET entry_id = ? WHERE ids = ?').bind(entryId, cleaned),
+        ]
+        await env.DB.batch(trackingStatements)
+        const keys = lookupKeysOf(claims)
+        await markSynced(env.DB, entryId, now(), CRON_RESYNC_MS, queryKeyOf(keys))
+
+        created++
+        entryIds.push(entryId)
+        items.push({ ids: cleaned, status: 'created', entryId, sightings: drafts.length })
+      } catch (inner) {
+        await env.DB.prepare('DELETE FROM atlas_discovered WHERE ids = ? AND entry_id IS NULL').bind(cleaned).run().catch(() => {})
+        throw inner
+      }
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : String(cause)
       console.error('Glyph Atlas IDS discovery failed', { ids: cleaned, message })
