@@ -10,7 +10,10 @@ import {
   bookKeyOf,
   computeBox,
   createAtlasClient,
+  DEFAULT_ATLAS_ORIGIN,
+  discoverEntriesFromAtlas,
   existingAtlasCropIds,
+  findEntryByIds,
   isOpenImageLicence,
   lookupKeysOf,
   mapContexts,
@@ -535,4 +538,107 @@ test('worker.js wrapper exports both fetch and scheduled handlers', () => {
   const source = readFileSync(join(import.meta.dir, '../../../worker.js'), 'utf8')
   expect(source).toContain('./.svelte-kit/cloudflare/_worker.js')
   expect(source).toContain('async scheduled(')
+})
+
+test('discoverEntriesFromAtlas auto-creates entries with >=2 checked crops (even same book), avoids duplicates, and persists cursor', async () => {
+  const { db } = openTestDb()
+  const { bucket } = fakeR2()
+  const human = await createPerson(db, null, 'Human')
+  // Pre-existing RCC record for ⿰山東 — must not be duplicated.
+  const existingId = await createEntry(db, entryOf([newClaim('ids', '⿰山東')]), baseSighting, [], { actor: human.id, ip: null })
+
+  const pages = new Map<string, { min_checked: number; items: { ids: string; checked_count: number; grapheme?: string | null }[]; next: string | null }>([
+    ['', {
+      min_checked: 2,
+      items: [
+        { ids: '⿰山東', checked_count: 3, grapheme: null },
+        { ids: '⿰月兊', checked_count: 2, grapheme: '脫' },
+        { ids: '⿱艹𠂉', checked_count: 2, grapheme: null },
+      ],
+      next: '⿱艹𠂉',
+    }],
+    ['⿱艹𠂉', {
+      min_checked: 2,
+      items: [
+        { ids: '⿰木火', checked_count: 2, grapheme: null }, // live check only finds 1 crop -> skipped
+      ],
+      next: null,
+    }],
+  ])
+
+  const cropsBySlug: Record<string, AtlasListingItem[]> = {
+    // Two checked crops in the SAME book -> still meets >=2 total threshold!
+    'U+2FF0-U+6708-U+514A': [
+      { id: 'c-yue-1', state: 'checked', document: 'b1', year: 1650, origin: 'local' },
+      { id: 'c-yue-2', state: 'checked', document: 'b1', year: 1650, origin: 'local' },
+    ],
+    // Two checked crops in two different books -> both books imported as sightings.
+    'U+2FF1-U+8279-U+20089': [
+      { id: 'c-cao-1', state: 'checked', document: 'b1', year: 1620, origin: 'local' },
+      { id: 'c-cao-2', state: 'checked', document: 'b2', year: 1710, origin: 'local' },
+    ],
+    // Only 1 checked crop live (second was unchecked) -> skipped.
+    'U+2FF0-U+6728-U+706B': [
+      { id: 'c-mu-1', state: 'checked', document: 'b1', year: 1700, origin: 'local' },
+    ],
+  }
+  const details: Record<string, AtlasCropDetail> = {
+    'c-yue-1': { id: 'c-yue-1', state: 'checked', document: 'b1', source: 'Book 1', year: 1650, written_character: '⿰月兊' },
+    'c-yue-2': { id: 'c-yue-2', state: 'checked', document: 'b1', source: 'Book 1', year: 1650, written_character: '⿰月兊' },
+    'c-cao-1': { id: 'c-cao-1', state: 'checked', document: 'b1', source: 'Book 1', year: 1620, written_character: '⿱艹𠂉' },
+    'c-cao-2': { id: 'c-cao-2', state: 'checked', document: 'b2', source: 'Book 2', year: 1710, written_character: '⿱艹𠂉' },
+    'c-mu-1': { id: 'c-mu-1', state: 'checked', document: 'b1', source: 'Book 1', year: 1700, written_character: '⿰木火' },
+  }
+
+  const client: AtlasClient = {
+    origin: DEFAULT_ATLAS_ORIGIN,
+    async listDescribedIds(opts) {
+      return pages.get(opts?.after ?? '') ?? { min_checked: 2, items: [], next: null }
+    },
+    async listCheckedCrops(codePoint) {
+      return cropsBySlug[codePoint] ?? []
+    },
+    async getCrop(cropId) {
+      return details[cropId] ?? null
+    },
+    async fetchImage() {
+      return null
+    },
+  }
+
+  const first = await discoverEntriesFromAtlas({ DB: db, MEDIA: bucket }, { client, limit: 5 })
+  expect(first.existing).toBe(1)
+  expect(first.created).toBe(2)
+  expect(first.skipped).toBe(0)
+  expect(first.next).toBe('⿱艹𠂉')
+  expect(first.entryIds).toHaveLength(2)
+
+  // First created entry (⿰月兊): has IDS claim, variant relation to 脫, and 1 sighting (1 per book).
+  const yueId = await findEntryByIds(db, '⿰月兊')
+  expect(yueId).toBe(first.entryIds[0])
+  const yue = (await getEntry(db, yueId!))!
+  expect(yue.claims.some(c => c.kind === 'ids' && c.value === '⿰月兊')).toBe(true)
+  expect(yue.claims.some(c => c.kind === 'relation' && c.value === '脫' && c.data?.relationship === 'variant')).toBe(true)
+  expect(yue.sightings).toHaveLength(1)
+
+  // Second created entry (⿱艹𠂉): 2 books -> 2 sightings imported.
+  const caoId = await findEntryByIds(db, '⿱艹𠂉')
+  expect(caoId).toBe(first.entryIds[1])
+  const cao = (await getEntry(db, caoId!))!
+  expect(cao.sightings).toHaveLength(2)
+
+  // Existing record was linked in atlas_discovered without creating a duplicate.
+  expect(await findEntryByIds(db, '⿰山東')).toBe(existingId)
+
+  // Second run continues from saved cursor '⿱艹𠂉', sees ⿰木火 has <2 live checked crops -> skips and wraps cursor to null.
+  const second = await discoverEntriesFromAtlas({ DB: db, MEDIA: bucket }, { client, limit: 5 })
+  expect(second.created).toBe(0)
+  expect(second.skipped).toBe(1)
+  expect(second.next).toBeNull()
+
+  // Even if an auto-created entry is hidden later, re-scanning from start never recreates it.
+  await db.prepare('UPDATE entries SET hidden_at = ? WHERE id = ?').bind(new Date().toISOString(), yueId).run()
+  const third = await discoverEntriesFromAtlas({ DB: db, MEDIA: bucket }, { client, limit: 5, fromStart: true })
+  expect(third.created).toBe(0)
+  expect(third.skipped).toBe(3)
 })
