@@ -108,6 +108,7 @@
   "needs.unseen": "Needs cited witness",
   "needs.derived": "Derived only",
   "add.title": "Add a character",
+  "add.atlasExisting": "A record with this IDS already exists:",
   "add.again": "Add another",
   "add.sighting": "Evidence {n}",
   "add.sightingRemove": "Remove evidence {n}",

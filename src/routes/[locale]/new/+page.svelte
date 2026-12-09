@@ -11,7 +11,7 @@
   import TagFields from '$lib/components/TagFields.svelte'
   import { DEFAULT_SCRIPT_TAG } from '$lib/tags'
   import SubmitBar from '$lib/components/SubmitBar.svelte'
-  import { compositionOf, primaryLayoutOf, valuesOf } from '$lib/claims'
+  import { compositionOf, newClaim, primaryLayoutOf, valuesOf } from '$lib/claims'
   import { ADD_SIGHTINGS_MAX, MEDIA_MAX } from '$lib/limits'
   import { overweight } from '$lib/weigh'
   import { SIGHTING_START } from '$lib/scripts'
@@ -29,7 +29,7 @@
   let next = 0
   const sighting = (seen: Partial<SightingValues> = {}) => ({ key: next++, seen })
   const typed = untrack(() => form?.values.sightings ?? [])
-  let sightings = $state(typed.length ? typed.map(sighting) : [sighting(untrack(() => form ? {} : data.seed?.values ?? {}))])
+  let sightings = $state(typed.length ? typed.map(sighting) : [sighting(untrack(() => form ? {} : data.seed?.values ?? data.atlasPrefill?.sighting ?? {}))])
   const lists: Record<number, PictureList | null> = {}
   const sections: Record<number, HTMLElement | null> = {}
   const fieldRefs: Record<number, SightingFields | null> = {}
@@ -78,11 +78,24 @@
 
   // The pictures of the sighting the form starts from, fetched so that a new box can be drawn on each.
   onMount(() => {
-    if (form || !data.seed?.pictures.length) return
-    return loadSeedPictures(data.seed.pictures.map(media), blob => lists[sightings[0].key]?.add(blob), working => seeding = working)
+    if (form) return
+    const urls = data.seed?.pictures.length
+      ? data.seed.pictures.map(media)
+      : data.atlasPrefill?.pictures ?? []
+    if (!urls.length) return
+    return loadSeedPictures(urls, blob => lists[sightings[0].key]?.add(blob), working => seeding = working)
   })
-  const claims = $derived(values?.claims ?? [])
-  const descriptions = untrack(() => valuesOf(form?.values.claims ?? [], 'ids'))
+  const initialClaims = untrack(() => {
+    if (form) return form.values.claims ?? []
+    const pre = data.atlasPrefill
+    if (!pre) return []
+    const list = []
+    if (pre.ids) list.push(newClaim('ids', pre.ids))
+    if (pre.grapheme) list.push(newClaim('relation', pre.grapheme, { relationship: 'variant' }))
+    return list
+  })
+  const claims = $derived(values?.claims ?? initialClaims)
+  const descriptions = untrack(() => valuesOf(form ? (form.values.claims ?? []) : initialClaims, 'ids'))
   const layout = untrack(() => primaryLayoutOf(form?.values.claims ?? []))
   let primary = $state(descriptions[0] ?? '')
   const composition = $derived.by(() => { const found = compositionOf(claims); return found ? JSON.stringify(found) : '' })
@@ -236,6 +249,12 @@
 <Seo title={t('add.title')} />
 <div class="page narrow stack">
   <header class="heading"><h1>{t('add.title')}</h1><a class="text-link" href={href('/batch')}>{t('batch.link')}</a></header>
+  {#if data.atlasPrefill?.existingCode}
+    <p class="notice" role="status">
+      {t('add.atlasExisting', { code: data.atlasPrefill.existingCode })}
+      <a href={href(`/${data.atlasPrefill.existingCode}`)}>{data.atlasPrefill.existingCode}</a>
+    </p>
+  {/if}
   {#if message}<p class="notice bad" role="alert" tabindex="-1" bind:this={notice}>{message}</p>{/if}
   <form class="form" method="POST" enctype="multipart/form-data" bind:this={formEl} onsubmit={weigh} oninvalidcapture={invalid} oninput={clearInvalid} onchange={clearInvalid}>
     {#if data.seed}<input type="hidden" name="seed" value={data.seed.id} />{/if}

@@ -8,6 +8,7 @@ import { citesEvidence, type Cite, type SightingFields, createEntry, readEntryFi
 import { chargeWrites, env, guardWrite, ipHash } from '$lib/server/guard'
 import { archiveCited } from '$lib/server/archive'
 import { scheduleAtlasSync } from '$lib/server/atlas-evidence'
+import { loadAtlasPrefill } from '$lib/server/atlas-prefill'
 import { notifyIndexNow } from '$lib/server/indexnow'
 import { writer } from '$lib/server/people'
 import { loadSightingSeed, readImages, readViaPictures, sightingForms, storeImages, type ReadImage } from '../../_submission.server'
@@ -16,9 +17,17 @@ import type { Actions, PageServerLoad } from './$types'
 // `?sighting=` starts the form from a visible sighting: its citation, where it was found and its pictures,
 // for another character seen in the same place.
 export const load: PageServerLoad = async (event) => {
-  const { DB } = env(event)
+  const bindings = env(event)
+  const { DB } = bindings
   const [{ tags, groups }, seed] = await Promise.all([taxonomy(DB), loadSightingSeed(DB, event.url.searchParams.get('sighting'))])
-  return { seed, tags, groups }
+  const atlasPrefill = seed
+    ? null
+    : await loadAtlasPrefill(DB, bindings, {
+      ids: event.url.searchParams.get('atlas_ids'),
+      crop: event.url.searchParams.get('atlas_crop'),
+      grapheme: event.url.searchParams.get('atlas_grapheme'),
+    })
+  return { seed, atlasPrefill, tags, groups }
 }
 
 const filled = (form: FormData, fields: SightingFields) => Object.values({ ...fields, vias: fields.vias.length, cites: fields.cites?.length ?? 0 }).some(Boolean) || [...form.getAll('image'), ...form.getAll('via_image')].some(file => file instanceof File && file.size > 0)
