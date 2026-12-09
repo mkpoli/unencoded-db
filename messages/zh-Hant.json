@@ -859,6 +859,7 @@
   "tags.change.name": "設定名稱",
   "tags.groupChange.name": "設定中分類名稱",
   "footer.mcp": "MCP",
+  "footer.writingFails": "誤寫",
   "mcp.title": "MCP伺服器",
   "mcp.intro": "透過Model Context Protocol，從代理程式搜尋記錄，新增或修改字與證據。",
   "mcp.setupLink": "連結代理程式",

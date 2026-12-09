@@ -859,6 +859,7 @@
   "tags.change.name": "Đã đặt tên",
   "tags.groupChange.name": "Đã đặt tên nhóm",
   "footer.mcp": "MCP",
+  "footer.writingFails": "Writing Fails",
   "mcp.title": "Máy chủ MCP",
   "mcp.intro": "Tra cứu mục từ, thêm và sửa chữ hay bằng chứng từ tác nhân qua Model Context Protocol.",
   "mcp.setupLink": "Kết nối tác nhân",
