@@ -855,11 +855,15 @@ test('create_tag creates typed, grouped, and implying tags idempotently via MCP'
   const after = (await call('list_tags', {})).value
   expect(after.tags.some((tag: { name: string; type: string; group: number | null }) => tag.name === '雙聲' && tag.type === 'form' && tag.group === formGroup.id)).toBe(true)
 
-  // Validation refusals.
+  // Validation refusals, including malformed non-string inputs.
   expect(await call('create_tag', { name: 'bad tag', agent: { harness: 'Test' } })).toMatchObject({ failed: true })
+  expect(await call('create_tag', { name: 123, agent: { harness: 'Test' } })).toMatchObject({ failed: true })
   expect(await call('create_tag', { name: '形訓', type: 'not-a-type', agent: { harness: 'Test' } })).toMatchObject({ failed: true })
+  expect(await call('create_tag', { name: '形訓', type: { bad: true }, agent: { harness: 'Test' } })).toMatchObject({ failed: true })
   expect(await call('create_tag', { name: '形訓', group: 999999, agent: { harness: 'Test' } })).toMatchObject({ failed: true })
   expect(await call('create_tag', { name: '形訓', implies: ['nonexistent-tag'], agent: { harness: 'Test' } })).toMatchObject({ failed: true })
+  expect(await call('create_tag', { name: '形訓', implies: [{ name: 'kokuji' }], agent: { harness: 'Test' } })).toMatchObject({ failed: true })
+  expect(await call('create_tag', { name: '形訓', implies: false, agent: { harness: 'Test' } })).toMatchObject({ failed: true })
   expect(await call('create_tag', { name: '形訓', type: 'domain', group: formGroup.id, agent: { harness: 'Test' } })).toMatchObject({ failed: true })
 })
 

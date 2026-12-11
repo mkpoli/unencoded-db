@@ -999,11 +999,20 @@ async function editSourceAliasTo(event: RequestEvent, input: Json) {
 
 async function createTagTo(event: RequestEvent, input: Json) {
   await guard(event, 'ADDS')
-  const name = text(input.name).trim()
-  if (!name) throw new Refusal('name is required.')
+  if (typeof input.name !== 'string' || !input.name.trim()) throw new Refusal('name must be a non-empty string.')
+  const name = input.name.trim()
+  if (input.type !== undefined && input.type !== null && typeof input.type !== 'string') {
+    throw new Refusal(`type is one of: ${TAG_TYPES.join(', ')}.`)
+  }
   const type = choice(input.type, TAG_TYPES, 'type')
   const group = input.group === undefined || input.group === null ? null : positiveInt(input.group, 'group')
-  const implies = items(input.implies).map(item => text(item).trim()).filter(Boolean)
+  let implies: string[] = []
+  if (input.implies !== undefined && input.implies !== null) {
+    if (!Array.isArray(input.implies) || input.implies.some(item => typeof item !== 'string')) {
+      throw new Refusal('implies must be an array of canonical tag names.')
+    }
+    implies = input.implies.map(item => item.trim()).filter(Boolean)
+  }
   const { DB } = env(event)
   const { tags, groups } = await taxonomy(DB)
   if (!cleanTag(name, tags)) {
