@@ -896,6 +896,7 @@
   "mcp.tool.unmerge_record": "撤销记录合并。",
   "mcp.tool.add_comment": "对记录或单条证据发表讨论留言。",
   "mcp.tool.edit_source_alias": "为引用的出处添加或移除别名。",
+  "mcp.tool.create_tag": "新增标签，并可指定分类、中分类和自动附带标签。",
   "mcp.tool.restore_revision": "恢复历史版本，或放回已移除的证据。",
   "mcp.authTitle": "登录与写入",
   "mcp.authBody": "无需登录即可使用，每次连接会获得一个新的匿名名称。支持OAuth 2.1的客户端可通过Glyph Atlas授权，将写入记在你的账号名下。",

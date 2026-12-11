@@ -896,6 +896,7 @@
   "mcp.tool.unmerge_record": "記録の統合を取り消します。",
   "mcp.tool.add_comment": "記録や証拠にコメントを投稿します。",
   "mcp.tool.edit_source_alias": "出典の別名を追加または削除します。",
+  "mcp.tool.create_tag": "分類、中分類、自動付与を指定して新しいタグを追加します。",
   "mcp.tool.restore_revision": "過去の版を復元するか、外された証拠を戻します。",
   "mcp.authTitle": "ログインと書き込み",
   "mcp.authBody": "ログインしなくても利用でき、接続ごとに新しい匿名の名前が付きます。OAuth 2.1対応のクライアントからGlyph Atlasで認証すると、ご自身のアカウント名義で記録されます。",
