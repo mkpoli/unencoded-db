@@ -896,6 +896,7 @@
   "mcp.tool.unmerge_record": "Undo a record merge.",
   "mcp.tool.add_comment": "Post a discussion comment on a record or sighting.",
   "mcp.tool.edit_source_alias": "Add or remove an alternate name on a cited source.",
+  "mcp.tool.create_tag": "Add a tag to the taxonomy with an optional type, group and implications.",
   "mcp.tool.restore_revision": "Restore an earlier revision or put back removed evidence.",
   "mcp.authTitle": "Sign-in and writes",
   "mcp.authBody": "Works without signing in, under a new anonymous name per connection. Clients that support OAuth 2.1 can sign in through Glyph Atlas to credit writes to your account.",

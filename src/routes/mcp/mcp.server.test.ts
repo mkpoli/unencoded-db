@@ -80,7 +80,7 @@ test('the protocol answers its own methods and refuses the rest', async () => {
   expect(result.tools.map((tool: { name: string }) => tool.name)).toEqual([
     'find_similar_records', 'search_records', 'get_record', 'list_tags', 'get_history',
     'add_record', 'add_sighting', 'edit_record', 'edit_sighting', 'edit_source', 'link_sightings',
-    'remove_sighting', 'merge_records', 'unmerge_record', 'add_comment', 'edit_source_alias', 'restore_revision',
+    'remove_sighting', 'merge_records', 'unmerge_record', 'add_comment', 'edit_source_alias', 'create_tag', 'restore_revision',
   ])
   expect(result.tools.every((tool: Record<string, unknown>) => !('run' in tool) && (tool.inputSchema as any).type === 'object')).toBe(true)
   expect((await (await send({ jsonrpc: '2.0', id: 3, method: 'resources/list' })).json() as any).error.code).toBe(-32601)
@@ -818,6 +818,49 @@ test('list_tags, add_comment, and edit_source_alias work via MCP', async () => {
   expect(raw.query('SELECT spelling FROM source_aliases WHERE source_id = ?').all(sourceId)).toEqual([{ spelling: 'KXZD' }])
   expect((await call('edit_source_alias', { source: sourceId, alias: 'KXZD', action: 'remove', agent: { harness: 'Test' } })).failed).toBe(false)
   expect(raw.query('SELECT spelling FROM source_aliases WHERE source_id = ?').all(sourceId)).toEqual([])
+})
+
+test('create_tag creates typed, grouped, and implying tags idempotently via MCP', async () => {
+  const { call, raw } = fixture()
+  raw.query("INSERT INTO tag_groups(type, label, position) VALUES ('form', '構形', 0)").run()
+  const before = (await call('list_tags', {})).value
+  const formGroup = before.groups.find((group: { type: string }) => group.type === 'form')
+  expect(formGroup).toBeDefined()
+
+  const created = await call('create_tag', {
+    name: '雙聲',
+    group: formGroup.id,
+    implies: ['kokuji'],
+    agent: { harness: 'FishBot', model: 'TestModel' },
+  })
+  expect(created.failed).toBe(false)
+  expect(created.value).toMatchObject({
+    name: '雙聲',
+    label: '雙聲',
+    type: 'form',
+    group: formGroup.id,
+    implies: ['kokuji'],
+    created: true,
+    url: 'https://example.test/tags',
+  })
+
+  // Calling again returns the existing tag without creating a duplicate.
+  const again = await call('create_tag', { name: '雙聲', agent: { harness: 'FishBot', model: 'TestModel' } })
+  expect(again.failed).toBe(false)
+  expect(again.value).toMatchObject({ name: '雙聲', type: 'form', group: formGroup.id, created: false })
+
+  // Recorded in tag_changes with agent attribution and visible in list_tags.
+  const change = raw.query("SELECT c.kind, p.agent, p.name, p.agent_model FROM tag_changes c JOIN people p ON p.id = c.actor WHERE c.name = '雙聲'").get() as { kind: string; agent: number; name: string; agent_model: string }
+  expect(change).toEqual({ kind: 'create', agent: 1, name: 'FishBot', agent_model: 'TestModel' })
+  const after = (await call('list_tags', {})).value
+  expect(after.tags.some((tag: { name: string; type: string; group: number | null }) => tag.name === '雙聲' && tag.type === 'form' && tag.group === formGroup.id)).toBe(true)
+
+  // Validation refusals.
+  expect(await call('create_tag', { name: 'bad tag', agent: { harness: 'Test' } })).toMatchObject({ failed: true })
+  expect(await call('create_tag', { name: '形訓', type: 'not-a-type', agent: { harness: 'Test' } })).toMatchObject({ failed: true })
+  expect(await call('create_tag', { name: '形訓', group: 999999, agent: { harness: 'Test' } })).toMatchObject({ failed: true })
+  expect(await call('create_tag', { name: '形訓', implies: ['nonexistent-tag'], agent: { harness: 'Test' } })).toMatchObject({ failed: true })
+  expect(await call('create_tag', { name: '形訓', type: 'domain', group: formGroup.id, agent: { harness: 'Test' } })).toMatchObject({ failed: true })
 })
 
 test('remove_sighting, merge_records, unmerge_record, get_history, and restore_revision work via MCP', async () => {

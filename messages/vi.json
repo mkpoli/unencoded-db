@@ -896,6 +896,7 @@
   "mcp.tool.unmerge_record": "Hoàn tác việc gộp mục từ.",
   "mcp.tool.add_comment": "Đăng bình luận thảo luận trên một mục từ hoặc bằng chứng.",
   "mcp.tool.edit_source_alias": "Thêm hoặc bỏ tên khác của một nguồn trích dẫn.",
+  "mcp.tool.create_tag": "Thêm thẻ mới với phân loại, nhóm và quan hệ tự động gắn thẻ tùy chọn.",
   "mcp.tool.restore_revision": "Khôi phục phiên bản trước hoặc đặt lại bằng chứng đã gỡ.",
   "mcp.authTitle": "Đăng nhập và ghi dữ liệu",
   "mcp.authBody": "Có thể dùng không cần đăng nhập; mỗi kết nối nhận một tên ẩn danh mới. Ứng dụng hỗ trợ OAuth 2.1 có thể đăng nhập qua Glyph Atlas để mọi đóng góp gắn với tài khoản của bạn.",
