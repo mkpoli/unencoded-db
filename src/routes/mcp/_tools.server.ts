@@ -998,6 +998,7 @@ async function editSourceAliasTo(event: RequestEvent, input: Json) {
 }
 
 async function createTagTo(event: RequestEvent, input: Json) {
+  await guard(event, 'EDITS')
   await guard(event, 'ADDS')
   if (typeof input.name !== 'string' || !input.name.trim()) throw new Refusal('name must be a non-empty string.')
   const name = input.name.trim()
@@ -1050,7 +1051,7 @@ async function createTagTo(event: RequestEvent, input: Json) {
     name: result.value,
     label: current?.label ?? result.value,
     type: current?.type ?? (group !== null ? groups.find(item => item.id === group)?.type : type || 'general'),
-    group: current?.group ?? group,
+    group: current ? current.group : group,
     implies: current?.implies ?? implies,
     created: result.created,
     url: `${event.url.origin}/tags`,
