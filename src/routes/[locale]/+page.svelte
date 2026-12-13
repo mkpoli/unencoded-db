@@ -133,7 +133,7 @@
   let yearTo = $state(untrack(() => data.yearTo === null ? '' : String(data.yearTo)))
   let excludePick = $state('')
   const searchInvalid = $derived(Boolean(data.searchError && query.trim() === data.query))
-  const hasFilters = $derived(Boolean(data.query || data.filter || data.collection || data.tag || data.excludeTags.length || data.creator || data.radical || data.decade || data.yearFrom !== null || data.yearTo !== null || data.within.length || data.without.length))
+  const hasFilters = $derived(Boolean(data.query || data.filter || data.block || data.collection || data.tag || data.excludeTags.length || data.creator || data.radical || data.decade || data.yearFrom !== null || data.yearTo !== null || data.within.length || data.without.length))
   const clearedFilters = $derived(browseHref(href(), { order: data.order, seed: data.seed, per: data.per }))
   function saveBrowsePrefs(excludeTags: readonly string[], from: number | null, to: number | null) {
     if (!browser) return

@@ -3,6 +3,10 @@ import { PLANNED } from '../unicode-blocks'
 
 export const EXT_K_TAG = `u:${PLANNED}:${EXT_K}`
 
+// The characters JavaScript's `String.prototype.trim` removes, so the SQL reads a code as `parseWorkingSetCode` does.
+const JS_SPACE = 'char(9, 10, 11, 12, 13, 32, 160, 5760, 8192, 8193, 8194, 8195, 8196, 8197, 8198, 8199, 8200, 8201, 8202, 8232, 8233, 8239, 8287, 12288, 65279)'
+const CODE = `trim(c.value, ${JS_SPACE})`
+
 /**
  * SQL that relists every live record planned for Extension K (`u:planned:ext-k`) against an active-serial
  * snapshot and recounts the tag, matching `plannedForExtK`. A rebuilt snapshot ships as a new migration of it.
@@ -28,12 +32,12 @@ WHERE e.hidden_at IS NULL
   AND e.status IS NULL
   AND c.kind = 'encoding'
   AND json_extract(c.data, '$.charset') = 'irg-ws'
-  AND trim(c.value) GLOB 'WS2024-[0-9][0-9][0-9][0-9][0-9]'
+  AND ${CODE} GLOB 'WS2024-[0-9][0-9][0-9][0-9][0-9]'
   AND EXISTS (
     SELECT 1 FROM (VALUES
     ${ranges}
     ) AS active
-    WHERE CAST(substr(trim(c.value), 8) AS INTEGER) BETWEEN active.column1 AND active.column2
+    WHERE CAST(substr(${CODE}, 8) AS INTEGER) BETWEEN active.column1 AND active.column2
   );
 
 INSERT INTO tag_counts(tag, n)

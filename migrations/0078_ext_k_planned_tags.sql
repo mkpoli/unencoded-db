@@ -16,7 +16,7 @@ WHERE e.hidden_at IS NULL
   AND e.status IS NULL
   AND c.kind = 'encoding'
   AND json_extract(c.data, '$.charset') = 'irg-ws'
-  AND trim(c.value) GLOB 'WS2024-[0-9][0-9][0-9][0-9][0-9]'
+  AND trim(c.value, char(9, 10, 11, 12, 13, 32, 160, 5760, 8192, 8193, 8194, 8195, 8196, 8197, 8198, 8199, 8200, 8201, 8202, 8232, 8233, 8239, 8287, 12288, 65279)) GLOB 'WS2024-[0-9][0-9][0-9][0-9][0-9]'
   AND EXISTS (
     SELECT 1 FROM (VALUES
     (1, 35),
@@ -268,7 +268,7 @@ WHERE e.hidden_at IS NULL
     (4660, 4660),
     (4662, 4674)
     ) AS active
-    WHERE CAST(substr(trim(c.value), 8) AS INTEGER) BETWEEN active.column1 AND active.column2
+    WHERE CAST(substr(trim(c.value, char(9, 10, 11, 12, 13, 32, 160, 5760, 8192, 8193, 8194, 8195, 8196, 8197, 8198, 8199, 8200, 8201, 8202, 8232, 8233, 8239, 8287, 12288, 65279)), 8) AS INTEGER) BETWEEN active.column1 AND active.column2
   );
 
 INSERT INTO tag_counts(tag, n)

@@ -59,6 +59,7 @@ test('recordCode param matcher and SEO indexability align with canonical R+XXXX 
   expect(isPublicPage('/R+0009')).toBe(true)
   expect(isPublicPage('/R+10000')).toBe(true)
   expect(isIndexable('/R+0009', new URLSearchParams())).toBe(true)
+  expect(isIndexable('', new URLSearchParams('block=ext-k'))).toBe(false)
   expect(isPublicPage('/R+0009/history')).toBe(false)
   expect(isPublicPage('/r+0009')).toBe(false)
   expect(isPublicPage('/entry/9')).toBe(false)

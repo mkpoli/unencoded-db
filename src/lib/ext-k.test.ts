@@ -5,6 +5,7 @@ import { newClaim } from './claims'
 import { activeSerial, activeSnapshotOf, activeWs2024Codes, plannedForExtK, serialRuns, WS2024_ACTIVE, type ActiveSnapshot } from './ext-k'
 import { parseWs2024Tsv } from './irg-ws-candidates'
 import { extKTagsSql, EXT_K_TAG } from './server/ext-k-tags'
+import { openTestDb } from './server/testdb'
 
 const root = join(import.meta.dir, '../..')
 const ws = (code: string) => newClaim('encoding', code, { charset: 'irg-ws' })
@@ -36,6 +37,20 @@ test('only active WS2024 serials count toward Extension K', () => {
   expect(plannedForExtK(null, [], snapshot)).toBe(false)
   // A record that names an encoded character is classed by that character's block instead.
   for (const status of ['encoded', 'unifiable', 'homograph', 'variant'] as const) expect(plannedForExtK(status, claims, snapshot)).toBe(false)
+})
+
+test('the backfill SQL reads padded codes as the runtime does', () => {
+  const { raw } = openTestDb()
+  raw.exec("INSERT INTO people(id, name, created_at) VALUES ('p', 'Person', '2026')")
+  const values = ['WS2024-00001', '\tWS2024-00001\n', '\u3000WS2024-00037\u00a0', ' WS2024-00036 ', 'WS2024-00001x']
+  values.forEach((value, index) => {
+    raw.exec(`INSERT INTO entries(id, created_by, created_at, updated_at) VALUES (${index + 1}, 'p', '2026', '2026')`)
+    raw.prepare('INSERT INTO claims(entry_id, position, key, kind, value, data) VALUES (?, 0, ?, ?, ?, ?)').run(index + 1, `k${index}aaaaaa`, 'encoding', value, '{"charset":"irg-ws"}')
+  })
+  raw.exec(extKTagsSql(snapshot))
+  const tagged = (raw.query(`SELECT entry_id FROM entry_tags WHERE tag = '${EXT_K_TAG}' ORDER BY entry_id`).all() as { entry_id: number }[]).map(row => row.entry_id)
+  expect(tagged).toEqual(values.flatMap((value, index) => plannedForExtK(null, [ws(value)], snapshot) ? [index + 1] : []))
+  expect(tagged).toEqual([1, 2, 3])
 })
 
 test('the committed active snapshot matches static/irg-ws2024.tsv', () => {
