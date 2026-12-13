@@ -937,3 +937,37 @@ test('0076 backfills u:<status>:<block> tags and counts for live entries', () =>
   ])
   raw.close()
 })
+
+test('0078 lists active WS2024 candidates with no status under the planned Extension K', () => {
+  const all = readdirSync(join(import.meta.dir, '../../../migrations')).filter(name => name.endsWith('.sql')).sort()
+  const raw = new Database(':memory:')
+  raw.exec('PRAGMA foreign_keys = ON')
+  for (const name of all.filter(name => name < '0078')) raw.exec(migration(name))
+  raw.exec("INSERT INTO people(id, name, created_at) VALUES ('p', 'Person', '2026')")
+  raw.exec(`INSERT INTO entries(id, status, sightings, first_year, hidden_at, merged_into, created_by, created_at, updated_at) VALUES
+    (1, NULL,        2, '1930', NULL,   NULL, 'p', '2026', '2026'),
+    (2, NULL,        1, NULL,   NULL,   NULL, 'p', '2026', '2026'),
+    (3, NULL,        1, NULL,   NULL,   NULL, 'p', '2026', '2026'),
+    (4, 'unifiable', 1, NULL,   NULL,   NULL, 'p', '2026', '2026'),
+    (5, NULL,        1, NULL,   '2026', NULL, 'p', '2026', '2026'),
+    (6, NULL,        1, NULL,   NULL,   1,    'p', '2026', '2026'),
+    (7, NULL,        1, NULL,   NULL,   NULL, 'p', '2026', '2026')`)
+  const claim = raw.prepare('INSERT INTO claims(entry_id, position, key, kind, value, data) VALUES (?, ?, ?, ?, ?, ?)')
+  // e1 active (twice), e2 postponed, e3 unified, e4 has a status, e5 hidden, e6 merged, e7 another work's code
+  claim.run(1, 0, 'aaaaaaaa', 'encoding', 'WS2024-00001', '{"charset":"irg-ws"}')
+  claim.run(1, 1, 'aaaaaaab', 'encoding', 'WS2024-00037', '{"charset":"irg-ws"}')
+  claim.run(2, 0, 'bbbbbbbb', 'encoding', 'WS2024-00036', '{"charset":"irg-ws"}')
+  claim.run(3, 0, 'cccccccc', 'encoding', 'WS2024-00082', '{"charset":"irg-ws"}')
+  claim.run(4, 0, 'dddddddd', 'encoding', 'WS2024-00001', '{"charset":"irg-ws"}')
+  claim.run(5, 0, 'eeeeeeee', 'encoding', 'WS2024-00001', '{"charset":"irg-ws"}')
+  claim.run(6, 0, 'ffffffff', 'encoding', 'WS2024-00001', '{"charset":"irg-ws"}')
+  claim.run(7, 0, 'gggggggg', 'encoding', 'WS2024-00001', '{"charset":"mj"}')
+
+  for (const name of all.filter(name => name >= '0078')) raw.exec(migration(name))
+
+  expect(raw.query("SELECT tag, entry_id, sightings, year FROM entry_tags WHERE tag = 'u:planned:ext-k'").all()).toEqual([
+    { tag: 'u:planned:ext-k', entry_id: 1, sightings: 2, year: 1930 },
+  ])
+  expect(raw.query("SELECT n FROM tag_counts WHERE tag = 'u:planned:ext-k'").all()).toEqual([{ n: 1 }])
+  raw.close()
+})

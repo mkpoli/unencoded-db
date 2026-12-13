@@ -10,6 +10,7 @@
   import { MARKED } from '$lib/registries'
   import { ORDER, PAGE, PAGE_SIZES, SORTS, pageSteps } from '$lib/order'
   import { STATUSES, NEEDS } from '$lib/scripts'
+  import { PLANNED, PLANNED_BLOCKS } from '$lib/unicode-blocks'
   import { describedTable } from '$lib/encoded'
   import { cleanIds } from '$lib/ids'
   import { idsMessages } from '$lib/ids-messages'
@@ -436,6 +437,8 @@
   const pinned = $derived(data.collection ? { name: 'collection', value: data.collection, label: COLLECTIONS.find(item => item.slug === data.collection)?.label ?? data.collection } : data.tag && !knownTag ? { name: 'tag', value: data.tag, label: `#${data.tag}` } : null)
   const withFilter = (filter: string) => browseHref(href(), { ...currentState, filter: filter || null, block: null, page: null, after: null })
   const withBlock = (block: string | null) => browseHref(href(), { ...currentState, block, page: null, after: null })
+  // A planned block is a list of its own: choosing it clears the status, and choosing it again clears it.
+  const withPlanned = (block: string) => browseHref(href(), { ...currentState, filter: null, block: data.block === block ? null : block, page: null, after: null })
   // A work's two chips: one keeps the list to the records in it, the other to the ones not in it. A chip
   // that is on turns itself off, and turning one on turns the other off.
   const withMark = (id: string, name: 'in' | 'out') => browseHref(href(), { ...currentState, ...toggleMark(data.within, data.without, id, name), page: null, after: null })
@@ -559,8 +562,9 @@
   </div>
   <div class="bar">
   <nav class="states" aria-label={t('field.status')}>
-    <a class="chip" class:on={!data.filter} aria-current={!data.filter ? 'true' : undefined} href={withFilter('')} onclick={event => chipClick(event, { filter: null, block: null })}>{t('browse.all')} <span class="n">{count('all')}</span></a>
+    <a class="chip" class:on={!data.filter && !data.block} aria-current={!data.filter && !data.block ? 'true' : undefined} href={withFilter('')} onclick={event => chipClick(event, { filter: null, block: null })}>{t('browse.all')} <span class="n">{count('all')}</span></a>
     {#each STATUSES as status}{#if count(`f:${status}`) || data.filter === status}<a class="chip" class:on={data.filter === status} aria-current={data.filter === status ? 'true' : undefined} href={withFilter(status)} onclick={event => chipClick(event, { filter: status, block: null })}>{t(`status.${status}`)} <span class="n">{count(`f:${status}`)}</span></a>{/if}{/each}
+    {#each PLANNED_BLOCKS as block}{#if count(`u:${PLANNED}:${block}`) || data.block === block}<a class="chip" class:on={data.block === block} aria-current={data.block === block ? 'true' : undefined} href={withPlanned(block)} title={t('unicodeBlock.plannedNote')} onclick={event => chipClick(event, { filter: null, block: data.block === block ? null : block })}>{t(`unicodeBlock.${block}`)} <span class="n">{count(`u:${PLANNED}:${block}`)}</span></a>{/if}{/each}
     {#if data.filter && (STATUSES as readonly string[]).includes(data.filter)}
       {#if data.block}
         <a class="chip on" href={withBlock(null)} aria-label="{t(`unicodeBlock.${data.block}`)} ×" onclick={event => chipClick(event, { block: null })}>{t(`unicodeBlock.${data.block}`)} <span aria-hidden="true">×</span></a>

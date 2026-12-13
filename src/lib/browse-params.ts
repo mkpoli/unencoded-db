@@ -1,7 +1,7 @@
 import { isLocale } from './i18n'
 import { ORDER, PAGE, orderOf, pageSizeOf, seedOf, type Order } from './order'
 import { NEEDS, STATUSES } from './scripts'
-import { isUnicodeBlock } from './unicode-blocks'
+import { isPlannedBlock, isUnicodeBlock } from './unicode-blocks'
 import { cleanExcludeTags, parseYearBound } from './browse-prefs'
 
 export interface BrowseState {
@@ -53,7 +53,7 @@ export function browseSearchParams(state: BrowseState): URLSearchParams {
   const filter = state.filter?.trim() ?? ''
   if (filter) params.set('filter', filter)
   const block = state.block?.trim() ?? ''
-  if (block && (STATUSES as readonly string[]).includes(filter) && isUnicodeBlock(block)) params.set('block', block)
+  if (block && (isPlannedBlock(block) ? !filter : (STATUSES as readonly string[]).includes(filter) && isUnicodeBlock(block))) params.set('block', block)
   const collection = state.collection?.trim() ?? ''
   const tag = state.tag?.trim() ?? ''
   if (collection) params.set('collection', collection)

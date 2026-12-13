@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 import { newClaim } from './claims'
 import {
+  isPlannedBlock,
   isUnicodeBlock,
   sortUnicodeBlockSlices,
   statusUnicodeBlocks,
@@ -71,6 +72,9 @@ test('validates block ids, ranges, and sorts slices descending with canonical ti
   expect(isUnicodeBlock('ext-j')).toBe(true)
   expect(isUnicodeBlock('other')).toBe(true)
   expect(isUnicodeBlock('ext-k')).toBe(false)
+  expect(isPlannedBlock('ext-k')).toBe(true)
+  expect(isPlannedBlock('ext-j')).toBe(false)
+  expect(isPlannedBlock(null)).toBe(false)
   expect(unicodeBlockRange('uro')).toBe('U+4E00–9FFF')
   expect(unicodeBlockRange('other')).toBeNull()
   expect(sortUnicodeBlockSlices([

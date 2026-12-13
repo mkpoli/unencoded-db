@@ -2916,7 +2916,7 @@ test('unicodeBlockCounts tracks status block distributions and filters listings 
   expect(await unicodeBlockCounts(db, 'variant')).toEqual([{ block: 'ext-a', n: 1 }])
   expect(await unicodeBlockCounts(db, 'encoded')).toEqual([{ block: 'ext-j', n: 1 }])
   expect(await unicodeBlockCounts(db, 'unifiable')).toEqual([])
-  // counts() excludes u:* keys so chip totals stay clean.
+  // counts() excludes per-status u:* keys so chip totals stay clean.
   expect(Object.keys(await counts(db)).some(k => k.startsWith('u:'))).toBe(false)
 
   expect((await list(db, { filter: 'homograph', block: 'ext-b' }))!.tiles.map(t => t.id).sort()).toEqual([hExtB1, hExtB2])
@@ -2956,4 +2956,23 @@ test('unicodeBlockCounts tracks status block distributions and filters listings 
   const listPlanText = plan(listStatement(db, { filter: 'homograph', block: 'ext-b' }))
   expect(listPlanText).toMatch(/SEARCH t USING (COVERING )?INDEX entry_tags_by_sightings/)
   expect(listPlanText).not.toMatch(/SCAN |USE TEMP B-TREE/)
+})
+
+test('active WS2024 candidates with no status are listed and counted under the planned Extension K', async () => {
+  const { db } = openTestDb()
+  const who = { actor: (await createPerson(db, 'Person')).id, ip: '127.0.0.1' }
+  const ws = (code: string) => newClaim('encoding', code, { charset: 'irg-ws' })
+  const active = await createEntry(db, fields({ claims: [ws('WS2024-00001')] }), seen(), [], who)
+  await createEntry(db, fields({ claims: [ws('WS2024-00036')] }), seen(), [], who) // postponed
+  await createEntry(db, fields({ claims: [ws('WS2024-00082')] }), seen(), [], who) // unified
+  await createEntry(db, fields({ claims: [ws('WS2021-00001')] }), seen(), [], who)
+  const unified = await createEntry(db, fields({ claims: [ws('WS2024-00002'), newClaim('relation', '一', { relationship: 'unifiable' })] }), seen(), [], who)
+
+  expect((await counts(db))['u:planned:ext-k']).toBe(1)
+  expect((await list(db, { block: 'ext-k' }))!.tiles.map(t => t.id)).toEqual([active])
+  expect(await list(db, { filter: 'encoded', block: 'ext-k' })).toBeNull()
+  expect((await list(db, { filter: 'unifiable', block: 'uro' }))!.tiles.map(t => t.id)).toEqual([unified])
+
+  await setHidden(db, { entry: active }, true, who, null)
+  expect((await counts(db))['u:planned:ext-k']).toBeUndefined()
 })
