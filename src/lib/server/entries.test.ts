@@ -15,6 +15,7 @@ import { documentsOf, newClaim, readClaims, type Claim } from '$lib/claims'
 import { ORDER, type Order } from '$lib/order'
 import { standing } from '$lib/radicals'
 import { decadeOf } from '$lib/dates'
+import { WS2024_ACTIVE } from '$lib/ext-k'
 import { recordCode } from '$lib/code'
 import { readDates, sightingDates } from './date-readings'
 import { type Via, evidenceOrder, addSighting, moveSighting, getSighting, claimedBy, counts, countsStatement, creatorCounts, creatorCountsStatement, createEntry, cursorOf, pageCount, pageCursor, pageOf, PAGES_MAX, PAGED_MAX, entryScriptTags, entryScriptTagsStatement, facetTag, editEntry, editSighting, entryFieldsOf, exportPage, getEntry, history, list, listStatement, mediaVisible, mergeEntry, mergedInto, readBoxes, redactRevision, readEntryFields, readSightingFields, refresh, restoreSighting, revertEntry, SEARCH_WINDOW, searchTotal, TOTAL_READ, totalStatement, wordSize, searchProblem, alsoSearchIds, alsoSearchParts, PART_ALSO_MAX, searchParts, ALSO_MAX, earliestSighting, CHRONICLE_PAGE, chronicleBackStatement, chroniclePlace, chronicleStatement, chronology, decadeCountsStatement, parseSourceCursor, radicalCounts, radicalCountsStatement, shuffleRanges, sourceList, sourcePage, SOURCES_PAGE, setHidden, SightingLimitError, terms, unmergeEntry, searchFound, foundStatement, allUnicodeBlockCounts, allUnicodeBlockCountsStatement, unicodeBlockCounts, unicodeBlockCountsStatement, type EntryFields, type SightingFields, type StoredImage } from './entries'
@@ -2962,11 +2963,14 @@ test('active WS2024 candidates with no status are listed and counted under the p
   const { db } = openTestDb()
   const who = { actor: (await createPerson(db, 'Person')).id, ip: '127.0.0.1' }
   const ws = (code: string) => newClaim('encoding', code, { charset: 'irg-ws' })
-  const active = await createEntry(db, fields({ claims: [ws('WS2024-00001')] }), seen(), [], who)
-  await createEntry(db, fields({ claims: [ws('WS2024-00036')] }), seen(), [], who) // postponed
-  await createEntry(db, fields({ claims: [ws('WS2024-00082')] }), seen(), [], who) // unified
+  // Serials are read from the committed snapshot, so a valid refresh keeps the fixtures active or inactive.
+  const serial = (n: number) => `WS2024-${String(n).padStart(5, '0')}`
+  const [[first, end], [second, next]] = WS2024_ACTIVE.ranges
+  const active = await createEntry(db, fields({ claims: [ws(serial(first))] }), seen(), [], who)
+  await createEntry(db, fields({ claims: [ws(serial(end + 1))] }), seen(), [], who) // not active
+  await createEntry(db, fields({ claims: [ws(serial(next + 1))] }), seen(), [], who) // not active
   await createEntry(db, fields({ claims: [ws('WS2021-00001')] }), seen(), [], who)
-  const unified = await createEntry(db, fields({ claims: [ws('WS2024-00002'), newClaim('relation', '一', { relationship: 'unifiable' })] }), seen(), [], who)
+  const unified = await createEntry(db, fields({ claims: [ws(serial(second)), newClaim('relation', '一', { relationship: 'unifiable' })] }), seen(), [], who)
 
   expect((await counts(db))['u:planned:ext-k']).toBe(1)
   expect((await list(db, { block: 'ext-k' }))!.tiles.map(t => t.id)).toEqual([active])
