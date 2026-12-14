@@ -11,17 +11,18 @@ async function target(event: RequestEvent) {
   const id = recordIdParam(event.params.code)
   if (!id) error(404)
   const db = env(event).DB
+  const mark = await revisionMark(db, id)
   const entry = await getEntryRow(db, id)
   if (!entry || entry.hidden_at || entry.merged_into) error(404)
-  return { id, entry }
+  return { id, entry, mark }
 }
 
 export const load: PageServerLoad = async (event) => {
-  const { id, entry } = await target(event)
+  const { id, entry, mark } = await target(event)
   return {
     id,
     rev: entry.rev,
-    mark: await revisionMark(env(event).DB, id),
+    mark,
     ids: entry.ids,
     sightings: entry.sightings,
     cover: entry.cover_key,

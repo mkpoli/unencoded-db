@@ -2018,7 +2018,7 @@ async function setVisible<R>(db: D1Database, target: { entry: number; sighting?:
   for (let attempt = 0; ; attempt++) {
     const mark = await revisionMark(db, target.entry)
     const entry = await getEntryRow(db, target.entry)
-    const sightings = await sightingRows(db, target.entry)
+    const sightings = await sightingRows(db, target.entry, false, !hidden && target.sighting == null)
     const sighting = target.sighting != null ? sightings.find(s => s.id === target.sighting) ?? null : null
     const refused = refuse(entry, sighting, sightings, mark)
     if (refused !== null || !entry) return refused ?? 'done'
@@ -2310,7 +2310,7 @@ export async function sightingSiblings(db: D1Database, entryId: number, excludeI
 }
 
 // A record's sightings, each with its citation, pictures, vias, and provenance cites.
-async function sightingRows(db: D1Database, id: number, who = false) {
+async function sightingRows(db: D1Database, id: number, who = false, unhidingEntry = false) {
   const [rows, media, vias, cites, citedBy] = await db.batch<unknown>([
     db.prepare(`SELECT s.*, ${CITATION_COLUMNS}${who ? `, ${WHO_COLUMNS}` : ''} FROM sightings s ${CITATION} ${who ? WHO('s.created_by') : ''} WHERE s.entry_id = ? ORDER BY s.id LIMIT ${SIGHTINGS_MAX}`).bind(id),
     db.prepare(MEDIA_OF_ENTRY).bind(id),
@@ -2318,7 +2318,10 @@ async function sightingRows(db: D1Database, id: number, who = false) {
     db.prepare(CITES_OF_ENTRY).bind(id),
     db.prepare(CITED_BY_OF_ENTRY).bind(id),
   ])
-  const citeRowsResolved = await fillRemovedBy(db, cites.results as CiteQueryRow[])
+  const rawCiteRows = unhidingEntry
+    ? (cites.results as CiteQueryRow[]).map(row => row.t_entry_id === id ? { ...row, te_hidden_at: null } : row)
+    : (cites.results as CiteQueryRow[])
+  const citeRowsResolved = await fillRemovedBy(db, rawCiteRows)
   return withCitedBy(
     withCites(
       withVias(withMedia(rows.results as Omit<Sighting, 'media' | 'vias' | 'cites' | 'cited_by'>[], media.results as MediaRow[]), vias.results as ViaRow[]),

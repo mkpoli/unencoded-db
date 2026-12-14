@@ -184,3 +184,22 @@ test('removing and putting back a record notifies the record creator and visible
   expect(await putBackEntry(db, id, third)).toBe('done')
   expect((await notificationsOf(db, who.actor)).notifications[0]).toMatchObject({ kind: 'put_back_record', entry_id: id })
 })
+
+test('putting back a record resolves same-record named citations as witnesses without a stale n:unseen tag', async () => {
+  const { db, raw, id, who } = await fixture()
+  const firstSighting = (await getEntry(db, id))!.sightings[0].id
+  await addSighting(db, id, {
+    ...seen('Second'),
+    cites: [{
+      kind: 'quotes', sighting: firstSighting, title: '龍龕手鑑', url: null, container: null, source_kind: null,
+      publication_kind: null, volume: null, number: null, author: null, publisher: null, report_date: '997', quote: '見《龍龕》', note: null,
+    }],
+  }, [], who)
+
+  const tags = () => raw.query('SELECT tag FROM entry_tags WHERE entry_id = ? ORDER BY tag').all(id).map((r: any) => r.tag)
+  expect(tags()).not.toContain('n:unseen')
+
+  expect(await removeEntry(db, id, 1, who, 'mistake')).toBe('done')
+  expect(await putBackEntry(db, id, who)).toBe('done')
+  expect(tags()).not.toContain('n:unseen')
+})
