@@ -21,7 +21,7 @@ import { CITE_KINDS, CITES_MAX, CLOSENESS, CONTEXTS, datingOriginal, parseContex
 import { candidates } from '$lib/server/candidates'
 import { addComment, cleanComment, commentsOf, setCommentHidden } from '$lib/server/comments'
 import { createTag, tagList, taxonomy } from '$lib/server/tags'
-import { addSighting, CITATION_FIELDS, citesEvidence, CiteValidationError, createEntry, editEntry, editSighting, editSource, ENTRY_HISTORY_PAGE, getEntry, getEntryRow, getSighting, getVisibleSource, heldPictures, history, linkedSightings, linkSightings, list, mediaVisible, mergeEntry, mergedInto, namedVias, openReports, preserveHiddenCites, putBackSighting, rawCitesOfSighting, readBoxes, readCitationFields, readEntryFields, readSightingFields, redactRevision, removeSighting, resolveReport, restoreSighting, sameIds, SEARCH_LENGTH_MAX, SEARCH_TERMS_MAX, setHidden, SHARED_SYNC_MAX, SIGHTING_FIELDS, SightingLimitError, SIGHTINGS_MAX, syncLinkedSightings, unmergeEntry, validateBatchCites, validateCiteTargets, viaKey, viaRows, type Cite, type SightingFields, type StoredImage, type ViaPicture } from '$lib/server/entries'
+import { addSighting, CITATION_FIELDS, citesEvidence, CiteValidationError, createEntry, editEntry, editSighting, editSource, encodedAs, ENTRY_HISTORY_PAGE, getEntry, getEntryRow, getSighting, getVisibleSource, heldPictures, history, linkedSightings, linkSightings, list, mediaVisible, mergeEntry, mergedInto, namedVias, openReports, preserveHiddenCites, putBackSighting, rawCitesOfSighting, readBoxes, readCitationFields, readEntryFields, readSightingFields, redactRevision, removeSighting, resolveReport, restoreSighting, SEARCH_LENGTH_MAX, SEARCH_TERMS_MAX, setHidden, SHARED_SYNC_MAX, SIGHTING_FIELDS, SightingLimitError, SIGHTINGS_MAX, syncLinkedSightings, unmergeEntry, validateBatchCites, validateCiteTargets, viaKey, viaRows, type Cite, type SightingFields, type StoredImage, type ViaPicture } from '$lib/server/entries'
 import { chargeWrites, env, guardWrite, ipHash } from '$lib/server/guard'
 import { archiveCited } from '$lib/server/archive'
 import { scheduleAtlasSync } from '$lib/server/atlas-evidence'
@@ -1195,10 +1195,13 @@ async function searchRecords(event: RequestEvent, input: Json) {
 }
 
 async function findSimilar(event: RequestEvent, input: Json) {
-  const ids = cleanIds(text(input.ids))
-  if (!ids || ids.length > IDS_LENGTH_MAX) throw new Refusal(`ids is a description sequence of at most ${IDS_LENGTH_MAX} characters.`)
+  const raw = text(input.ids).trim()
+  const ids = cleanIds(raw)
+  if (!ids || ids.length > IDS_LENGTH_MAX) throw new Refusal(`ids is one encoded character or a description sequence of at most ${IDS_LENGTH_MAX} characters.`)
   const { DB } = env(event)
-  const [same, near] = await Promise.all([sameIds(DB, ids), candidates(DB, ids)])
+  // A lone character identifies its own code point, even when cleaning expands a compatibility ideograph.
+  const [encoded, near] = await Promise.all([[...raw].length === 1 ? encodedAs(DB, raw) : [], candidates(DB, ids)])
+  const same = [...new Map([...encoded, ...near.filter(found => found.exact)].map(found => [found.id, found])).values()]
   const exact = new Set(same.map(found => found.id))
   const brief = (found: { id: number; ids: string | null }) => ({ ...shown(event, found.id), ids: found.ids })
   return { same: same.map(brief), similar: near.filter(found => !exact.has(found.id)).map(brief) }
@@ -1318,7 +1321,7 @@ export const INSTRUCTIONS = `珍字集覽 (Rare Character Compendium) records ra
 
 To add a character:
 1. Read the form from the evidence picture and write it as an ideographic description sequence (IDS), such as ⿰山東. A code point or a description given by whoever reported the character is a claim to check against the picture.
-2. Call find_similar_records with the IDS and compare the pictures of what comes back. When a record shows the same form, call add_sighting on it. Otherwise call add_record.
+2. Call find_similar_records with the IDS or the single encoded character and compare the pictures. For a matching form, call add_sighting. For a new form, call add_record. If one abbreviation stands for several characters, link each variant relation to its own sightings with evidence.
 3. Cite the work the character appears in as the sighting's source, with author, title, publisher, date and page. Cite where you found it, such as a post or a chat message that shows the page, as a via, with its author, date, link and the words you quote, and its pictures when you have them.
 4. A chat message, a forum post or a personal communication is evidence and is cited as one: the author as they sign, the date of that message, the words quoted, the group or channel as container, the service as publisher, and no title. A private message, a letter or a conversation has no container and takes source_kind personal. Each message is its own citation; never reuse another message's author or date.
 
@@ -1439,7 +1442,7 @@ function recordFields(evidence: Json, key?: Json) {
     } } },
     related: { type: 'array', items: { type: 'object', required: ['character', 'relationship'], properties: {
       ...own,
-      character: { type: 'string', description: 'The other character, or its description sequence.' },
+      character: { type: 'string', description: 'The other character or its description sequence. For an abbreviation, give each full form its own variant relation with the evidence for that use.' },
       relationship: { type: 'string', enum: RELATION_KINDS },
       difference: { type: 'string', description: 'How the two forms differ.' },
       basis: { type: 'string', description: 'The evidence or source for the relation, in words.' },
@@ -1463,8 +1466,8 @@ const EDITS = { readOnlyHint: false, destructiveHint: true, idempotentHint: fals
 const TOOLS: Tool[] = [
   {
     name: 'find_similar_records', title: 'Find records of a form', annotations: READS, run: findSimilar,
-    description: 'The records that may show the same form as a description sequence: `same` are described by exactly this sequence, `similar` share the most parts with it. Call this before adding a character.',
-    inputSchema: { type: 'object', required: ['ids'], properties: { ids: { type: 'string', description: 'An ideographic description sequence, such as ⿰山東.' } } },
+    description: 'Check for an existing form before adding a record. `same` lists exact descriptions or records claiming the supplied character’s Unicode code point. `similar` lists other forms sharing parts. Compare the evidence before combining records.',
+    inputSchema: { type: 'object', required: ['ids'], properties: { ids: { type: 'string', description: 'A single encoded character such as 广 or an ideographic description sequence such as ⿰山東.' } } },
   },
   {
     name: 'search_records', title: 'Search records', annotations: READS, run: searchRecords,

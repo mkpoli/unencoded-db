@@ -27,6 +27,15 @@ The later record joins the earlier one:
 - a relation either record states to the other is dropped, since it would name the record itself;
 - its address opens the record that stays, and both histories are kept.
 
+## One abbreviation with several uses
+
+File a shared abbreviation once under its written form. For example, 广 carries the encoding U+5E7F.
+Give 廉 and 廣 separate Variant claims, each linked to the sightings that support it. A source that
+reports a possible expansion without showing it can support an Uncertain claim.
+
+Use the 部件省略 tag when the writer leaves out a whole component. If the abbreviation occurs inside
+a larger character, file the complete form shown in the source and link it to its own full form.
+
 ## Separate records
 
 Keep two records apart, and link them with a relation claim, when one of these holds. Keep apart, on the
@@ -81,3 +90,8 @@ A merge into a hidden record cannot be undone until the record is shown again.
 
 The unifiable component groups are those of IWDS (https://github.com/yi-bai/iwds). The IRG rules are in
 IRG Principles & Procedures, Version 18 (IRG N2850R, 17 April 2026).
+
+Examples of 广 appear in [拾萬字鏡’s comparison (12 December 2026)](https://x.com/JUMANJIKYO/status/2131568401265156180)
+and [follow-up on 廉 (13 December 2026)](https://x.com/JUMANJIKYO/status/2132073809520050556).
+The [Hong Kong Education Bureau, 關於簡化字, p. 1](https://www.edb.gov.hk/attachment/tc/curriculum-development/kla/chi-edu/resources/primary/lang/chi-character-others/1_intro_SC.pdf#page=1)
+illustrates the omission in 廣. The grouping follows 渚’s suggestion in 中文 on Matrix (14 December 2026).
