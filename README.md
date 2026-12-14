@@ -84,7 +84,7 @@ claude mcp add --scope user --transport http rare https://rare.glyphatlas.org/mc
 
 | Tool | Does |
 |---|---|
-| `find_similar_records` | Lists the records that may show the same form as a description sequence |
+| `find_similar_records` | Finds records by a single Unicode character or a description sequence |
 | `search_records` | Searches the records by description, character or word |
 | `get_record` | Reads a record with its claims, sightings, comments and picture addresses |
 | `list_tags` | Lists the typed tag taxonomy, groups, aliases and implications |
