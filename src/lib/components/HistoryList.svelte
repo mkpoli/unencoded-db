@@ -68,7 +68,7 @@
     </span>
     {#if row.redacted || row.redacted_at}<span class="revision-comment">{t('history.redacted')}</span>{:else if row.summary}<span class="revision-comment">{row.summary}</span>{/if}
   </span>
-  {#if redact && row.kind === 'remove' && row.summary}
+  {#if redact && (row.kind === 'remove' || row.kind === 'remove_record') && row.summary}
     <form class="redact-reason" method="POST" action="?/redact">
       <input type="hidden" name="revision" value={row.id} />
       <button class="button small danger" type="submit">{t('history.redactReason')}</button>

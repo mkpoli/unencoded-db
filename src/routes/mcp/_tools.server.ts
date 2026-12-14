@@ -21,7 +21,7 @@ import { CITE_KINDS, CITES_MAX, CLOSENESS, CONTEXTS, datingOriginal, parseContex
 import { candidates } from '$lib/server/candidates'
 import { addComment, cleanComment, commentsOf, setCommentHidden } from '$lib/server/comments'
 import { createTag, tagList, taxonomy } from '$lib/server/tags'
-import { addSighting, CITATION_FIELDS, citesEvidence, CiteValidationError, createEntry, editEntry, editSighting, editSource, ENTRY_HISTORY_PAGE, getEntry, getEntryRow, getSighting, getVisibleSource, heldPictures, history, linkedSightings, linkSightings, list, mediaVisible, mergeEntry, mergedInto, namedVias, openReports, preserveHiddenCites, putBackSighting, rawCitesOfSighting, readBoxes, readCitationFields, readEntryFields, readSightingFields, redactRevision, removeSighting, resolveReport, restoreSighting, sameIds, SEARCH_LENGTH_MAX, SEARCH_TERMS_MAX, setHidden, SHARED_SYNC_MAX, SIGHTING_FIELDS, SightingLimitError, SIGHTINGS_MAX, syncLinkedSightings, unmergeEntry, validateBatchCites, validateCiteTargets, viaKey, viaRows, type Cite, type SightingFields, type StoredImage, type ViaPicture } from '$lib/server/entries'
+import { addSighting, CITATION_FIELDS, citesEvidence, CiteValidationError, createEntry, editEntry, editSighting, editSource, ENTRY_HISTORY_PAGE, getEntry, getEntryRow, getSighting, getVisibleSource, heldPictures, history, linkedSightings, linkSightings, list, mediaVisible, mergeEntry, mergedInto, namedVias, openReports, preserveHiddenCites, putBackEntry, putBackSighting, rawCitesOfSighting, readBoxes, readCitationFields, readEntryFields, readSightingFields, redactRevision, removeEntry, removeSighting, resolveReport, restoreSighting, sameIds, SEARCH_LENGTH_MAX, SEARCH_TERMS_MAX, setHidden, SHARED_SYNC_MAX, SIGHTING_FIELDS, SightingLimitError, SIGHTINGS_MAX, syncLinkedSightings, unmergeEntry, validateBatchCites, validateCiteTargets, viaKey, viaRows, type Cite, type SightingFields, type StoredImage, type ViaPicture } from '$lib/server/entries'
 import { chargeWrites, env, guardWrite, ipHash } from '$lib/server/guard'
 import { archiveCited } from '$lib/server/archive'
 import { scheduleAtlasSync } from '$lib/server/atlas-evidence'
@@ -911,6 +911,21 @@ async function editedPictures(event: RequestEvent, held: readonly StoredImage[],
   return pictures
 }
 
+async function removeRecordFrom(event: RequestEvent, input: Json) {
+  await guard(event, 'EDITS')
+  const { id, found } = await openRecord(event, input.record)
+  const rev = revisionOf(input.rev)
+  if (found.entry.rev !== rev) throw changed(found.entry.rev)
+  const { DB } = env(event)
+  const person = await agentWriter(event, DB, agentSaid(input))
+  const result = await removeEntry(DB, id, rev, { actor: person.id, ip: await ipHash(event) }, summaryOf(input))
+  if (result === 'conflict') throw changed((await getEntryRow(DB, id))?.rev ?? rev)
+  if (result === 'merged') throw new Refusal(said('merged'))
+  if (result !== 'done') throw new Refusal(said('missing'))
+  notifyIndexNow(event, { entries: [id] })
+  return { record: shown(event, id), removed: true }
+}
+
 async function removeSightingFrom(event: RequestEvent, input: Json) {
   await guard(event, 'EDITS')
   const { id } = await openRecord(event, input.record)
@@ -1060,8 +1075,21 @@ async function createTagTo(event: RequestEvent, input: Json) {
 
 async function restoreRevisionTo(event: RequestEvent, input: Json) {
   await guard(event, 'EDITS')
-  const { id, found } = await openRecord(event, input.record)
   const { DB } = env(event)
+
+  if (input.put_back === true && (input.sighting === undefined || input.sighting === null)) {
+    const id = recordId(input.record)
+    const found = id ? await getEntry(DB, id) : null
+    if (!id || !found || !found.entry.hidden_at || !found.entry.removed_by) throw new Refusal('No contributor-removed record with that id exists.')
+    if (found.entry.merged_into) throw new Refusal(said('merged'))
+    const person = await agentWriter(event, DB, agentSaid(input))
+    if (await putBackEntry(DB, id, { actor: person.id, ip: await ipHash(event) }) !== 'done') throw new Refusal(said('missing'))
+    notifyIndexNow(event, { entries: [id] })
+    scheduleAtlasSync(event, [id])
+    return { record: shown(event, id), restored: true }
+  }
+
+  const { id, found } = await openRecord(event, input.record)
 
   if (input.put_back === true) {
     const sightingId = positiveInt(input.sighting, 'sighting')
@@ -1209,9 +1237,10 @@ async function getRecord(event: RequestEvent, input: Json) {
   const { DB } = env(event)
   const showHidden = isModerator(event) && input.include_hidden === true
   const found = id ? await getEntry(DB, id) : null
-  if (!id || !found || (found.entry.hidden_at && !showHidden)) throw new Refusal(said('missing'))
+  if (!id || !found || (found.entry.hidden_at && !found.entry.removed_by && !showHidden)) throw new Refusal(said('missing'))
   const { entry } = found
-  if (entry.merged_into) return { ...shown(event, id), ...(entry.hidden_at ? { hidden: true } : {}), merged_into: shown(event, entry.merged_into) }
+  if (entry.merged_into) return { ...shown(event, id), ...(entry.hidden_at ? { hidden: true, removed: Boolean(entry.removed_by) } : {}), merged_into: shown(event, entry.merged_into) }
+  if (entry.hidden_at && !showHidden) return { ...shown(event, id), removed: true }
   const sightings = showHidden ? found.sightings : found.sightings.filter(sighting => !sighting.hidden_at)
   const visible = new Set(found.sightings.filter(sighting => !sighting.hidden_at).map(sighting => sighting.id))
   const [dates, comments] = await Promise.all([
@@ -1220,7 +1249,7 @@ async function getRecord(event: RequestEvent, input: Json) {
   ])
   return {
     ...shown(event, id), rev: entry.rev,
-    ...(entry.hidden_at ? { hidden: true } : {}),
+    ...(entry.hidden_at ? { hidden: true, removed: Boolean(entry.removed_by) } : {}),
     status: entry.status, description: entry.description, radical: entry.radical, strokes: entry.strokes,
     claims: found.claims.map(claim => ({ key: claim.key, kind: claim.kind, value: claim.value, ...(claim.data ? { data: claim.data } : {}), ...(claim.under.length ? { under: claim.under } : {}), evidence: claim.sightings.filter(sighting => showHidden || visible.has(sighting)) })),
     date_readings: Object.fromEntries(dates),
@@ -1273,8 +1302,8 @@ async function getHistory(event: RequestEvent, input: Json) {
   const { DB } = env(event)
   const showHidden = isModerator(event) && input.include_hidden === true
   const found = id ? await getEntry(DB, id) : null
-  if (!id || !found || (found.entry.hidden_at && !showHidden)) throw new Refusal(said('missing'))
-  if (found.entry.merged_into) return { ...shown(event, id), ...(found.entry.hidden_at ? { hidden: true } : {}), merged_into: shown(event, found.entry.merged_into) }
+  if (!id || !found || (found.entry.hidden_at && !found.entry.removed_by && !showHidden)) throw new Refusal(said('missing'))
+  if (found.entry.merged_into) return { ...shown(event, id), ...(found.entry.hidden_at ? { hidden: true, removed: Boolean(found.entry.removed_by) } : {}), merged_into: shown(event, found.entry.merged_into) }
   const before = input.before === undefined || input.before === null ? null : positiveInt(input.before, 'before')
   const visibleSightings = new Map(found.sightings.filter(sighting => !sighting.hidden_at).map(sighting => [sighting.id, sighting.rev]))
   const removed = found.sightings.filter(sighting => sighting.hidden_at && sighting.removed_by)
@@ -1300,6 +1329,7 @@ async function getHistory(event: RequestEvent, input: Json) {
   return {
     record: shown(event, id),
     rev: found.entry.rev,
+    ...(found.entry.hidden_at ? { hidden: true, record_removed: Boolean(found.entry.removed_by) } : {}),
     duplicates: duplicates.map(dup => shown(event, dup)),
     removed: removed.map(sighting => ({ id: sighting.id, rev: sighting.rev, title: sighting.title, place: sighting.place })),
     date_readings: Object.fromEntries(dates),
@@ -1552,6 +1582,16 @@ const TOOLS: Tool[] = [
     } },
   },
   {
+    name: 'remove_record', title: 'Remove a record', annotations: EDITS, run: removeRecordFrom,
+    description: 'Remove an unnecessary or unsourced record from the catalogue (reversible via restore_revision with put_back: true). Preserves the permanent record code, pictures (out of public reach), and revision history.',
+    inputSchema: { type: 'object', required: ['record', 'rev', 'agent'], properties: {
+      agent: AGENT,
+      record: RECORD,
+      rev: REV,
+      summary: SUMMARY,
+    } },
+  },
+  {
     name: 'remove_sighting', title: 'Remove evidence from a record', annotations: EDITS, run: removeSightingFrom,
     description: 'Remove an erroneous or misplaced sighting from a record (reversible via restore_revision). Cannot remove a record\'s last remaining sighting.',
     inputSchema: { type: 'object', required: ['record', 'sighting', 'rev', 'agent'], properties: {
@@ -1613,14 +1653,14 @@ const TOOLS: Tool[] = [
   },
   {
     name: 'restore_revision', title: 'Restore a previous revision', annotations: EDITS, run: restoreRevisionTo,
-    description: 'Restore a previous record revision, restore a sighting\'s previous text (keeping its current pictures), or put back a contributor-removed sighting (with put_back: true).',
+    description: 'Restore a previous record revision, restore a sighting\'s previous text (keeping its current pictures), or put back a contributor-removed record or sighting (with put_back: true).',
     inputSchema: { type: 'object', required: ['record', 'agent'], properties: {
       agent: AGENT,
       record: RECORD,
-      sighting: { type: 'integer', minimum: 1, description: 'Sighting id when restoring a sighting revision or putting back removed evidence.' },
+      sighting: { type: 'integer', minimum: 1, description: 'Sighting id when restoring a sighting revision or putting back removed evidence. Omit with put_back: true to put back a removed record.' },
       revision: { type: 'integer', minimum: 1, description: 'Revision id from get_history (omit when put_back is true).' },
       rev: REV,
-      put_back: { type: 'boolean', description: 'Set true with sighting to put back contributor-removed evidence.' },
+      put_back: { type: 'boolean', description: 'Set true to put back a contributor-removed record (omit sighting) or contributor-removed evidence (with sighting).' },
     } },
   },
 ]

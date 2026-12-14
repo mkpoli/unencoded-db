@@ -38,7 +38,7 @@
     <ol class="reports">
       {#each data.hiddenEntries as entry (entry.id)}
         <li>
-          <div>{entry.ids ? `${entry.ids} · ` : ''}{recordCode(entry.id)} · <time datetime={entry.hidden_at}>{when(entry.hidden_at)}</time></div>
+          <div>{entry.ids ? `${entry.ids} · ` : ''}{recordCode(entry.id)} · <time datetime={entry.hidden_at}>{when(entry.hidden_at)}</time>{#if entry.removed}{' · '}{t('history.kind.remove_record')}{/if}</div>
           <form method="POST" action="?/restoreEntry"><input type="hidden" name="id" value={entry.id} /><button class="button" type="submit">{t('moderate.unhide')}</button></form>
         </li>
       {/each}

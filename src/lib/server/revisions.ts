@@ -121,8 +121,13 @@ function shownSnapshot(raw: string) {
 // The old version a revision holds, or null for a change that changed no readable text.
 export function revisionFields(row: SnapshotRow) {
   const moved = row.kind === 'edit' || row.kind === 'create' ? moveSnapshot(row.snapshot) : null
+  const kind = removal(row)
+    ? row.sighting_id == null
+      ? (row.kind === 'hide' ? 'remove_record' : 'put_back_record')
+      : (row.kind === 'hide' ? 'remove' : 'put_back')
+    : moved && row.kind === 'edit' ? 'move' : row.kind
   return {
-    kind: removal(row) ? row.kind === 'hide' ? 'remove' : 'put_back' : moved && row.kind === 'edit' ? 'move' : row.kind,
+    kind,
     moved,
     fields: !row.redacted_at && !row.sighting_id && ENTRY_KINDS.includes(row.kind) ? entrySnapshot(row.snapshot) : null,
     sightingFields: !row.redacted_at && row.sighting_id && SIGHTING_KINDS.includes(row.kind) ? shownSnapshot(row.snapshot) : null,
