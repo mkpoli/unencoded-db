@@ -3105,14 +3105,15 @@ export async function claimedBy(db: D1Database, kind: Claim['kind'], value: stri
 // The generated key preserves claim text while grouping padded and mixed-case Unicode codes.
 export const encodedAsStatement = (db: D1Database, point: number) =>
   db.prepare(`SELECT e.id, e.ids, e.layout, e.cover_key FROM claims k CROSS JOIN entries e ON e.id = k.entry_id
-    WHERE k.unicode_point = ? AND e.merged_into IS NULL AND e.hidden_at IS NULL ORDER BY k.entry_id LIMIT 50`)
+    WHERE k.unicode_point = ? AND e.merged_into IS NULL AND e.hidden_at IS NULL
+    GROUP BY k.entry_id ORDER BY k.entry_id LIMIT 50`)
     .bind(point.toString(16).toUpperCase())
 
 export async function encodedAs(db: D1Database, char: string, limit = 6) {
   const point = char.codePointAt(0)
   if (point === undefined || point < 0x20 || (point >= 0xd800 && point <= 0xdfff) || [...char].length !== 1) return []
   const { results } = await encodedAsStatement(db, point).all<{ id: number; ids: string | null; layout: string | null; cover_key: string | null }>()
-  return [...new Map(results.map(row => [row.id, row])).values()].slice(0, limit)
+  return results.slice(0, limit)
 }
 
 // Records already described by exactly this sequence, offered while someone is adding one.

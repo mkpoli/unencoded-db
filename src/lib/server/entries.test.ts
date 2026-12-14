@@ -51,6 +51,15 @@ test('Unicode matches use the code at the start of a claim and visit records in 
   expect((await encodedAs(db, '广')).map(row => row.id)).toEqual([2])
 })
 
+test('repeated annotations of one code cannot crowd out other records', async () => {
+  for (const count of [20, 20, 10]) {
+    const claims = Array.from({ length: count }, (_, i) => claim('encoding', `U+005E7F (${i})`, { charset: 'unicode' }))
+    await createEntry(db, fields({ claims }), seen(), [], who)
+  }
+  await createEntry(db, fields({ claims: [claim('encoding', 'U+5E7F', { charset: 'unicode' })] }), seen(), [], who)
+  expect((await encodedAs(db, '广')).map(row => row.id)).toEqual([1, 2, 3, 4])
+})
+
 test('the Unicode lookup needs its index for an ordered search', () => {
   const plan = (indexed: boolean) => {
     const { db, raw } = openTestDb()
