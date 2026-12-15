@@ -938,11 +938,11 @@ test('0076 backfills u:<status>:<block> tags and counts for live entries', () =>
   raw.close()
 })
 
-test('0078 lists active WS2024 candidates with no status under the planned Extension K', () => {
+test('0079 lists active WS2024 candidates with no status under the planned Extension K', () => {
   const all = readdirSync(join(import.meta.dir, '../../../migrations')).filter(name => name.endsWith('.sql')).sort()
   const raw = new Database(':memory:')
   raw.exec('PRAGMA foreign_keys = ON')
-  for (const name of all.filter(name => name < '0078')) raw.exec(migration(name))
+  for (const name of all.filter(name => name < '0079')) raw.exec(migration(name))
   raw.exec("INSERT INTO people(id, name, created_at) VALUES ('p', 'Person', '2026')")
   raw.exec(`INSERT INTO entries(id, status, sightings, first_year, hidden_at, merged_into, created_by, created_at, updated_at) VALUES
     (1, NULL,        2, '1930', NULL,   NULL, 'p', '2026', '2026'),
@@ -963,8 +963,8 @@ test('0078 lists active WS2024 candidates with no status under the planned Exten
   claim.run(6, 0, 'ffffffff', 'encoding', 'WS2024-00001', '{"charset":"irg-ws"}')
   claim.run(7, 0, 'gggggggg', 'encoding', 'WS2024-00001', '{"charset":"mj"}')
 
-  // A later snapshot refresh may relist these records, so stop at 0078.
-  raw.exec(migration('0078_ext_k_planned_tags.sql'))
+  // A later snapshot refresh may relist these records, so stop at 0079.
+  raw.exec(migration('0079_ext_k_planned_tags.sql'))
 
   expect(raw.query("SELECT tag, entry_id, sightings, year FROM entry_tags WHERE tag = 'u:planned:ext-k'").all()).toEqual([
     { tag: 'u:planned:ext-k', entry_id: 1, sightings: 2, year: 1930 },

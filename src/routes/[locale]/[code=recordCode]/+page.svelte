@@ -50,7 +50,7 @@
   import { SITE_ORIGIN, snippet } from '$lib/seo'
   import { recordData } from '$lib/structured-data'
   import type { Sighting, StoredImage } from '$lib/server/entries'
-  import { href, locale, media, t, day, yearName } from '$lib/t'
+  import { href, locale, media, t, day, when, yearName } from '$lib/t'
   import { browseHref } from '$lib/browse-params'
   import { EXT_K, plannedForExtK } from '$lib/ext-k'
   import { browseReturnHref, canReturnViaHistory, markReturningFrom } from '$lib/browse-return.svelte'
@@ -338,9 +338,31 @@
 </script>
 
 <svelte:window onclick={edit} />
+{#if data.removed}
+<Seo noindex title={t('entry.record', { id: recordCode(entry.id) })} />
+<div class="page narrow stack">
+  <div class="row"><a class="text-link back" href={backHref} onclick={returnToBrowse}>← {t('nav.browse')}</a><a class="text-link" href={href(`/${recordCode(entry.id)}/history`)}>{t('entry.history')}</a><a class="text-link" href={href(`/${recordCode(entry.id)}/report`)}>{t('entry.report')}</a></div>
+  <div class="heading"><div class="stack title"><h1><span class="code">{recordCode(entry.id)}</span> <span class="code-name" lang="zh-Hant">{recordName(entry.id)}</span></h1></div></div>
+  <section class="panel stack removed-notice" role="status">
+    <p>{t('entry.removed')}</p>
+    {#if data.removal}
+      <p class="muted small">
+        <a class="text-link" href={href(`/u/${data.removal.by_id}`)}>{data.removal.by_name}</a>
+        {' · '}
+        <time datetime={data.removal.at}>{when(data.removal.at)}</time>
+        {#if data.removal.redacted}{' · '}{t('history.redacted')}{:else if data.removal.summary}{' · '}{data.removal.summary}{/if}
+      </p>
+    {/if}
+    <div class="row">
+      <form method="POST" action="?/putBack"><button class="button" type="submit">{t('entry.putBack')}</button></form>
+      <a class="button" href={href(`/${recordCode(entry.id)}/history`)}>{t('entry.history')}</a>
+    </div>
+  </section>
+</div>
+{:else}
 <Seo data={structured} title={seoTitle} description={seoDescription} image={href(`/${recordCode(entry.id)}/card.png?v=${encodeURIComponent(entry.updated_at)}`)} imageAlt={seoTitle} />
 <div class="page narrow stack">
-  <div class="row"><a class="text-link back" href={backHref} onclick={returnToBrowse}>← {t('nav.browse')}</a><a class="text-link" href={href(`/${recordCode(entry.id)}/history`)}>{t('entry.history')}</a><a class="text-link" href="#discussion">{t('discussion.title')}{#if shownComments}{' '}<span class="count">{shownComments}</span>{/if}</a><a class="text-link" href={href(`/${recordCode(entry.id)}/duplicate`)}>{t('entry.duplicate')}</a><a class="text-link" href={href(`/${recordCode(entry.id)}/report`)}>{t('entry.report')}</a></div>
+  <div class="row"><a class="text-link back" href={backHref} onclick={returnToBrowse}>← {t('nav.browse')}</a><a class="text-link" href={href(`/${recordCode(entry.id)}/history`)}>{t('entry.history')}</a><a class="text-link" href="#discussion">{t('discussion.title')}{#if shownComments}{' '}<span class="count">{shownComments}</span>{/if}</a><a class="text-link" href={href(`/${recordCode(entry.id)}/duplicate`)}>{t('entry.duplicate')}</a><a class="text-link" href={href(`/${recordCode(entry.id)}/remove`)}>{t('entry.removeLink')}</a><a class="text-link" href={href(`/${recordCode(entry.id)}/report`)}>{t('entry.report')}</a></div>
   <div class="heading"><div class="stack title"><h1><span class="code">{recordCode(entry.id)}</span> <span class="code-name" lang="zh-Hant">{recordName(entry.id)}</span></h1>{#if entry.status || extK || data.earliest}<div class="row">{#if entry.status}<span class="badge {entry.status}">{t(`status.${entry.status}`)}</span>{/if}{#if extK}<a class="badge planned" href={browseHref(href(), { block: EXT_K })} title={t('unicodeBlock.plannedNote')}>{t(`unicodeBlock.${EXT_K}`)}</a>{/if}{#if data.earliest}<a class="first-seen" href="#sighting-{data.earliest.sighting}" title={t(data.earliest.kind === 'original' ? 'field.originalDate' : 'field.reportDate')}>{t('entry.firstSeen', { year: yearName(Number(data.earliest.year), true) })}</a>{/if}</div>{/if}</div><div class="row"><ShareRecord id={entry.id} /><FavouriteButton id={entry.id} initial={data.favourites.includes(entry.id)} onerror={message => favError = message} /></div></div>
   {#if favError}<p class="notice bad" role="alert">{favError}</p>{/if}
   {#if entry.hidden_at}<p class="notice bad">{t('entry.hidden')}</p>{/if}
@@ -547,7 +569,9 @@
   {#if data.related.length}<section class="stack" id="related"><h2>{t('entry.related')}</h2><RelatedRecords records={data.related} /></section>{/if}
   <Discussion entry={entry.id} comments={data.comments} sightings={data.sightings.map(sighting => sighting.id)} about={commenting && form && 'about' in form ? form.about : data.about} moderator={Boolean(data.person?.moderator)} error={commenting ? form?.error : null} draft={commenting && form && 'comment' in form ? form.comment : ''} />
 </div>
+{/if}
 <style>
+  .removed-notice p { margin: 0 }
   .heading { display:flex; flex-wrap:wrap; align-items:flex-start; justify-content:space-between; gap:12px 16px }
   .head { display:flex; align-items:center; justify-content:space-between; gap:12px }
   .line { display:flex; align-items:flex-start; gap:6px } .line .description { margin:0; min-width:0 }

@@ -22,6 +22,7 @@ export const SOCIAL_PAGES = {
   duplicate: { path: '/[code=recordCode]/duplicate', title: 'duplicate.title' },
   duplicates: { path: '/duplicates', title: 'duplicates.title', publicTitle: true },
   report: { path: '/[code=recordCode]/report', title: 'report.title' },
+  'remove-record': { path: '/[code=recordCode]/remove', title: 'entry.removeLink' },
   'edit-evidence': { path: '/[code=recordCode]/sighting/[sighting]/edit', title: 'sighting.edit' },
   'move-evidence': { path: '/[code=recordCode]/sighting/[sighting]/move', title: 'sighting.moveLink' },
   'split-evidence': { path: '/[code=recordCode]/sighting/[sighting]/split', title: 'sighting.splitLink' },
