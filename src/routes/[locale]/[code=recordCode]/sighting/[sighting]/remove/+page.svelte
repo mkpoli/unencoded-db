@@ -13,7 +13,12 @@
 <div class="page narrow stack">
   <a class="text-link back" href={href(`/${recordCode(data.id)}#sighting-${data.sighting.id}`)}>← {t('history.back')}</a>
   <h1>{title}</h1>
-  {#if only}<p class="notice bad" role="alert">{t('error.only')}</p>
+  {#if only}
+    <p class="notice bad" role="alert">{t('error.only')}</p>
+    <div class="row">
+      <a class="button danger" href={href(`/${recordCode(data.id)}/remove`)}>{t('entry.removeLink')}</a>
+      <a class="button" href={href(`/${recordCode(data.id)}#sighting-${data.sighting.id}`)}>{t('form.cancel')}</a>
+    </div>
   {:else if form?.error}<p class="notice bad" role="alert">{t(`error.${form.error}`)}</p>{/if}
   <SightingCard sighting={data.sighting} />
   {#if !only}

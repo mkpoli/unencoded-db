@@ -80,7 +80,7 @@ test('the protocol answers its own methods and refuses the rest', async () => {
   expect(result.tools.map((tool: { name: string }) => tool.name)).toEqual([
     'find_similar_records', 'search_records', 'get_record', 'list_tags', 'get_history',
     'add_record', 'add_sighting', 'edit_record', 'edit_sighting', 'edit_source', 'link_sightings',
-    'remove_sighting', 'merge_records', 'unmerge_record', 'add_comment', 'edit_source_alias', 'create_tag', 'restore_revision',
+    'remove_record', 'remove_sighting', 'merge_records', 'unmerge_record', 'add_comment', 'edit_source_alias', 'create_tag', 'restore_revision',
   ])
   expect(result.tools.every((tool: Record<string, unknown>) => !('run' in tool) && (tool.inputSchema as any).type === 'object')).toBe(true)
   expect((await (await send({ jsonrpc: '2.0', id: 3, method: 'resources/list' })).json() as any).error.code).toBe(-32601)
@@ -919,6 +919,21 @@ test('remove_sighting, merge_records, unmerge_record, get_history, and restore_r
     failed: false,
     value: { record: { id: 2 }, from: { id: 1 }, unmerged: true },
   })
+
+  // Remove a whole record and put it back via restore_revision.
+  expect(await call('remove_record', { record: 2, rev: 1, summary: 'Unsourced screenshot', agent: { harness: 'Test' } })).toMatchObject({
+    failed: false,
+    value: { record: { id: 2 }, removed: true },
+  })
+  expect(await call('get_record', { record: 2 })).toMatchObject({ failed: false, value: { id: 2, removed: true } })
+  const removedHist = (await call('get_history', { record: 2 })).value
+  expect(removedHist.record_removed).toBe(true)
+  expect(removedHist.rows[0]).toMatchObject({ kind: 'remove_record', summary: 'Unsourced screenshot' })
+  expect(await call('restore_revision', { record: 2, put_back: true, agent: { harness: 'Test' } })).toMatchObject({
+    failed: false,
+    value: { record: { id: 2 }, restored: true },
+  })
+  expect((await call('get_record', { record: 2 })).value.sightings).toHaveLength(1)
   expect((await call('get_record', { record: 2 })).value.merged_into).toBeUndefined()
   expect(await call('unmerge_record', { record: 2, agent: { harness: 'Test' } })).toMatchObject({ failed: true })
 })

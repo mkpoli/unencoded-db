@@ -8,13 +8,13 @@
 
   const SOCIAL_LOCALES: Record<Locale, string> = { en: 'en_US', ja: 'ja_JP', 'zh-Hant': 'zh_TW', 'zh-Hans': 'zh_CN', ko: 'ko_KR', vi: 'vi_VN' }
 
-  let { title, description, image, imageAlt, data }: { title?: string; description?: string; image?: string | null; imageAlt?: string; data?: unknown[] } = $props()
+  let { title, description, image, imageAlt, data, noindex = false }: { title?: string; description?: string; image?: string | null; imageAlt?: string; data?: unknown[]; noindex?: boolean } = $props()
   const language = $derived(isLocale(page.params.locale) ? page.params.locale : 'en')
   const siteSchema = $derived(jsonLdScript(websiteData({
     locale: language, name: translate('en', 'app.name'), alternateName: translate('zh-Hant', 'app.name'), description: t('app.description'),
   })))
   const path = $derived(page.url.pathname.replace(/^\/[^/]+/, ''))
-  const index = $derived(page.status < 400 && isIndexable(path, page.url.searchParams))
+  const index = $derived(!noindex && page.status < 400 && isIndexable(path, page.url.searchParams))
   const canonical = $derived(`${SITE_ORIGIN}/${language}${path}`)
   const full = $derived(title ? `${title} · ${t('app.name')}` : `${t('app.name')} · ${t('app.tagline')}`)
   const section = $derived(socialPageFor(page.route.id, page.error ? page.status : null))

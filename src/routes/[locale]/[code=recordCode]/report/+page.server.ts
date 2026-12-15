@@ -10,7 +10,7 @@ async function target(event: RequestEvent) {
   if (!id) error(404)
   const db = env(event).DB
   const entry = await getEntryRow(db, id)
-  if (!entry || entry.hidden_at || entry.merged_into) error(404)
+  if (!entry || (entry.hidden_at && !entry.removed_by) || entry.merged_into) error(404)
   const sightings = event.url.searchParams.getAll('sighting')
   if (sightings.length > 1) error(404)
   if (!sightings.length) return { entry: id, sighting: null }
