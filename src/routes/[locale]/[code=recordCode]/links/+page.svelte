@@ -242,7 +242,7 @@
         </div>
       </div>
 
-      <SubmitBar label={t('form.save')} cancel={href(`/${code}`)} />
+      <SubmitBar label={t('form.save')} cancel={href(`/${code}`)} initialDirty={Boolean(form?.error)} sticky />
     </form>
   {:else}
     <section class="panel"><p class="muted">{t('links.empty')}</p></section>

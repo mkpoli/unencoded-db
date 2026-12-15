@@ -455,7 +455,7 @@
       {#if entry.by_agent}<AgentBadge name={entry.by_agent} model={entry.by_model ?? null} standalone={entry.by_agent === entry.by_name} />{/if}
     </p>
   {/if}
-  <details class="panel" id="edit" bind:open={editOpen}>
+  <details class="panel edit-panel" id="edit" bind:open={editOpen}>
     <summary>{t('entry.edit')}</summary>
     <form class="stack form" method="POST" action="?/edit">
       {#if editing}<p class="notice bad" role="alert">{t(`error.${form?.error}`)}</p>{/if}
@@ -475,7 +475,7 @@
         </details>
       {/key}
       <div class="field"><label for="summary">{t('form.summary')}</label><input id="summary" class="input" name="summary" maxlength="500" /></div>
-      {#if editing && form?.error === 'conflict'}<button class="button" type="submit" disabled>{t('form.save')}</button>{:else}<SubmitBar />{/if}
+      <SubmitBar sticky disabled={editing && form?.error === 'conflict'} initialDirty={editing} resetKey={`${entry.id}:${entry.rev}:${editing}`} />
     </form>
   </details>
   {#if entry.status !== 'encoded'}
@@ -578,6 +578,7 @@
   .senses { position:relative; display:flex; flex-direction:column; gap:8px } .senses > .pen { position:absolute; inset-block-start:-2px; inset-inline-end:0 }
   dt :global(.pencil) { margin-inline-start:4px; vertical-align:-6px }
   summary { cursor:pointer; font-weight:600 } .form { margin-top:18px }
+  .edit-panel { --submit-bar-bg:var(--surface); --submit-bar-bleed-x:20px; --submit-bar-bleed-bottom:20px; --submit-bar-radius:9px }
   .sheet { display:flex; flex-direction:column; gap:10px; padding-top:10px; border-top:1px dashed var(--line) } .filed { margin-top:14px }
   .count { font-variant-numeric:tabular-nums; color:var(--muted) }
   .back { align-self:start; color:var(--muted) } .title { gap:8px } .code { font-variant-numeric:tabular-nums } .code-name { margin-inline-start:6px; font-weight:400; color:var(--muted) } .panel { padding:20px; border:1px solid var(--line); border-radius:10px; background:var(--surface) }
@@ -636,7 +637,7 @@
   .button.small { min-height:32px; padding:4px 10px; font-size:12.5px }
   .url { overflow-wrap:anywhere }
   .cited { display:flex; flex-direction:column; align-items:start; gap:4px; min-width:0 }
-  @media(max-width:700px) { .panel { padding:16px } .styles { --face-size:64px; gap:8px } }
+  @media(max-width:700px) { .panel { padding:16px } .edit-panel { --submit-bar-bleed-x:16px; --submit-bar-bleed-bottom:16px } .styles { --face-size:64px; gap:8px } }
   .first-seen { align-self:center; font-size:13px; color:var(--muted); font-variant-numeric:tabular-nums; text-decoration:underline; text-decoration-color:var(--line-strong); text-underline-offset:3px }
   .first-seen:hover { color:var(--ink) }
   .badge.earliest { background:var(--accent-light); color:var(--accent) }

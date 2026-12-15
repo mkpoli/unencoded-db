@@ -292,6 +292,7 @@
   "field.strokes": "Total strokes",
   "field.radicalStrokes": "Radical and strokes",
   "form.save": "Save",
+  "form.unsaved": "Unsaved changes",
   "form.cancel": "Cancel",
   "form.add": "Add",
   "form.summary": "What changed",

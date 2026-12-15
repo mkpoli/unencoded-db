@@ -292,6 +292,7 @@
   "field.strokes": "总笔画数",
   "field.radicalStrokes": "部首和笔画数",
   "form.save": "保存",
+  "form.unsaved": "有未保存的更改",
   "form.cancel": "取消",
   "form.add": "添加",
   "form.summary": "更改内容",

@@ -214,3 +214,11 @@ dialog:modal { overscroll-behavior: contain }
 dialog::backdrop { background: var(--backdrop); overflow: hidden; overscroll-behavior: contain }
 @media (max-width: 43.75rem) { .grid-2 { grid-template-columns: minmax(0, 1fr) } }
 @media (pointer: coarse) { :root { --target-size: 44px } }
+@container submit-bar scroll-state(stuck: block-end) {
+  .bar.sticky[data-submit-bar] {
+    border-top-color: var(--line-strong);
+    border-end-start-radius: 0;
+    border-end-end-radius: 0;
+    box-shadow: 0 -6px 18px var(--shadow-soft);
+  }
+}
