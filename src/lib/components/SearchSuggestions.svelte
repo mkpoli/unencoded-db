@@ -7,6 +7,7 @@
   import { recordCode } from '$lib/code'
   import { suggest, type Suggested } from '$lib/search-suggestions'
   import { href, media, t } from '$lib/t'
+  import { variantsOf as lookupHanVariants } from '$lib/variants'
   import IdsGlyph from './IdsGlyph.svelte'
   import type { PickedRecord } from './RecordPicker.svelte'
 
@@ -21,7 +22,14 @@
   const shown = $derived(answered === typed && (offered.written.length > 0 || offered.characters.length > 0 || records.length > 0))
 
   const near = async (ids: string) => (await encodedCandidates(ids)).flatMap(hit => hit.source === 'encoded' ? [{ char: hit.char, ids: hit.ids }] : [])
-  const variantsOf = async (text: string) => [...text].length === 1 ? (await characterFacts(text).catch(() => null))?.variants.map(variant => variant.character) ?? [] : []
+  const variantsOf = async (text: string) => {
+    if ([...text].length !== 1) return []
+    const [han, unihan] = await Promise.all([
+      lookupHanVariants(text, { writtenOnly: true }).then(res => res.links.map(l => l.target), () => [] as string[]),
+      characterFacts(text).then(facts => facts?.variants.map(v => v.character) ?? [], () => [] as string[]),
+    ])
+    return [...new Set([...han, ...unihan])]
+  }
 
   $effect(() => {
     const text = typed
@@ -54,7 +62,7 @@
     {/if}
     {#if offered.characters.length}
       <section>
-        <h3>{t('status.encoded')}</h3>
+        <h3>{t([...answered].length === 1 ? 'search.variants' : 'status.encoded')}</h3>
         <ul>
           {#each offered.characters as item (item.char)}
             <li><button type="button" class="pick" onclick={() => onsearch(item.char)}><span class="char" lang="zh">{item.char}</span>{#if item.ids}<span class="ids" lang="zh">{item.ids}</span>{/if}</button></li>
