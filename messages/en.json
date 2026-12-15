@@ -828,6 +828,7 @@
   "tagType.meta": "Meta",
   "tagType.general": "General",
   "tags.intro": "Tags are color-coded by type and can automatically carry broader tags.",
+  "tags.edit": "Edit tags",
   "tags.done": "Done",
   "tags.legend": "Tag types",
   "tags.add": "Add",

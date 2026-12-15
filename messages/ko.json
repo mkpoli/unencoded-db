@@ -828,6 +828,7 @@
   "tagType.meta": "메타",
   "tagType.general": "일반",
   "tags.intro": "태그는 유형별로 색상이 구분되며 다른 태그를 자동으로 포함할 수 있습니다.",
+  "tags.edit": "태그 편집",
   "tags.done": "완료",
   "tags.legend": "태그 유형",
   "tags.add": "추가",

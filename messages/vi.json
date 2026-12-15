@@ -828,6 +828,7 @@
   "tagType.meta": "Siêu dữ liệu",
   "tagType.general": "Chung",
   "tags.intro": "Thẻ được tô màu theo loại và có thể tự động gắn thêm các thẻ liên quan.",
+  "tags.edit": "Sửa thẻ",
   "tags.done": "Xong",
   "tags.legend": "Các loại thẻ",
   "tags.add": "Thêm",
