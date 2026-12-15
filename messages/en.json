@@ -1046,5 +1046,7 @@
   "mcp.tool.edit_source": "Update citation metadata on a shared source across all linked sightings.",
   "source.editCitationError.slow": "Too many edits right now. Try again in a moment.",
   "batch.partialSaved": "Saved {n} record(s):",
-  "batch.partialFailed": "The remaining row(s) could not be saved and are ready below to retry:"
+  "batch.partialFailed": "The remaining row(s) could not be saved and are ready below to retry:",
+  "entry.idsPlain": "Plain",
+  "entry.idsStructure": "Structure"
 }
