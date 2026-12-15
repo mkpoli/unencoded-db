@@ -1846,6 +1846,12 @@ const MOD_TOOLS: Tool[] = [
 /** Public tool names and whether each writes, in server order. */
 export const MCP_TOOLS = TOOLS.map(({ name, annotations }) => ({ name, write: annotations.readOnlyHint !== true }))
 
+/** Whether a tool name refers to a write tool (any tool not marked read-only). */
+export function isWriteTool(name: unknown): boolean {
+  const tool = TOOLS.find(tool => tool.name === name) ?? MOD_TOOLS.find(tool => tool.name === name)
+  return Boolean(tool && tool.annotations.readOnlyHint !== true)
+}
+
 /** The tools, known tag names listed on the `categories` schema of the tools that take one. */
 const INCLUDE_HIDDEN = { type: 'boolean', description: 'Moderator only. Set true to include hidden records, sightings or comments (default false).' }
 
