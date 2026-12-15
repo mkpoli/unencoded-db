@@ -292,6 +292,7 @@
   "field.strokes": "総画数",
   "field.radicalStrokes": "部首と画数",
   "form.save": "保存",
+  "form.unsaved": "未保存の変更があります",
   "form.cancel": "キャンセル",
   "form.add": "追加",
   "form.summary": "変更内容",

@@ -65,7 +65,7 @@
       <PictureList bind:this={pictures} max={MEDIA_MAX} onready={(working) => preparing = working} />
       <SightingFields values={initialValues} siblings={data.siblings} onphotos={files => pictures?.offer(files)} onready={working => found = working} />
     </section>
-    <SubmitBar {busy} label={t('entry.addSighting')} cancel={href(`/${recordCode(data.id)}`)} />
+    <SubmitBar {busy} label={t('entry.addSighting')} cancel={href(`/${recordCode(data.id)}`)} initialDirty={Boolean(form?.error)} sticky />
   </form>
 </div>
 <style>

@@ -63,7 +63,7 @@
         </div>
       </fieldset>
     {/if}
-    {#if form?.error === 'conflict'}<button class="button" type="submit" disabled>{t('form.save')}</button>{:else}<SubmitBar {busy} cancel={href(`/${recordCode(data.id)}`)} />{/if}
+    <SubmitBar {busy} disabled={form?.error === 'conflict'} initialDirty={Boolean(form?.error)} resetKey={`${data.sighting.id}:${data.sighting.rev}:${Boolean(form?.error)}`} cancel={href(`/${recordCode(data.id)}`)} sticky />
   </form>
   <div class="row elsewhere"><a class="text-link" href={href(`/${recordCode(data.id)}/sighting/${data.sighting.id}/move`)}>{t('sighting.moveLink')}</a><a class="text-link remove" href={href(`/${recordCode(data.id)}/sighting/${data.sighting.id}/remove`)}>{t('sighting.removeLink')}</a></div>
 </div>

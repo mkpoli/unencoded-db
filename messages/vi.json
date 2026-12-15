@@ -292,6 +292,7 @@
   "field.strokes": "Tổng số nét",
   "field.radicalStrokes": "Bộ thủ và số nét",
   "form.save": "Lưu",
+  "form.unsaved": "Có thay đổi chưa lưu",
   "form.cancel": "Hủy",
   "form.add": "Thêm",
   "form.summary": "Nội dung thay đổi",

@@ -296,7 +296,7 @@
       <div class="titled"><label class="section-title" for="description">{t('field.notes')}</label><span class="subtitle" id="description-note">{t('field.description')}</span></div>
       <textarea class="input" id="description" name="description" rows="3" aria-describedby="description-note">{values?.description ?? ''}</textarea>
     </section>
-    <SubmitBar {busy} label={t('nav.add')} cancel={href()} sticky />
+    <SubmitBar {busy} label={t('nav.add')} cancel={href()} initialDirty={Boolean(form?.error)} sticky />
   </form>
 </div>
 <style>

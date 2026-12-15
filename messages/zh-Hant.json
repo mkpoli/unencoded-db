@@ -292,6 +292,7 @@
   "field.strokes": "總筆畫數",
   "field.radicalStrokes": "部首和筆畫數",
   "form.save": "儲存",
+  "form.unsaved": "有未儲存的更改",
   "form.cancel": "取消",
   "form.add": "新增",
   "form.summary": "更改內容",
