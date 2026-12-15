@@ -1470,7 +1470,7 @@ function recordFields(evidence: Json, key?: Json) {
     related: { type: 'array', items: { type: 'object', required: ['character', 'relationship'], properties: {
       ...own,
       character: { type: 'string', description: 'The other character, or its description sequence.' },
-      relationship: { type: 'string', enum: RELATION_KINDS },
+      relationship: { type: 'string', enum: RELATION_KINDS, description: 'On the simplified form, use simplified for the full form and analogical for the record whose component change it follows. For 矿, link simplified to 礦 and analogical to 广 or its record code, citing the evidence for each.' },
       difference: { type: 'string', description: 'How the two forms differ.' },
       basis: { type: 'string', description: 'The evidence or source for the relation, in words.' },
       meanings: { type: 'array', items: { type: 'integer', minimum: 1 }, description: 'The meanings under which the relation holds, by their place in `meanings`.' },

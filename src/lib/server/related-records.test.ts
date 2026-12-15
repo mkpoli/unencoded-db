@@ -84,3 +84,11 @@ test('without its index the lookup by value scans the claims', async () => {
   const { sql, values } = relatedClaimsStatements(db, ['⿱𥫗雚'], [])[0] as unknown as { sql: string; values: unknown[] }
   expect((raw.query(`EXPLAIN QUERY PLAN ${sql}`).all(...(values as never[])) as { detail: string }[]).map(row => row.detail).join('\n')).toMatch(/SCAN k\b/)
 })
+
+test('a component model gets an incoming link without a reciprocal claim', async () => {
+  const { db, who, related } = await fixture()
+  const model = await createEntry(db, record([newClaim('encoding', 'U+5E7F', { charset: 'unicode' }), relation('廣', 'simplified')]), seen('第二表'), [], who)
+  const mine = await createEntry(db, record([newClaim('encoding', 'U+77FF', { charset: 'unicode' }), relation('礦', 'simplified'), relation('广', 'analogical')]), seen('第三表'), [], who)
+  expect(await related(model)).toMatchObject([{ tile: { id: mine }, relationships: [], stated: ['analogical'] }])
+  expect(await related(mine)).toMatchObject([{ tile: { id: model }, relationships: ['analogical'], stated: [] }])
+})
