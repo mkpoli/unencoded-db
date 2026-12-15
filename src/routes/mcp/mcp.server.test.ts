@@ -80,7 +80,7 @@ test('the protocol answers its own methods and refuses the rest', async () => {
   expect(result.tools.map((tool: { name: string }) => tool.name)).toEqual([
     'find_similar_records', 'search_records', 'get_record', 'list_tags', 'get_history',
     'add_record', 'add_sighting', 'edit_record', 'edit_sighting', 'edit_source', 'link_sightings',
-    'remove_record', 'remove_sighting', 'merge_records', 'unmerge_record', 'add_comment', 'edit_source_alias', 'create_tag', 'restore_revision',
+    'remove_record', 'remove_sighting', 'merge_records', 'unmerge_record', 'add_comment', 'edit_source_alias', 'create_tag', 'edit_tag', 'restore_revision',
   ])
   expect(result.tools.every((tool: Record<string, unknown>) => !('run' in tool) && (tool.inputSchema as any).type === 'object')).toBe(true)
   expect((await (await send({ jsonrpc: '2.0', id: 3, method: 'resources/list' })).json() as any).error.code).toBe(-32601)
@@ -865,6 +865,54 @@ test('create_tag creates typed, grouped, and implying tags idempotently via MCP'
   expect(await call('create_tag', { name: '形訓', implies: [{ name: 'kokuji' }], agent: { harness: 'Test' } })).toMatchObject({ failed: true })
   expect(await call('create_tag', { name: '形訓', implies: false, agent: { harness: 'Test' } })).toMatchObject({ failed: true })
   expect(await call('create_tag', { name: '形訓', type: 'domain', group: formGroup.id, agent: { harness: 'Test' } })).toMatchObject({ failed: true })
+})
+
+test('edit_tag renames, moves, and updates implies/parent tags via MCP', async () => {
+  const { call, raw } = fixture()
+  raw.query("INSERT INTO tag_groups(type, label, position) VALUES ('form', '構形', 0)").run()
+  const before = (await call('list_tags', {})).value
+  const formGroup = before.groups.find((group: { type: string }) => group.type === 'form')
+  expect(formGroup).toBeDefined()
+
+  const agent = { harness: 'FishBot', model: 'TestModel' }
+  await call('create_tag', { name: '訛俗字', type: 'form', agent })
+  await call('create_tag', { name: '俗字', type: 'form', implies: ['訛俗字'], agent })
+  await call('create_tag', { name: '建國後俗字', type: 'form', implies: ['訛俗字'], agent })
+
+  // Move under 俗字 (replacing 訛俗字 with 俗字), assign group, and rename label
+  const edited = await call('edit_tag', {
+    name: '建國後俗字',
+    label: '建国后俗字',
+    group: formGroup.id,
+    implies: ['俗字'],
+    agent,
+  })
+  expect(edited.failed).toBe(false)
+  expect(edited.value).toMatchObject({
+    name: '建國後俗字',
+    label: '建国后俗字',
+    type: 'form',
+    group: formGroup.id,
+    implies: ['俗字'],
+    url: 'https://example.test/tags',
+  })
+
+  // Incremental add_implies / remove_implies and clearing group
+  const added = await call('edit_tag', { name: '建國後俗字', add_implies: ['kokuji'], group: null, agent })
+  expect(added.failed).toBe(false)
+  expect(added.value.group).toBeNull()
+  expect(added.value.implies).toEqual(expect.arrayContaining(['俗字', 'kokuji']))
+
+  const removed = await call('edit_tag', { name: '建國後俗字', remove_implies: ['kokuji'], agent })
+  expect(removed.failed).toBe(false)
+  expect(removed.value.implies).toEqual(['俗字'])
+
+  // Validation refusals
+  expect(await call('edit_tag', { name: '建國後俗字', agent })).toMatchObject({ failed: true })
+  expect(await call('edit_tag', { name: 'nonexistent', label: 'X', agent })).toMatchObject({ failed: true })
+  expect(await call('edit_tag', { name: '建國後俗字', implies: ['俗字'], add_implies: ['kokuji'], agent })).toMatchObject({ failed: true })
+  expect(await call('edit_tag', { name: '建國後俗字', implies: ['建國後俗字'], agent })).toMatchObject({ failed: true })
+  expect(await call('edit_tag', { name: '建國後俗字', group: 999999, agent })).toMatchObject({ failed: true })
 })
 
 test('remove_sighting, merge_records, unmerge_record, get_history, and restore_revision work via MCP', async () => {
