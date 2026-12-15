@@ -7,6 +7,7 @@ import tangut from 'han-compose/data/sources/tangut/outlines.json.gz?url'
 import bopomofo from 'han-compose/data/sources/bopomofo/outlines.json.gz?url'
 import newKorean from 'han-compose/data/sources/new-korean/outlines.json.gz?url'
 import smallSeal from 'han-compose/data/sources/small-seal/outlines.json.gz?url'
+import smallSealTemplates from 'han-compose/data/sources/small-seal/templates.json.gz?url'
 import shuishu from 'han-compose/data/sources/shuishu/outlines.json.gz?url'
 import jurchen from 'han-compose/data/sources/jurchen/outlines.json.gz?url'
 import regularLatin from 'han-compose/data/sources/regular-latin/outlines.json.gz?url'
@@ -29,6 +30,7 @@ export const composerData: Record<string, string> = {
   'sources/bopomofo/outlines.json.gz': bopomofo,
   'sources/new-korean/outlines.json.gz': newKorean,
   'sources/small-seal/outlines.json.gz': smallSeal,
+  'sources/small-seal/templates.json.gz': smallSealTemplates,
   'sources/shuishu/outlines.json.gz': shuishu,
   'sources/jurchen/outlines.json.gz': jurchen,
   'sources/regular-latin/outlines.json.gz': regularLatin,
