@@ -13,7 +13,7 @@
         "fflate": "^0.8.3",
         "fonteditor-core": "^2.6.3",
         "han-compose": "github:mkpoli/han-compose#153bb644e0e17e25419e8025f0643ce726e6e0ac",
-        "han-variants": "github:mkpoli/han-variants#af3c226349be5889d3639b410cfcb3db95524daa",
+        "han-variants": "github:mkpoli/han-variants#473a44d345b63b148255b94d419cbe943f4d09bc",
         "ids-input": "github:mkpoli/ids-input#aaf93e003ab83121fbb434f0122c60bec2ce6730",
         "jose": "^6.2.15",
         "opentype.js": "1.3.4",
@@ -323,7 +323,7 @@
 
     "han-compose": ["han-compose@github:mkpoli/han-compose#153bb64", { "dependencies": { "clipper-lib": "6.4.2", "d3-contour": "4.0.2" } }, "mkpoli-han-compose-153bb64", "sha512-ocT+HQvnogLjZ8YCbb+ESHCUi034oVg61lt3Cwc/H9RYSsFticolrD+oymb27EmO60vfPxBiPLSPCH8ufz7IWw=="],
 
-    "han-variants": ["han-variants@github:mkpoli/han-variants#af3c226", {}, "mkpoli-han-variants-af3c226", "sha512-IxMqQaCzis+u/BjtTW7CNk8vwMYDOD6ZuulySu391Sk0Fe/356xrSJmldaD8hyVIq9d0dKO9Pg1kQIjgcysNnA=="],
+    "han-variants": ["han-variants@github:mkpoli/han-variants#473a44d", {}, "mkpoli-han-variants-473a44d", "sha512-i8ICNxh0/HfHIg2TptFUlUPOhbqEi/3aWl6RuAAStoFn41j92s/h/IzS4aohZIk+6UlhmOuI19+urEf7OAQUjg=="],
 
     "ids-input": ["ids-input@github:mkpoli/ids-input#aaf93e0", { "dependencies": { "@cf-wasm/resvg": "^0.4.0", "@han-compose/composer": "github:mkpoli/han-compose#6f90afb711c4ba6f3b2d5af7e4a90a21359e65e2" }, "peerDependencies": { "svelte": "^5.20.0" }, "optionalPeers": ["svelte"] }, "mkpoli-ids-input-aaf93e0", "sha512-Tc5tP9ZMRc2d2VGd2WkVMNZPDZ4psjnLoD0yuINMqWslziznWXk9Pkq7rwB57hVddLRs+Ch5M0oSpxxphgnnSw=="],
 

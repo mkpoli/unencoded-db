@@ -147,7 +147,8 @@ export async function expandQueryVariants(
   ])
   const seen = new Set<string>([trimmed])
   const variants: string[] = []
-  for (const item of [...expanded, ...fromDb]) {
+  // Prioritize live D1 relation claims (guaranteed to exist in this DB) before static han-variants expansion.
+  for (const item of [...fromDb, ...expanded]) {
     if (seen.has(item)) continue
     seen.add(item)
     variants.push(item)
