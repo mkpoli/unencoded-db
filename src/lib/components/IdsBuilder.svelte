@@ -8,12 +8,13 @@
   import components from 'ids-input/data/ids-components.tsv?url'
   import parts from 'ids-input/data/ids-parts.json?url'
   import forms from 'ids-input/data/component-forms.tsv?url'
+  import positional from 'ids-input/data/positional-forms.tsv?url'
   import names from 'ids-input/data/component-names.tsv?url'
   import folds from 'ids-input/data/component-name-folds.tsv?url'
   import characterInfo from 'ids-input/data/character-info.json.gz?url'
   import characters from 'ids-input/data/character-vocabulary.tsv.gz?url'
 
-  export const adapter = babelStoneAdapter({ ids, project: projectIds, overwrite: overwriteIds, components, parts, forms, names, folds, characters, characterInfo })
+  export const adapter = babelStoneAdapter({ ids, project: projectIds, overwrite: overwriteIds, components, parts, forms, positional, names, folds, characters, characterInfo })
   provideTables(adapter)
 </script>
 
@@ -61,7 +62,7 @@
     <IdsAlternatives {editor} variations showFamilies={!hasFamilies} onchoose={close} />
   {/if}
 {/snippet}
-<IdsCharacterInfo root={scope ?? root} adapter={editor.adapter} {messages} {locale} onpick={(part, path) => editor.take(part, path)}
+<IdsCharacterInfo root={scope ?? root} adapter={editor.adapter} tree={editor.tree} {messages} {locale} onpick={(part, path) => editor.take(part, path)}
   extra={grassForm(editor) || unifiable.entries.length ? formChoices : undefined} />
 
 <style>
