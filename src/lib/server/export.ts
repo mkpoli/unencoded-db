@@ -178,7 +178,7 @@ export async function* indexChunks(db: D1Database, origin: string, generatedAt: 
   yield ']}\n'
 }
 
-const csvCell = (value: unknown) => {
+export const csvCell = (value: unknown) => {
   let text = value == null ? '' : String(value)
   // Spreadsheet applications may interpret cells beginning with these characters as formulas. A whole
   // number is none: a year before the common era stays as it is.

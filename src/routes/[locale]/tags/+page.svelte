@@ -32,14 +32,17 @@
       <h1>{t('nav.tags')}</h1>
       <p class="lead">{t('tags.intro')}</p>
     </div>
-    <button class="button" class:primary={editing} type="button" aria-pressed={editing} onclick={() => {
-      if (!liveTags) liveTags = data.tags
-      if (!liveGroups) liveGroups = data.groups
-      if (!liveChanges) liveChanges = data.changes
-      editing = !editing
-    }}>
-      {editing ? t('tags.done') : t('form.edit')}
-    </button>
+    <div class="row">
+      <a class="button" href={href('/traditions')}>{t('nav.traditions')} →</a>
+      <button class="button" class:primary={editing} type="button" aria-pressed={editing} onclick={() => {
+        if (!liveTags) liveTags = data.tags
+        if (!liveGroups) liveGroups = data.groups
+        if (!liveChanges) liveChanges = data.changes
+        editing = !editing
+      }}>
+        {editing ? t('tags.done') : t('form.edit')}
+      </button>
+    </div>
   </div>
 
   <div class="legend" aria-label={t('tags.legend')}>

@@ -17,6 +17,7 @@ export const SOCIAL_PAGES = {
   batch: { path: '/batch', title: 'batch.title' },
   data: { path: '/data', title: 'data.title', detail: 'data.intro', publicTitle: true },
   mcp: { path: '/mcp', title: 'mcp.title', detail: 'mcp.intro', publicTitle: true },
+  traditions: { path: '/traditions', title: 'traditions.title', specimen: 797, publicTitle: true },
   chronology: { path: '/chronology', title: 'nav.chronology', source: 2837, publicTitle: true },
   'record-history': { path: '/[code=recordCode]/history', title: 'entry.history', publicTitle: true },
   duplicate: { path: '/[code=recordCode]/duplicate', title: 'duplicate.title' },

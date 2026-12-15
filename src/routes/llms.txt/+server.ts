@@ -40,6 +40,7 @@ ${tools}
 - [Tags](${origin}/en/tags): Typed tag taxonomy
 - [Sources](${origin}/en/sources): Cited works and digitized copies
 - [Source quotation graph](${origin}/en/sources/graph): Work-to-work quotation lineage across cited sources
+- [Writing traditions](${origin}/en/traditions): Shared character records, proposed connections and manuscript comparisons
 - [Timeline](${origin}/en/chronology): Records ordered by earliest attestation
 `
 

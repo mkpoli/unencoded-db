@@ -41,6 +41,7 @@
   import { formationLabel, roleLabel, roleTone } from '$lib/composition-labels'
   import { codePage, marksOf, registryLabel } from '$lib/registries'
   import { documentUrl, formatDocumentPage } from '$lib/unicode-docs'
+  import { groupsFor } from '$lib/traditions'
   import { COLLECTIONS, TAG_TYPES, implicationClosure, localized, tagLabels, tagLookup } from '$lib/tags'
   import { boxesOf, evidenceFile, pictureAlt } from '$lib/picture'
   import { CHECKS, IRG_REFERENCES, readiness } from '$lib/readiness'
@@ -195,6 +196,7 @@
   const tagsByName = $derived(tagLookup(data.tags))
   const labels = $derived(tagLabels(localized(data.tags, locale())))
   const closure = $derived(implicationClosure(valuesOf(claims, 'tag'), data.tags))
+  const traditions = $derived(groupsFor(valuesOf(claims, 'tag')))
   const directTags = $derived([...closure.direct].sort((a, b) => TAG_TYPES.indexOf(tagsByName.get(a)?.type ?? 'general') - TAG_TYPES.indexOf(tagsByName.get(b)?.type ?? 'general')))
   const scriptLabels = $derived(directTags.filter(value => tagsByName.get(value)?.type === 'script').map(value => labels.get(value) ?? value))
   const seoTitle = $derived(subject ? `${snippet(subject, 36)} · ${recordLabel}` : recordLabel)
@@ -443,6 +445,9 @@
           </a>
         {/each}
         {#each collections as collection (collection.slug)}<a class="chip-link" href={browseHref(href(), { collection: collection.slug })}>{collection.label}</a>{/each}
+        {#if traditions.length > 1}
+          <a class="chip-link" href={href(`/traditions?pair=${traditions[0]}-${traditions[1]}`)}>{t('nav.traditions')} →</a>
+        {/if}
         <EditLink field="filing" name={t('field.filing')} />
       </p>
     {:else}
