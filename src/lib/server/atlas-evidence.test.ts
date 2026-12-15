@@ -12,6 +12,7 @@ import {
   createAtlasClient,
   DEFAULT_ATLAS_ORIGIN,
   discoverEntriesFromAtlas,
+  ensureAtlasActor,
   existingAtlasCropIds,
   findEntryByIds,
   isOpenImageLicence,
@@ -112,6 +113,18 @@ test('lookupKeysOf extracts unique IDS and Unicode code point slugs in order', (
   ])
   expect(queryKeyOf(keys)).toBe('U+2FF0-U+5C71-U+6771|U+5650')
   expect(PERSON_ID.test(ATLAS_ACTOR_ID)).toBe(true)
+})
+
+test('ensureAtlasActor creates and upgrades the Glyph Atlas system actor with agent = 1', async () => {
+  const { db, raw } = openTestDb()
+  await ensureAtlasActor(db)
+  expect(raw.query('SELECT id, name, agent FROM people WHERE id = ?').get(ATLAS_ACTOR_ID)).toEqual({
+    id: ATLAS_ACTOR_ID, name: ATLAS_ACTOR_NAME, agent: 1,
+  })
+  // Upgrades an existing legacy agent = 0 row on conflict.
+  raw.run('UPDATE people SET agent = 0 WHERE id = ?', [ATLAS_ACTOR_ID])
+  await ensureAtlasActor(db)
+  expect(raw.query('SELECT agent FROM people WHERE id = ?').get(ATLAS_ACTOR_ID)).toEqual({ agent: 1 })
 })
 
 test('selectCandidates filters to checked non-withheld crops, deduplicates by book, orders earliest first, and caps', () => {

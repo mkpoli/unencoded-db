@@ -637,7 +637,7 @@ async function prepareCropMedia(client: AtlasClient, mediaBucket: R2Bucket, crop
 // ---------- Sync orchestration ----------
 
 export async function ensureAtlasActor(db: D1Database, now = () => Date.now()): Promise<string> {
-  await db.prepare('INSERT OR IGNORE INTO people(id, name, created_at) VALUES (?, ?, ?)')
+  await db.prepare('INSERT INTO people(id, name, agent, created_at) VALUES (?, ?, 1, ?) ON CONFLICT(id) DO UPDATE SET agent = 1 WHERE agent = 0')
     .bind(ATLAS_ACTOR_ID, ATLAS_ACTOR_NAME, new Date(now()).toISOString()).run()
   return ATLAS_ACTOR_ID
 }

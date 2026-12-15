@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { arrangeTags, tagDepths, tagParents, type Tag, type TagGroup } from './tags'
+import { arrangeTags, readNewTag, tagDepths, tagParents, type Tag, type TagGroup } from './tags'
 
 const tag = (name: string, implies: string[] = [], extra: Partial<Tag> = {}): Tag => ({ name, label: name, type: 'script', position: 0, rev: 1, n: 0, implies, group: null, aliases: [], names: {}, notes: {}, ...extra })
 
@@ -35,4 +35,15 @@ test('a parent missing from the list leaves its child a root', () => {
   const tags = [tag('板塘', ['方塊苗文'])]
   expect(tagParents(tags).size).toBe(0)
   expect(arrangeTags(tags, [])[0].shelves[0].tags.map(item => item.name)).toEqual(['板塘'])
+})
+
+test('readNewTag combines parent and carried tag_new_implies values without duplicates', () => {
+  const form = new FormData()
+  form.set('tag_new', '建国后俗字')
+  form.set('tag_new_type', 'form')
+  form.set('tag_new_group', '4')
+  form.append('tag_new_implies', '俗字')
+  form.append('tag_new_implies', '大陸')
+  form.append('tag_new_implies', '俗字')
+  expect(readNewTag(form, [tag('俗字', [], { type: 'form', group: 4 }), tag('大陸', [], { type: 'region' })])).toEqual({ name: '建国后俗字', type: 'form', group: 4, implies: ['俗字', '大陸'] })
 })

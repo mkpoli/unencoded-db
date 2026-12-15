@@ -7,6 +7,7 @@ import { cleanExcludeTags, parseYearBound } from './browse-prefs'
 export interface BrowseState {
   query?: string | null
   also?: readonly string[]
+  exact?: boolean
   filter?: string | null
   block?: string | null
   collection?: string | null
@@ -49,6 +50,7 @@ export function browseSearchParams(state: BrowseState): URLSearchParams {
   if (query) {
     params.set('q', query)
     for (const spelling of uniqueNonEmpty(state.also)) params.append('also', spelling)
+    if (state.exact) params.set('exact', '1')
   }
   const filter = state.filter?.trim() ?? ''
   if (filter) params.set('filter', filter)
@@ -112,6 +114,7 @@ export function cleanBrowseSearch(search: string | URLSearchParams): string {
   const params = browseSearchParams({
     query: input.get('q'),
     also: input.getAll('also'),
+    exact: input.get('exact') === '1',
     filter: input.get('filter'),
     block: input.get('block'),
     collection: input.get('collection'),

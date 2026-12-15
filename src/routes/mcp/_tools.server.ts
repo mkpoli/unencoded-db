@@ -20,7 +20,7 @@ import { dateOrderWarnings } from '$lib/cites'
 import { CITE_KINDS, CITES_MAX, CLOSENESS, CONTEXTS, datingOriginal, parseContexts, parseSightingTypes, PUBLICATION_KINDS, SIGHTING_TYPES, SOURCE_KINDS, STYLES, VIAS_MAX, type CiteKind } from '$lib/scripts'
 import { candidates } from '$lib/server/candidates'
 import { addComment, cleanComment, commentsOf, setCommentHidden } from '$lib/server/comments'
-import { createTag, tagList, taxonomy } from '$lib/server/tags'
+import { createTag, implyTag, moveTag, renameTag, tagList, taxonomy, unimplyTag } from '$lib/server/tags'
 import { addSighting, CITATION_FIELDS, citesEvidence, CiteValidationError, createEntry, editEntry, editSighting, editSource, ENTRY_HISTORY_PAGE, getEntry, getEntryRow, getSighting, getVisibleSource, heldPictures, history, linkedSightings, linkSightings, list, mediaVisible, mergeEntry, mergedInto, namedVias, openReports, preserveHiddenCites, putBackEntry, putBackSighting, rawCitesOfSighting, readBoxes, readCitationFields, readEntryFields, readSightingFields, redactRevision, removeEntry, removeSighting, resolveReport, restoreSighting, sameIds, SEARCH_LENGTH_MAX, SEARCH_TERMS_MAX, setHidden, SHARED_SYNC_MAX, SIGHTING_FIELDS, SightingLimitError, SIGHTINGS_MAX, syncLinkedSightings, unmergeEntry, validateBatchCites, validateCiteTargets, viaKey, viaRows, type Cite, type SightingFields, type StoredImage, type ViaPicture } from '$lib/server/entries'
 import { chargeWrites, env, guardWrite, ipHash } from '$lib/server/guard'
 import { archiveCited } from '$lib/server/archive'
@@ -1073,6 +1073,121 @@ async function createTagTo(event: RequestEvent, input: Json) {
   }
 }
 
+async function editTagTo(event: RequestEvent, input: Json) {
+  await guard(event, 'EDITS')
+  if (typeof input.name !== 'string' || !input.name.trim()) throw new Refusal('name must be a non-empty canonical tag name.')
+  const name = input.name.trim()
+
+  const hasLabel = input.label !== undefined
+  const hasType = input.type !== undefined
+  const hasGroup = input.group !== undefined
+  const hasImplies = input.implies !== undefined
+  const hasAddImplies = input.add_implies !== undefined
+  const hasRemoveImplies = input.remove_implies !== undefined
+  if (!hasLabel && !hasType && !hasGroup && !hasImplies && !hasAddImplies && !hasRemoveImplies) {
+    throw new Refusal('Provide at least one field to update: label, type, group, implies, add_implies, or remove_implies.')
+  }
+  if (hasImplies && (hasAddImplies || hasRemoveImplies)) {
+    throw new Refusal('Pass either implies (full replacement) or add_implies/remove_implies, not both.')
+  }
+
+  let label: string | undefined
+  if (hasLabel) {
+    if (typeof input.label !== 'string' || !input.label.trim()) throw new Refusal('label must be a non-empty string.')
+    label = input.label.trim()
+  }
+  if (hasType && input.type !== null && typeof input.type !== 'string') {
+    throw new Refusal(`type is one of: ${TAG_TYPES.join(', ')}.`)
+  }
+  const type = hasType && input.type !== null ? choice(input.type, TAG_TYPES, 'type') : undefined
+  const group: number | null | undefined = !hasGroup
+    ? undefined
+    : (input.group === null ? null : positiveInt(input.group, 'group'))
+
+  const readNameArray = (raw: unknown, field: string): string[] => {
+    if (!Array.isArray(raw) || raw.some(item => typeof item !== 'string')) {
+      throw new Refusal(`${field} must be an array of canonical tag names.`)
+    }
+    return [...new Set(raw.map(item => item.trim()).filter(Boolean))]
+  }
+  const nextImplies = hasImplies ? readNameArray(input.implies, 'implies') : undefined
+  const addImplies = hasAddImplies ? readNameArray(input.add_implies, 'add_implies') : []
+  const removeImplies = hasRemoveImplies ? readNameArray(input.remove_implies, 'remove_implies') : []
+
+  const { DB } = env(event)
+  let { tags, groups } = await taxonomy(DB)
+  const existing = tags.find(tag => tag.name === name)
+  if (!existing) throw new Refusal(`No tag named ${name}. Call list_tags to see canonical tag names.`)
+
+  if (group !== undefined && group !== null) {
+    const foundGroup = groups.find(item => item.id === group)
+    if (!foundGroup) throw new Refusal(`No tag group with id ${group}.`)
+    if (type && type !== foundGroup.type) {
+      throw new Refusal(`Group ${group} has type ${foundGroup.type}, not ${type}.`)
+    }
+  }
+
+  const person = await agentWriter(event, DB, agentSaid(input))
+  const who = { actor: person.id, ip: await ipHash(event) }
+  const describeError = (code: string): string => {
+    const messages: Record<string, string> = {
+      invalid: `Invalid tag edit. Labels are 1 to ${TAG_LENGTH_MAX} characters with no spaces, commas, or pipes.`,
+      missing: `No tag named ${name}.`,
+      target: 'Unknown group or implied tag. Call list_tags to see valid group ids and canonical tag names.',
+      self: 'A tag cannot imply itself.',
+      cycle: 'That implication would create a cycle.',
+      depth: 'Implication chain is too deep.',
+      limit: `Too many implied tags (max ${TAG_IMPLIES_MAX}) or implication closure is too large.`,
+      duplicate: 'Another tag already uses that label.',
+      conflict: said('conflict'),
+    }
+    return messages[code] ?? `Could not update tag (${code}).`
+  }
+
+  if (label !== undefined && label !== existing.label) {
+    const res = await renameTag(DB, tags, { name, label }, who)
+    if (!res.ok) throw new Refusal(describeError(res.code))
+    tags = await tagList(DB)
+  }
+
+  if (hasType || hasGroup) {
+    const targetGroup = hasGroup ? group! : (type && type !== existing.type ? null : existing.group)
+    const targetType = type ?? (targetGroup !== null ? groups.find(item => item.id === targetGroup)?.type : existing.type)
+    const res = await moveTag(DB, tags, groups, { name, type: targetType, group: targetGroup }, who)
+    if (!res.ok) throw new Refusal(describeError(res.code))
+    tags = await tagList(DB)
+  }
+
+  const currentTag = tags.find(tag => tag.name === name) ?? existing
+  const toRemove = nextImplies !== undefined
+    ? currentTag.implies.filter(t => !nextImplies.includes(t))
+    : removeImplies.filter(t => currentTag.implies.includes(t))
+  const toAdd = nextImplies !== undefined
+    ? nextImplies.filter(t => !currentTag.implies.includes(t))
+    : addImplies.filter(t => !currentTag.implies.includes(t))
+
+  for (const target of toRemove) {
+    const res = await unimplyTag(DB, tags, { name, target }, who)
+    if (!res.ok) throw new Refusal(describeError(res.code))
+    tags = await tagList(DB)
+  }
+  for (const target of toAdd) {
+    const res = await implyTag(DB, tags, { name, target }, who)
+    if (!res.ok) throw new Refusal(describeError(res.code))
+    tags = await tagList(DB)
+  }
+
+  const finalTag = tags.find(tag => tag.name === name)
+  return {
+    name,
+    label: finalTag?.label ?? existing.label,
+    type: finalTag?.type ?? existing.type,
+    group: finalTag ? finalTag.group : existing.group,
+    implies: finalTag?.implies ?? existing.implies,
+    url: `${event.url.origin}/tags`,
+  }
+}
+
 async function restoreRevisionTo(event: RequestEvent, input: Json) {
   await guard(event, 'EDITS')
   const { DB } = env(event)
@@ -1354,7 +1469,7 @@ To add a character:
 3. Cite the work the character appears in as the sighting's source, with author, title, publisher, date and page. Cite where you found it, such as a post or a chat message that shows the page, as a via, with its author, date, link and the words you quote, and its pictures when you have them.
 4. A chat message, a forum post or a personal communication is evidence and is cited as one: the author as they sign, the date of that message, the words quoted, the group or channel as container, the service as publisher, and no title. A private message, a letter or a conversation has no container and takes source_kind personal. Each message is its own citation; never reuse another message's author or date.
 
-To correct a record or a sighting, read it with get_record and call edit_record or edit_sighting with the rev it shows, giving only what changes. Say what changed and why in summary. When multiple characters share one evidence image or source, pass from_sighting (and optional marks) on add_record or add_sighting to reuse its citation and pictures; pass sync_linked: true on edit_sighting or call edit_source to update the shared citation across all linked sightings at once. Merge two records with merge_records only when their evidence pictures clearly show the exact same written form; when unsure, leave them separate and add a related claim with relationship "uncertain". Use get_history and restore_revision to inspect or revert earlier changes. Call list_tags before create_tag to check existing tags, types and groups.
+To correct a record or a sighting, read it with get_record and call edit_record or edit_sighting with the rev it shows, giving only what changes. Say what changed and why in summary. When multiple characters share one evidence image or source, pass from_sighting (and optional marks) on add_record or add_sighting to reuse its citation and pictures; pass sync_linked: true on edit_sighting or call edit_source to update the shared citation across all linked sightings at once. Merge two records with merge_records only when their evidence pictures clearly show the exact same written form; when unsure, leave them separate and add a related claim with relationship "uncertain". Use get_history and restore_revision to inspect or revert earlier changes. Call list_tags before create_tag or edit_tag to check existing tags, types, groups and implications (a tag's parent in the tree is determined by the same-type tag it implies).
 
 Every change you make is shown as an agent's. Say what you are in agent on each add and edit: the harness you run in and the model you run on.
 
@@ -1654,6 +1769,20 @@ const TOOLS: Tool[] = [
     } },
   },
   {
+    name: 'edit_tag', title: 'Edit a tag', annotations: EDITS, run: editTagTo,
+    description: 'Edit an existing taxonomy tag: rename its display label, change its type or group, or update its implied/parent tags (a tag that implies another tag of the same type sits under it in the tree). Call list_tags first to inspect canonical names and group ids.',
+    inputSchema: { type: 'object', required: ['name', 'agent'], properties: {
+      agent: AGENT,
+      name: { type: 'string', maxLength: TAG_LENGTH_MAX, description: 'Canonical name of the existing tag to edit.' },
+      label: { type: 'string', maxLength: TAG_LENGTH_MAX, description: 'Optional new display label.' },
+      type: { type: 'string', enum: TAG_TYPES, description: 'Optional new tag type.' },
+      group: { type: ['integer', 'null'], minimum: 1, description: 'Optional group id from list_tags (or null to clear group).' },
+      implies: { type: 'array', maxItems: TAG_IMPLIES_MAX, items: { type: 'string' }, description: 'Replace the full list of implied/parent canonical tag names (mutually exclusive with add_implies/remove_implies).' },
+      add_implies: { type: 'array', maxItems: TAG_IMPLIES_MAX, items: { type: 'string' }, description: 'Canonical tag names to add to implies (e.g. to place this tag under a parent tag of the same type).' },
+      remove_implies: { type: 'array', maxItems: TAG_IMPLIES_MAX, items: { type: 'string' }, description: 'Canonical tag names to remove from implies.' },
+    } },
+  },
+  {
     name: 'restore_revision', title: 'Restore a previous revision', annotations: EDITS, run: restoreRevisionTo,
     description: 'Restore a previous record revision, restore a sighting\'s previous text (keeping its current pictures), or put back a contributor-removed record or sighting (with put_back: true).',
     inputSchema: { type: 'object', required: ['record', 'agent'], properties: {
@@ -1718,6 +1847,12 @@ const MOD_TOOLS: Tool[] = [
 
 /** Public tool names and whether each writes, in server order. */
 export const MCP_TOOLS = TOOLS.map(({ name, annotations }) => ({ name, write: annotations.readOnlyHint !== true }))
+
+/** Whether a tool name refers to a write tool (any tool not marked read-only). */
+export function isWriteTool(name: unknown): boolean {
+  const tool = TOOLS.find(tool => tool.name === name) ?? MOD_TOOLS.find(tool => tool.name === name)
+  return Boolean(tool && tool.annotations.readOnlyHint !== true)
+}
 
 /** The tools, known tag names listed on the `categories` schema of the tools that take one. */
 const INCLUDE_HIDDEN = { type: 'boolean', description: 'Moderator only. Set true to include hidden records, sightings or comments (default false).' }

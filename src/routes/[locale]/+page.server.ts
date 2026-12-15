@@ -3,6 +3,7 @@ import { error, redirect } from '@sveltejs/kit'
 import { alsoSearch, blockTag, counts, creatorCounts, creatorTag, cursorOf, decadeTag, excludeFacetTags, facetTag, list, listTag, markTags, pageCount, pageCursor, pageOf, radicalTag, searchProblem, searchTotal, yearRangeOf } from '$lib/server/entries'
 import { env } from '$lib/server/guard'
 import { tileGlyphs } from '$lib/server/glyphs'
+import { expandQueryVariants } from '$lib/server/variants'
 import { parseRecordCode, recordCode } from '$lib/code'
 import { orderOf, pageSizeOf, seedOf } from '$lib/order'
 import { BROWSE_PREFS_COOKIE, cleanExcludeTags, parseBrowsePrefs, parseYearBound } from '$lib/browse-prefs'
@@ -57,6 +58,8 @@ export const load: PageServerLoad = async (event) => {
   // A marked work keeps the list to the records in it or to the ones not in it: ?in=, ?out=, each as often as needed.
   const within = [...new Set(searchParams.getAll('in'))], without = [...new Set(searchParams.getAll('out'))]
   const query = (searchParams.get('q') ?? '').trim()
+  // Single-character queries widen to attested 異體字 variants by default; ?exact=1 restricts to the typed character alone.
+  const exact = searchParams.get('exact') === '1'
   // ?sort= names an order other than most evidence first; ?after= is the place a further page starts from.
   const order = orderOf(searchParams.get('sort'))
   const placed = searchParams.get('after')
@@ -92,7 +95,11 @@ export const load: PageServerLoad = async (event) => {
   if (named) redirect(303, `/${event.params.locale}/${recordCode(named.id)}`)
   // A whole description, or a query of parts alone, is also searched under the other spellings the browser found for it: ?also=, at most a few.
   const also = searchError ? [] : alsoSearch(query, searchParams.getAll('also'))
-  const unplaced = { filter, block, facet, excludeTags, creator, radical, decade, yearFrom, yearTo, within, without, query, also, order, seed, limit: per }
+  const expanded = !searchError && !exact && [...query].length === 1
+    ? await expandQueryVariants(query, { assets: event.platform?.env?.ASSETS, fetch: event.fetch, origin: event.url.origin }, db)
+    : { variants: [], direct: [] }
+  const variants = expanded.variants
+  const unplaced = { filter, block, facet, excludeTags, creator, radical, decade, yearFrom, yearTo, within, without, query, also, variants, order, seed, limit: per }
   // The pages are counted where the list is opened, not on the reads that add to it.
   // On page 1 (or cursor reads), there is no page cursor to look up first, so list/count/total run in one wave.
   let start: string | null | undefined = null
@@ -125,5 +132,5 @@ export const load: PageServerLoad = async (event) => {
   const after = start ?? placed
   if (!page && !searchError) error(404)
   const glyphs = await tileGlyphs(event.platform, event.url.origin, page?.tiles ?? [], event.locals.glyphStyle)
-  return { ...(page ?? { tiles: [], next: null, partial: false, read: 0 }), counts: totals, tags, groups, total, pages, per, records: counted?.records ?? null, recordsFloor: counted?.floor ?? false, number, glyphs, filter, block, collection, tag, excludeTags, creator, creators, radical: radical?.normalize('NFC') ?? null, decade, yearFrom, yearTo, within, without, query, also, searchError, order, seed, continued: after !== null && query.length > 0 }
+  return { ...(page ?? { tiles: [], next: null, partial: false, read: 0 }), counts: totals, tags, groups, total, pages, per, records: counted?.records ?? null, recordsFloor: counted?.floor ?? false, number, glyphs, filter, block, collection, tag, excludeTags, creator, creators, radical: radical?.normalize('NFC') ?? null, decade, yearFrom, yearTo, within, without, query, also, variants, exact, searchError, order, seed, continued: after !== null && query.length > 0 }
 }
