@@ -3,6 +3,11 @@ export const RELATION_KINDS = ['unifiable', 'variant', 'simplified', 'analogical
 export type RelationKind = (typeof RELATION_KINDS)[number]
 export const isRelationKind = (value: unknown): value is RelationKind => RELATION_KINDS.includes(value as RelationKind)
 
+// Duplicate resolution always writes from the newer record to the older one.
+// For simplification the editor must choose which record is the simplified form.
+export const isApartKind = (value: unknown): value is RelationKind =>
+  isRelationKind(value) && value !== 'simplified' && value !== 'analogical'
+
 // A simplified form is a variant of its source. Its model for a component substitution
 // is a separate record (矿 simplifies 礦 by analogy with 广).
 export const VARIANT_RELATIONS: readonly string[] = ['variant', 'simplified', 'erroneous']
