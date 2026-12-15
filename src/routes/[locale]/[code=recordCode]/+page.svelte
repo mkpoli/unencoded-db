@@ -5,7 +5,8 @@
   import EvidenceDate from '$lib/components/EvidenceDate.svelte'
   import { page } from '$app/state'
   import { claimLabel } from '$lib/claim-label'
-  import { onMount, tick, untrack } from 'svelte'
+  import { afterNavigate } from '$app/navigation'
+  import { onMount, tick, untrack, type Snippet } from 'svelte'
   import Seo from '$lib/components/Seo.svelte'
   import CharacterFields from '$lib/components/CharacterFields.svelte'
   import IdsGlyph from '$lib/components/IdsGlyph.svelte'
@@ -13,6 +14,7 @@
   import GlyphFace from '$lib/components/GlyphFace.svelte'
   import SpellingReport from '$lib/components/SpellingReport.svelte'
   import { GLYPH_STYLES } from '$lib/composer'
+  import EvidenceGroups from '$lib/components/EvidenceGroups.svelte'
   import EvidencePictures from '$lib/components/EvidencePictures.svelte'
   import CopyButton from '$lib/components/CopyButton.svelte'
   import EditLink from '$lib/components/EditLink.svelte'
@@ -67,6 +69,8 @@
   let activeSighting = $state<number | null>(null)
   $effect(() => {
     if (!stemma || typeof IntersectionObserver === 'undefined') { activeSighting = null; return }
+    // Reassigning evidence can move a card to a new group without changing the source graph.
+    void claims
     const cards = [...document.querySelectorAll<HTMLElement>('article[id^="sighting-"]')]
     if (!cards.length) return
     const ratios = new Map<number, number>()
@@ -113,6 +117,25 @@
   let fields = $state<CharacterFields>()
   // The description groups on the page, so each one's report shows its own drawing.
   let formsShown = $state<HTMLElement[]>([])
+  // Repeated fragment clicks and client-side navigation can scroll without
+  // the browser's usual step of opening a closed disclosure first.
+  function reveal(hash: string) {
+    if (!/^#(?:claim|sighting)-/.test(hash)) return
+    const target = document.getElementById(hash.slice(1))
+    const panel = target?.closest('details:not([open])')
+    if (target && panel instanceof HTMLDetailsElement) {
+      panel.open = true
+      target.scrollIntoView({ block: 'start' })
+    }
+  }
+  function revealFragment() { reveal(location.hash) }
+  afterNavigate(revealFragment)
+  function revealRepeated(event: MouseEvent) {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+    const link = (event.target as Element).closest<HTMLAnchorElement>('a[href]')
+    if (link?.href === location.href) reveal(link.hash)
+  }
+
   // The links to a field open the form and focus the field's first control; without scripts the browser
   // opens the form around the fragment target.
   async function edit(event: MouseEvent) {
@@ -337,7 +360,7 @@
   }
 </script>
 
-<svelte:window onclick={edit} />
+<svelte:window onclick={edit} onclickcapture={revealRepeated} onhashchange={revealFragment} />
 {#if data.removed}
 <Seo noindex title={t('entry.record', { id: recordCode(entry.id) })} />
 <div class="page narrow stack">
@@ -492,9 +515,10 @@
   </section>
   {/if}
   <section class="stack">
+    {#snippet heading(toggle: Snippet)}
     <div class="row sightings-head">
-      <div class="row"><h2>{t('entry.sightings')}</h2>{#if derivedCount > 0}<span class="badge">{t('entry.derivedCount', { derived: derivedCount, total: data.sightings.length })}</span>{/if}</div>
-      {#if !stemma && data.sightings.length >= 2}<a class="text-link small" href={href(`/${recordCode(entry.id)}/links`)}>{t('links.edit')}</a>{/if}
+      <div class="row"><h2>{t('entry.sightings')} <span class="count">{data.sightings.length}</span></h2>{#if derivedCount > 0}<span class="badge">{t('entry.derivedCount', { derived: derivedCount, total: data.sightings.length })}</span>{/if}</div>
+      <div class="row">{@render toggle()}{#if !stemma && data.sightings.length >= 2}<a class="text-link small" href={href(`/${recordCode(entry.id)}/links`)}>{t('links.edit')}</a>{/if}</div>
     </div>
     {#if stemma}
       <div class="panel stemma-strip">
@@ -511,7 +535,8 @@
         <StemmaGraph graph={stemma} mode="strip" dates={data.dates} activeSightingId={activeSighting} />
       </div>
     {/if}
-    {#each data.sightings as sighting (sighting.id)}
+    {/snippet}
+    {#snippet card(sighting: Sighting)}
       {@const types = parseSightingTypes(sighting.types)}
       {@const contexts = parseContexts(sighting.contexts)}
       {@const web = sighting.url && /^https?:\/\//i.test(sighting.url) ? sighting.url : null}
@@ -563,7 +588,10 @@
           <a class="text-link small" href={href(`/${recordCode(entry.id)}/report?sighting=${sighting.id}`)}>{t('entry.report')}</a>
         </div>
       </article>
-    {/each}
+    {/snippet}
+    {#key entry.id}
+      <EvidenceGroups {claims} sightings={data.sightings} {heading} {card} />
+    {/key}
     <div class="row"><a class="button primary" href={href(`/${recordCode(entry.id)}/sighting/new`)}>{t('entry.addSighting')}</a></div>
   </section>
   {#if data.related.length}<section class="stack" id="related"><h2>{t('entry.related')}</h2><RelatedRecords records={data.related} /></section>{/if}
