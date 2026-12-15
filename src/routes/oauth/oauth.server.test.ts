@@ -101,21 +101,24 @@ test('an agent signs in and writes as the person who allowed it', async () => {
   expect(count('sessions')).toBe(1)
 })
 
-test('a token that names no one is refused, and a caller without one stays anonymous', async () => {
+test('a token that names no one is refused, and a caller without one can only read', async () => {
   const { form, call, signIn, count } = fixture()
   const access = await signIn()
-  // Not even beside the id of a connection that has a name: a caller that claims a token is that token's person or no one.
+  // Not even beside the id of a connection: a caller without a valid bearer token cannot call write tools.
   const connection = { 'mcp-session-id': 'a'.repeat(64) }
-  expect((await call('add_record', record('⿰山南'), connection)).status).toBe(200)
+  const unauth = await call('add_record', record('⿰山南'), connection)
+  expect(unauth.status).toBe(401)
+  expect(unauth.headers.get('www-authenticate')).toBe(`Bearer resource_metadata="${ORIGIN}/.well-known/oauth-protected-resource/mcp"`)
   for (const authorization of ['Bearer nothing', `Bearer ${'0'.repeat(64)}`, `Basic ${access}`, 'Bearer']) {
     const refused = await call('add_record', record('⿰山東'), { authorization, ...connection })
     expect(refused.status).toBe(401)
     expect(refused.headers.get('www-authenticate')).toBe(`Bearer error="invalid_token", resource_metadata="${ORIGIN}/.well-known/oauth-protected-resource/mcp"`)
   }
+  expect(count('entries')).toBe(0)
+  // Read tools work without a token, and write tools work with a valid token.
+  expect((await call('search_records', {})).status).toBe(200)
+  expect((await call('add_record', record('⿰山東'), { authorization: `Bearer ${access}` })).status).toBe(200)
   expect(count('entries')).toBe(1)
-  expect((await call('add_record', record('⿰山東'))).status).toBe(200)
-  expect(count('entries')).toBe(2)
-  expect(count('people')).toBe(3)
 
   // A token handed back names no one from then on.
   expect((await call('search_records', {}, { authorization: `Bearer ${access}` })).status).toBe(200)
