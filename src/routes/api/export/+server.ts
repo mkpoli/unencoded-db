@@ -37,7 +37,8 @@ export const GET: RequestHandler = async (event) => {
     const cacheKey = new Request(`${event.url.origin}/api/export?format=index`)
     if (cache) {
       const cached = await cache.match(cacheKey).catch(() => undefined)
-      if (cached) return cached
+      // The response hook sets headers. Cache hits have immutable headers.
+      if (cached) return new Response(cached.body, cached)
     }
     const generatedAt = new Date().toISOString()
     const response = new Response(stream((async function* () {
