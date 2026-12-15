@@ -93,6 +93,7 @@ export const outgoingRelationVariantsStatement = (db: D1Database, char: string) 
     JOIN claims r ON r.entry_id = e.id AND r.kind = 'relation'
     WHERE k.kind = 'encoding' AND k.value IN (?, ?)
       AND json_extract(k.data, '$.charset') = 'unicode'
+      AND json_extract(r.data, '$.relationship') IN ('variant', 'unifiable', 'erroneous')
       AND e.merged_into IS NULL AND e.hidden_at IS NULL
     LIMIT ${DB_RELATION_LIMIT}`).bind(code, code.toLowerCase())
 }

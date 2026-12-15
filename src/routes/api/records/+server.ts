@@ -21,7 +21,7 @@ export const GET: RequestHandler = async (event) => {
   const named = recordNamed(query)
   const also = alsoSearch(query, event.url.searchParams.getAll('also'))
   const { variants } = !exact && [...query].length === 1
-    ? await expandQueryVariants(query, { assets: event.platform?.env?.ASSETS, fetch: event.fetch, origin: event.url.origin }, db)
+    ? await expandQueryVariants(query, { assets: event.platform?.env?.ASSETS, fetch: event.fetch, origin: event.url.origin }, db, 10)
     : { variants: [] }
   const found = await searchFound(db, { query, also, variants }, PICKED_MAX + 2)
   const picked = [...new Set([...(named ? [named] : []), ...(found ?? [])])].filter(id => id !== exclude)
