@@ -1,6 +1,6 @@
 import type { Claim } from '$lib/claims'
 import { codedRecord } from '$lib/code'
-import { encodedCharacter } from '$lib/related'
+import { VARIANT_RELATIONS, encodedCharacter } from '$lib/related'
 import type { Status } from '$lib/scripts'
 
 // What a record is follows from its claims; nobody sets it. The first rule that matches decides, and a
@@ -12,6 +12,6 @@ export function statusOf(claims: readonly Claim[]): Status | null {
   if (claims.some(claim => claim.kind === 'encoding' && claim.data?.charset === 'unicode')) return 'encoded'
   if (related(['unifiable'], false)) return 'unifiable'
   if (related(['homograph'], true)) return 'homograph'
-  if (related(['variant', 'erroneous'], true)) return 'variant'
+  if (related(VARIANT_RELATIONS, true)) return 'variant'
   return null
 }

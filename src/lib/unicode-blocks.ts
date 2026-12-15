@@ -1,7 +1,7 @@
 import type { Claim } from './claims'
 import { codedRecord } from './code'
 import { encodedCharacter as unicodeCodeCharacter } from './ids'
-import { encodedCharacter as isEncodedRelation } from './related'
+import { VARIANT_RELATIONS, encodedCharacter as isEncodedRelation } from './related'
 import type { Status } from './scripts'
 
 export type UnicodeBlockId =
@@ -95,7 +95,7 @@ export function statusUnicodeBlocks(status: Status | null, claims: readonly Clai
       if (block) found.add(block)
     }
   } else {
-    const relationships = status === 'variant' ? ['variant', 'erroneous'] : [status]
+    const relationships = status === 'variant' ? VARIANT_RELATIONS : [status]
     for (const claim of claims) {
       if (claim.kind !== 'relation') continue
       if (!relationships.includes(String(claim.data?.relationship ?? ''))) continue

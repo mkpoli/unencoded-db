@@ -61,6 +61,11 @@ test('derives status Unicode blocks matching statusOf rules', () => {
     newClaim('relation', '⿰木木', { relationship: 'variant' }), // IDS ignored
   ])).toEqual(['uro', 'ext-a'])
 
+  expect(statusUnicodeBlocks('variant', [
+    newClaim('relation', '礦', { relationship: 'simplified' }),
+    newClaim('relation', 'R+19E8', { relationship: 'analogical' }),
+  ])).toEqual(['uro'])
+
   expect(statusUnicodeBlocks('unifiable', [
     newClaim('relation', '𲎿', { relationship: 'unifiable' }), // U+323BF Ext J
   ])).toEqual(['ext-j'])

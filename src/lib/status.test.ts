@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
 import type { Claim } from './claims'
+import { incomingRelationship } from './related'
 import { statusOf } from './status'
 
 const claim = (kind: Claim['kind'], value: string, data: Claim['data'] = null): Claim => ({ key: 'aaaaaaaa', kind, value, data, sightings: [], under: [] })
@@ -36,10 +37,25 @@ test('a relation to a description sequence, a private use character or several c
   for (const value of ['⿰乂也', '', '哦哦', '']) for (const relationship of ['homograph', 'variant', 'erroneous']) expect(statusOf([relation(value, relationship)])).toBeNull()
 })
 
+test('only the source of a simplification supplies variant status', () => {
+  const source = relation('礦', 'simplified')
+  const model = relation('广', 'analogical')
+  expect(statusOf([model])).toBeNull()
+  expect(statusOf([source, model])).toBe('variant')
+  expect(statusOf([source, model, unicode])).toBe('encoded')
+  expect(statusOf([relation('R+19E8', 'simplified')])).toBeNull()
+})
+
 test('the first rule that matches wins', () => {
   const homograph = relation('哦', 'homograph'), variant = relation('哦', 'variant'), unifiable = relation('我', 'unifiable')
   expect(statusOf([variant, homograph, unifiable, unicode])).toBe('encoded')
   expect(statusOf([variant, homograph, unifiable])).toBe('unifiable')
   expect(statusOf([variant, homograph])).toBe('homograph')
   expect(statusOf([variant])).toBe('variant')
+})
+
+test('incoming links describe the reverse direction of each simplification', () => {
+  expect(incomingRelationship('simplified')).toBe('simplifiedTo')
+  expect(incomingRelationship('analogical')).toBe('modelFor')
+  expect(incomingRelationship('variant')).toBe('variant')
 })

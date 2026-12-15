@@ -3,6 +3,7 @@
   import { westernDate } from '$lib/dates'
   // The records a record is compared with, one to a row: its glyph, what relates the two, and the
   // pictures of its first sightings, each leading to that sighting on its own page.
+  import { incomingRelationship } from '$lib/related'
   import { recordCode } from '$lib/code'
   import { href, media, t } from '$lib/t'
   import type { RelatedRecord } from '$lib/server/related-records'
@@ -22,7 +23,15 @@
         <span class="named">
           <span class="code">{recordCode(tile.id)}</span>
           <span class="ids">{tile.ids ?? ''}</span>
-          <span class="kinds">{#each relationships as relationship}<span class="badge">{t(`relationship.${relationship}`)}</span>{/each}{#each stated.filter(kind => !relationships.includes(kind)) as relationship}<span class="badge there" title={t('entry.relatedStated', { code: recordCode(tile.id) })}>{t(`relationship.${relationship}`)}</span>{/each}</span>
+          <span class="kinds">
+            {#each relationships as relationship}<span class="badge">{t(`relationship.${relationship}`)}</span>{/each}
+            {#each stated as kind}
+              {@const incoming = incomingRelationship(kind)}
+              {#if incoming !== kind || !relationships.includes(kind)}
+                <span class="badge there" title={t('entry.relatedStated', { code: recordCode(tile.id) })}>{t(`relationship.${incoming}`)}</span>
+              {/if}
+            {/each}
+          </span>
         </span>
       </a>
       {#if pictures.length}
@@ -52,7 +61,8 @@
   .code { font-weight: 600; font-variant-numeric: tabular-nums }
   .record:hover .code { color: var(--accent) }
   .ids { max-width: 100%; color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-  .kinds { display: flex; flex-wrap: wrap; gap: 4px }
+  .kinds { max-width: 100%; display: flex; flex-wrap: wrap; gap: 4px }
+  .kinds .badge { white-space: normal; overflow-wrap: anywhere }
   /* Stated on the other record only. */
   .badge.there { border: 1px dashed var(--line-strong); background: none }
   .pictures { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 12px; margin: 0; padding: 0; list-style: none }

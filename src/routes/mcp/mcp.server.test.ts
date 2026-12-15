@@ -1267,3 +1267,25 @@ test('from_sighting reuses shared evidence with per-character marks, and sync_li
   expect((await call('get_record', { record: first.value.code })).value.sightings[0].report_date).toBe('1960')
   expect((await call('get_record', { record: second.value.code })).value.sightings[0].report_date).toBe('1960')
 })
+
+test('a simplification distinguishes the source character from the model record', async () => {
+  const { call } = fixture()
+  const { value: model } = await call('add_record', {
+    encodings: [{ charset: 'unicode', code: 'U+5E7F' }],
+    related: [{ character: '廣', relationship: 'simplified', evidence: [1] }, { character: '摩', relationship: 'variant', evidence: [2] }],
+    sightings: [sighting, { ...sighting, title: '類聚名義抄' }],
+  })
+  expect(model.code).toBe('R+0001')
+  const { value: derived } = await call('add_record', {
+    encodings: [{ charset: 'unicode', code: 'U+77FF' }],
+    related: [{ character: '礦', relationship: 'simplified', evidence: [1] }, { character: model.code, relationship: 'analogical', evidence: [2] }],
+    sightings: [sighting, { ...sighting, title: '简化字总表第三表' }],
+  })
+  for (const [record, expected] of [[model.code, [['廣', 'simplified'], ['摩', 'variant']]], [derived.code, [['礦', 'simplified'], [model.code, 'analogical']]]] as const) {
+    const { value } = await call('get_record', { record })
+    expect(value.status).toBe('encoded')
+    expect(value.claims.filter((claim: { kind: string }) => claim.kind === 'relation')).toMatchObject(
+      expected.map(([character, relationship], index) => ({ value: character, data: { relationship }, evidence: [value.sightings[index].id] })),
+    )
+  }
+})
