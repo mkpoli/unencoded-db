@@ -64,6 +64,7 @@ declare module 'ids-input/svelte' {
     search?(query: string, options?: { limit?: number; signal?: AbortSignal }): Promise<{ char: string; label?: string }[]>
     variationFamilies?(text: string): readonly import('ids-input').VariationFamily[]
     positionalForms?(): Promise<Map<string, import('ids-input').PositionalForm>>
+    encoded?(sequence: string, options?: { exact?: boolean; signal?: AbortSignal }): Promise<string[]>
   }
   export const OperatorIcon: Component<{ op: string; size?: number }>
   /** The palette of parts that are hard to type, by strokes, script and recent use. */

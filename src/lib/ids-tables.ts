@@ -5,6 +5,7 @@
 import { readPositionalForms, type PositionalForm } from 'ids-input'
 import type { IdsAdapter } from 'ids-input/svelte'
 import positional from 'ids-input/data/positional-forms.tsv?url'
+import { describedTable } from './encoded'
 
 let hand!: (adapter: IdsAdapter) => void
 const tables = new Promise<IdsAdapter>(resolve => { hand = resolve })
@@ -20,4 +21,8 @@ export const provideTables = (adapter: IdsAdapter) => hand(adapter)
 export const awaitedTables: IdsAdapter = {
   structure: char => tables.then(adapter => adapter.structure(char)),
   positionalForms: readPositional,
+  encoded: async sequence => {
+    const char = (await describedTable()).encoded.get(sequence)
+    return char ? [char] : []
+  },
 }
