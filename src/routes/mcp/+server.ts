@@ -2,10 +2,9 @@
 // sightings, and edit them. It speaks the Streamable HTTP transport without a stream, so each POST is one
 // JSON-RPC message answered with one JSON body (https://modelcontextprotocol.io/specification/2025-11-25/basic/transports).
 //
-// The site takes anonymous writes and names each writer by a token: a browser keeps it in a cookie, and an
-// agent keeps the `Mcp-Session-Id` it is handed on `initialize`. The id decides only whose name a write
-// carries. The first write of a connection makes that anonymous person. An agent that signed in
-// (`$lib/server/agents`) sends a bearer token in its place, and writes as the person who allowed it.
+// Read-only tools work without sign-in. Write tools require an OAuth bearer token (`$lib/server/agents`)
+// so every agent edit is attributed to the person who authorized it; unauthenticated write calls receive
+// HTTP 401 with `WWW-Authenticate: Bearer resource_metadata="..."` to trigger client OAuth sign-in.
 import { json } from '@sveltejs/kit'
 import { LOCALE_COOKIE, negotiate } from '$lib/i18n'
 import { resourceMetadata } from '$lib/server/agents'
@@ -13,7 +12,7 @@ import { tagList } from '$lib/server/tags'
 import { env } from '$lib/server/guard'
 import { AGENT_SESSION, newSessionToken } from '$lib/server/people'
 import { MCP_PROTOCOL_VERSIONS, MCP_SERVER } from './_meta.server'
-import { callTool, INSTRUCTIONS, isModerator, toolList } from './_tools.server'
+import { callTool, INSTRUCTIONS, isModerator, isWriteTool, toolList } from './_tools.server'
 import type { RequestHandler } from './$types'
 
 // Newest first. A client that asks for another revision is answered with the newest.
@@ -101,6 +100,12 @@ export const POST: RequestHandler = async (event) => {
     case 'ping': return reply(id, {})
     case 'tools/list': return reply(id, { tools: toolList((await tagList(env(event).DB)).map(tag => tag.name), isModerator(event)) })
     case 'tools/call': {
+      if (isWriteTool(params.name) && (!headers.has('authorization') || !event.locals.person)) {
+        return json({ jsonrpc: '2.0', id, error: { code: INVALID_REQUEST, message: 'Authentication required for write tools' } }, {
+          status: 401,
+          headers: { 'www-authenticate': `Bearer resource_metadata="${resourceMetadata(event)}"` },
+        })
+      }
       try {
         const result = await callTool(event, params.name, params.arguments)
         return result ? reply(id, result) : failure(id, INVALID_PARAMS, `Unknown tool: ${String(params.name)}`)

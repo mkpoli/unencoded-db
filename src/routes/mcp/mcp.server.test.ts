@@ -38,6 +38,17 @@ function fixture(bindings: Record<string, unknown> = {}) {
     get: async (key: string) => objects.has(key) ? { size: store.weighs ?? objects.get(key)!.byteLength, arrayBuffer: async () => { store.opened++; return objects.get(key)!.buffer } } : null,
   }
   let next = 1
+  const defaultToken = 'f'.repeat(64)
+  let seededAuth = false
+  const ensureAuth = () => {
+    if (seededAuth) return { authorization: `Bearer ${defaultToken}` }
+    seededAuth = true
+    const at = new Date().toISOString()
+    raw.run("INSERT INTO people(id, name, atlas_sub, created_at) VALUES('testcmd00001', 'Test Commander', 'test-sub', ?)", [at])
+    raw.run("INSERT INTO agent_clients(id, name, redirect_uris, created_at, used_at) VALUES('test-client', 'Test Client', '[]', ?, ?)", [at, at])
+    raw.run('INSERT INTO agent_tokens(token_hash, client, person, created_at) VALUES(?, ?, ?, ?)', [createHash('sha256').update(defaultToken).digest('hex'), 'test-client', 'testcmd00001', at])
+    return { authorization: `Bearer ${defaultToken}` }
+  }
   // A request as the Worker receives it: through the hook, then the endpoint.
   const send = async (body: unknown, headers: Record<string, string> = {}) => {
     const request = new Request(`${ORIGIN}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: typeof body === 'string' ? body : JSON.stringify(body) })
@@ -48,13 +59,14 @@ function fixture(bindings: Record<string, unknown> = {}) {
     return handle({ event, resolve: (resolved: any) => POST(resolved) } as any)
   }
   const call = async (name: string, args: unknown, session?: string) => {
-    const response = await send({ jsonrpc: '2.0', id: next++, method: 'tools/call', params: { name, arguments: args } }, session ? { 'mcp-session-id': session } : {})
+    const headers: Record<string, string> = { ...ensureAuth(), ...(session ? { 'mcp-session-id': session } : {}) }
+    const response = await send({ jsonrpc: '2.0', id: next++, method: 'tools/call', params: { name, arguments: args } }, headers)
     const { result } = await response.json() as any
     return { failed: Boolean(result.isError), value: result.isError ? result.content[0].text : JSON.parse(result.content[0].text) }
   }
   const count = (table: string) => (raw.query(`SELECT count(*) AS n FROM ${table}`).get() as { n: number }).n
   const connect = async () => (await send({ jsonrpc: '2.0', id: next++, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'test', version: '1' } } })).headers.get('mcp-session-id')!
-  return { db, raw, objects, store, send, call, count, connect }
+  return { db, raw, objects, store, send, call, count, connect, ensureAuth }
 }
 
 const sighting = { place: 'A shop sign', url: 'https://example.test/sign' }
@@ -80,7 +92,7 @@ test('the protocol answers its own methods and refuses the rest', async () => {
   expect(result.tools.map((tool: { name: string }) => tool.name)).toEqual([
     'find_similar_records', 'search_records', 'get_record', 'list_tags', 'get_history',
     'add_record', 'add_sighting', 'edit_record', 'edit_sighting', 'edit_source', 'link_sightings',
-    'remove_record', 'remove_sighting', 'merge_records', 'unmerge_record', 'add_comment', 'edit_source_alias', 'create_tag', 'restore_revision',
+    'remove_record', 'remove_sighting', 'merge_records', 'unmerge_record', 'add_comment', 'edit_source_alias', 'create_tag', 'edit_tag', 'restore_revision',
   ])
   expect(result.tools.every((tool: Record<string, unknown>) => !('run' in tool) && (tool.inputSchema as any).type === 'object')).toBe(true)
   expect((await (await send({ jsonrpc: '2.0', id: 3, method: 'resources/list' })).json() as any).error.code).toBe(-32601)
@@ -91,14 +103,14 @@ test('the protocol answers its own methods and refuses the rest', async () => {
 })
 
 test('a page of another site cannot post here', async () => {
-  const { send, call, count } = fixture()
+  const { send, call, count, ensureAuth } = fixture()
   const add = { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'add_record', arguments: { ids: ['⿰山東'], sightings: [sighting] } } }
   expect((await send(add, { origin: 'https://evil.example' })).status).toBe(403)
   // A body a browser sends without asking first is a form's, and stops at the site's own rule for forms.
   expect((await send(add, { 'content-type': 'text/plain' })).status).toBe(403)
   expect((await send(add, { 'content-type': 'application/xml' })).status).toBe(415)
   expect(count('entries')).toBe(0)
-  expect((await send(add, { origin: ORIGIN })).status).toBe(200)
+  expect((await send(add, { origin: ORIGIN, ...ensureAuth() })).status).toBe(200)
   expect(count('entries')).toBe(1)
   expect((await call('get_record', { record: '1' })).failed).toBe(false)
 })
@@ -172,48 +184,21 @@ test('a new record is filed under its script tag, and under han when it names no
   expect(await call('add_record', { ids: ['⿰山北'], script: 'nom', sightings: [sighting] })).toMatchObject({ failed: true, value: expect.stringContaining('script is a tag now') })
 })
 
-test('a connection writes under one anonymous name', async () => {
-  const { call, raw, count, connect } = fixture()
-  const one = await connect(), other = await connect()
-  await call('add_record', { ids: ['⿰山東'], sightings: [sighting] }, one)
-  await call('add_record', { ids: ['⿰山西'], sightings: [sighting] }, one)
-  await call('add_sighting', { record: 1, url: 'https://example.test/again' }, one)
-  await call('add_record', { ids: ['⿰山南'], sightings: [sighting] }, other)
-  // A token that is no token of this site names no one.
-  await call('add_record', { ids: ['⿰山北'], sightings: [sighting] }, 'guess')
-  const authors = raw.query('SELECT created_by FROM entries ORDER BY id').all().map((row: any) => row.created_by as string)
-  expect(authors[1]).toBe(authors[0])
-  expect(new Set(authors).size).toBe(3)
-  expect(count('people')).toBe(3)
-  expect(count('sessions')).toBe(2)
-  expect(raw.query('SELECT DISTINCT created_by FROM sightings WHERE entry_id = 1').all()).toEqual([{ created_by: authors[0] }])
-})
-
-test('a connection\'s token is no browser session', async () => {
-  const { call, db, count, connect } = fixture()
-  const token = await connect()
-  await call('add_record', { ids: ['⿰山東'], sightings: [sighting] }, token)
-  expect(count('sessions')).toBe(1)
-  // Sent as the cookie, the token names no one, so it cannot be signed in to an account.
-  expect(await personOf(db, token)).toBeNull()
-  expect(await personOf(db, `mcp:${token}`)).toMatchObject({ atlas: false })
-})
-
-test('two first writes of one connection share its person, and an expired token starts over', async () => {
-  const { call, raw, count, connect } = fixture()
-  const token = await connect()
-  await Promise.all([call('add_record', { ids: ['⿰山東'], sightings: [sighting] }, token), call('add_record', { ids: ['⿰山西'], sightings: [sighting] }, token)])
-  expect(count('people')).toBe(1)
-  expect(raw.query('SELECT count(DISTINCT created_by) AS n FROM entries').get()).toEqual({ n: 1 })
-
-  raw.exec("UPDATE sessions SET created_at = '2020-01-01T00:00:00.000Z'")
-  await call('add_record', { ids: ['⿰山南'], sightings: [sighting] }, token)
-  await call('add_record', { ids: ['⿰山北'], sightings: [sighting] }, token)
-  expect(count('people')).toBe(2)
-  expect(count('sessions')).toBe(1)
-  const authors = raw.query('SELECT created_by FROM entries ORDER BY id').all().map((row: any) => row.created_by as string)
-  expect(authors[3]).toBe(authors[2])
-  expect(authors[2]).not.toBe(authors[0])
+test('write tools require OAuth bearer authentication, while read tools stay open', async () => {
+  const { send, count, connect } = fixture()
+  const session = await connect()
+  const add = { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'add_record', arguments: { ids: ['⿰山東'], sightings: [sighting] } } }
+  for (const headers of [{}, { 'mcp-session-id': session }] as Record<string, string>[]) {
+    const refused = await send(add, headers)
+    expect(refused.status).toBe(401)
+    expect(refused.headers.get('www-authenticate')).toBe(`Bearer resource_metadata="${ORIGIN}/.well-known/oauth-protected-resource/mcp"`)
+  }
+  expect(count('entries')).toBe(0)
+  expect(count('people')).toBe(0)
+  expect(count('sessions')).toBe(0)
+  // Read-only tools remain callable without authentication.
+  expect((await send({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'search_records', arguments: {} } })).status).toBe(200)
+  expect((await send({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'list_tags', arguments: {} } })).status).toBe(200)
 })
 
 test('what cannot be saved is refused whole', async () => {
@@ -242,7 +227,7 @@ test('what cannot be saved is refused whole', async () => {
   expect(await refused({ sightings: [{ ...sighting, pictures: [{ url: 'https://img.example/a.png', marks: [[0, 0, 2, 2]] }] }] })).toContain('10 × 10')
   expect(asked).not.toContain('ftp://img.example/a.png')
   expect(count('entries')).toBe(0)
-  expect(count('people')).toBe(0)
+  expect(count('people')).toBe(1)
   expect(objects.size).toBe(0)
 })
 
@@ -650,22 +635,19 @@ test('a picture stands once in a chain, and a refusal spends no fetch', async ()
   expect(await call('edit_sighting', { record: 1, sighting: read.id, rev: 1, vias: [{ ...post, pictures: [{ url: same, marks: [[1, 1, 6, 6]] }] }] })).toMatchObject({ failed: true, value: expect.stringContaining('no marks') })
 })
 
-test('every write is an agent\'s, named by the harness and model it says', async () => {
-  const { call, connect, raw } = fixture()
+test('every write is an agent\'s, named by the harness and model it says under its commander', async () => {
+  const { call, raw } = fixture()
   const actor = (record: number) => raw.query('SELECT p.name, p.agent, p.agent_model, p.merged_into FROM revisions r JOIN people p ON p.id = r.actor WHERE r.entry_id = ? ORDER BY r.id DESC LIMIT 1').get(record) as { name: string; agent: number; agent_model: string; merged_into: string | null }
-  // A connection that says nothing is an unknown agent.
-  const quiet = await connect()
-  expect((await call('add_record', { ids: ['⿰山東'], sightings: [sighting] }, quiet)).failed).toBe(false)
-  expect(actor(1)).toMatchObject({ name: 'Unknown', agent: 1, agent_model: '' })
-  // What it says later names the same connection.
-  expect((await call('add_record', { ids: ['⿰山西'], sightings: [sighting], agent: { harness: 'Claude Code', model: 'Fable 5.2' } }, quiet)).failed).toBe(false)
-  expect(actor(1)).toMatchObject({ name: 'Claude Code', agent: 1, agent_model: 'Fable 5.2' })
-  expect((raw.query('SELECT count(*) AS n FROM people').get() as { n: number }).n).toBe(1)
-  // Another connection is another agent, and a harness alone is enough.
-  const other = await connect()
-  expect((await call('add_record', { ids: ['⿰山南'], sightings: [sighting], agent: { harness: 'Codex' } }, other)).failed).toBe(false)
-  expect(actor(3)).toMatchObject({ name: 'Codex', agent: 1, agent_model: '' })
-  expect((await call('add_sighting', { record: 1, ...sighting, place: 'Elsewhere', agent: { harness: 'x'.repeat(81) } }, other)).value).toContain('agent.harness')
+  // A call that says nothing is an unknown agent under the signed-in commander.
+  expect((await call('add_record', { ids: ['⿰山東'], sightings: [sighting] })).failed).toBe(false)
+  expect(actor(1)).toMatchObject({ name: 'Unknown', agent: 1, agent_model: '', merged_into: 'testcmd00001' })
+  // Saying a harness and model creates a dedicated agent row under the same commander.
+  expect((await call('add_record', { ids: ['⿰山西'], sightings: [sighting], agent: { harness: 'Claude Code', model: 'Fable 5.2' } })).failed).toBe(false)
+  expect(actor(2)).toMatchObject({ name: 'Claude Code', agent: 1, agent_model: 'Fable 5.2', merged_into: 'testcmd00001' })
+  // A harness alone is enough.
+  expect((await call('add_record', { ids: ['⿰山南'], sightings: [sighting], agent: { harness: 'Codex' } })).failed).toBe(false)
+  expect(actor(3)).toMatchObject({ name: 'Codex', agent: 1, agent_model: '', merged_into: 'testcmd00001' })
+  expect((await call('add_sighting', { record: 1, ...sighting, place: 'Elsewhere', agent: { harness: 'x'.repeat(81) } })).value).toContain('agent.harness')
 })
 
 test('cites, cited_by, link_sightings, and date-order warnings work across records', async () => {
@@ -865,6 +847,54 @@ test('create_tag creates typed, grouped, and implying tags idempotently via MCP'
   expect(await call('create_tag', { name: '形訓', implies: [{ name: 'kokuji' }], agent: { harness: 'Test' } })).toMatchObject({ failed: true })
   expect(await call('create_tag', { name: '形訓', implies: false, agent: { harness: 'Test' } })).toMatchObject({ failed: true })
   expect(await call('create_tag', { name: '形訓', type: 'domain', group: formGroup.id, agent: { harness: 'Test' } })).toMatchObject({ failed: true })
+})
+
+test('edit_tag renames, moves, and updates implies/parent tags via MCP', async () => {
+  const { call, raw } = fixture()
+  raw.query("INSERT INTO tag_groups(type, label, position) VALUES ('form', '構形', 0)").run()
+  const before = (await call('list_tags', {})).value
+  const formGroup = before.groups.find((group: { type: string }) => group.type === 'form')
+  expect(formGroup).toBeDefined()
+
+  const agent = { harness: 'FishBot', model: 'TestModel' }
+  await call('create_tag', { name: '訛俗字', type: 'form', agent })
+  await call('create_tag', { name: '俗字', type: 'form', implies: ['訛俗字'], agent })
+  await call('create_tag', { name: '建國後俗字', type: 'form', implies: ['訛俗字'], agent })
+
+  // Move under 俗字 (replacing 訛俗字 with 俗字), assign group, and rename label
+  const edited = await call('edit_tag', {
+    name: '建國後俗字',
+    label: '建国后俗字',
+    group: formGroup.id,
+    implies: ['俗字'],
+    agent,
+  })
+  expect(edited.failed).toBe(false)
+  expect(edited.value).toMatchObject({
+    name: '建國後俗字',
+    label: '建国后俗字',
+    type: 'form',
+    group: formGroup.id,
+    implies: ['俗字'],
+    url: 'https://example.test/tags',
+  })
+
+  // Incremental add_implies / remove_implies and clearing group
+  const added = await call('edit_tag', { name: '建國後俗字', add_implies: ['kokuji'], group: null, agent })
+  expect(added.failed).toBe(false)
+  expect(added.value.group).toBeNull()
+  expect(added.value.implies).toEqual(expect.arrayContaining(['俗字', 'kokuji']))
+
+  const removed = await call('edit_tag', { name: '建國後俗字', remove_implies: ['kokuji'], agent })
+  expect(removed.failed).toBe(false)
+  expect(removed.value.implies).toEqual(['俗字'])
+
+  // Validation refusals
+  expect(await call('edit_tag', { name: '建國後俗字', agent })).toMatchObject({ failed: true })
+  expect(await call('edit_tag', { name: 'nonexistent', label: 'X', agent })).toMatchObject({ failed: true })
+  expect(await call('edit_tag', { name: '建國後俗字', implies: ['俗字'], add_implies: ['kokuji'], agent })).toMatchObject({ failed: true })
+  expect(await call('edit_tag', { name: '建國後俗字', implies: ['建國後俗字'], agent })).toMatchObject({ failed: true })
+  expect(await call('edit_tag', { name: '建國後俗字', group: 999999, agent })).toMatchObject({ failed: true })
 })
 
 test('remove_sighting, merge_records, unmerge_record, get_history, and restore_revision work via MCP', async () => {

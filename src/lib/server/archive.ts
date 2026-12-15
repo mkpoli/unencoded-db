@@ -218,7 +218,7 @@ export async function waybackArchive(url: string, fetchImpl: typeof fetch = fetc
   return null
 }
 
-const ensureArchiver = (db: D1Database) => db.prepare('INSERT OR IGNORE INTO people(id, name, created_at) VALUES (?, ?, ?)')
+const ensureArchiver = (db: D1Database) => db.prepare('INSERT INTO people(id, name, agent, created_at) VALUES (?, ?, 1, ?) ON CONFLICT(id) DO UPDATE SET agent = 1 WHERE agent = 0')
   .bind(ARCHIVER_ID, ARCHIVER_NAME, new Date().toISOString()).run()
 
 // The live sources among these that never held a copy. `sqlite_autoindex_sources_1` finds each by its hash,
