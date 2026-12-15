@@ -1,5 +1,11 @@
 import { expect, test } from 'bun:test'
-import { codePointCharacters, encodedCharacter } from './ids'
+import { cleanIds, codePointCharacters, encodedCharacter } from './ids'
+
+test('cleanIds preserves full-form positional components verbatim', () => {
+  expect(cleanIds('⿱竹⿰竹竹')).toBe('⿱竹⿰竹竹')
+  expect(cleanIds('⿱竹允')).toBe('⿱竹允')
+  expect(cleanIds('⿱𥫗允')).toBe('⿱𥫗允')
+})
 
 test('a Unicode code names its character', () => {
   expect(encodedCharacter('U+5D20')).toBe('崠')
