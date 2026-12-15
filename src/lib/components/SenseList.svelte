@@ -6,8 +6,7 @@
   import { claimsOf, claimsUnder, creatorKey, scopesOf, type Claim } from '$lib/claims'
   import { claimLabel, doculectName } from '$lib/claim-label'
   import { browseHref } from '$lib/browse-params'
-  import { FOLD_AFTER } from '$lib/evidence-groups'
-  import { codePointCharacters } from '$lib/ids'
+  import { FOLD_AFTER, relationsByTarget } from '$lib/evidence-groups'
   import { codedRecord } from '$lib/code'
   import type { RelatedRecord } from '$lib/server/related-records'
   import { href, t } from '$lib/t'
@@ -22,7 +21,7 @@
   const meanings = $derived(claimsOf(claims, 'meaning'))
   const readings = $derived(claimsOf(claims, 'reading'))
   const relations = $derived(claimsOf(claims, 'relation'))
-  const targets = $derived([...new Set(relations.map(relation => codePointCharacters(relation.value) || relation.value))])
+  const targets = $derived(relationsByTarget(relations).map(([first]) => first.value))
   const creators = $derived(claimsOf(claims, 'creator'))
   const general = $derived(readings.filter(reading => !meanings.some(meaning => reading.under.includes(meaning.key))))
   // A reading under several meanings is shown with each, and is the link's target where it is shown first.

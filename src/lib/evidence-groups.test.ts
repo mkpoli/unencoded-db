@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { newClaim } from './claims'
-import { evidenceGroups } from './evidence-groups'
+import { evidenceGroups, relationsByTarget } from './evidence-groups'
 
 const cited = (target: string, sightings: number[], relationship = 'variant') =>
   newClaim('relation', target, { relationship }, { sightings })
@@ -35,4 +35,13 @@ test('a long single-target record can fold while a short one stays flat', () => 
   const claim = cited('摩', [1, 2, 3, 4, 5, 6])
   expect(evidenceGroups([claim], cards(1, 2, 3, 4, 5))).toEqual([])
   expect(evidenceGroups([claim], cards(1, 2, 3, 4, 5, 6))[0].items).toHaveLength(6)
+})
+
+test('use the original spelling for display even when the decoded target looks like a code', () => {
+  const literalCode = 'U+0055 U+002B U+0034 U+0045 U+0030 U+0030'
+  const claims = [cited(literalCode, [1]), cited('U+4E00', [2]), cited('一', [3])]
+  expect(relationsByTarget(claims).map(([first]) => first.value)).toEqual([literalCode, 'U+4E00'])
+  const groups = evidenceGroups(claims, cards(1, 2, 3))
+  expect(groups.map(g => g.target)).toEqual([literalCode, 'U+4E00'])
+  expect(groups[1].items).toHaveLength(2)
 })
