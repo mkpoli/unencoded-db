@@ -1015,5 +1015,7 @@
   "mcp.tool.edit_source": "共通の出典に紐づくすべての典拠の書誌情報を一括更新する。",
   "source.editCitationError.slow": "編集が集中しています。少し待ってからもう一度お試しください。",
   "batch.partialSaved": "{n}件の項目を保存しました：",
-  "batch.partialFailed": "以下の行は保存できなかったため、再試行できるようにフォームに残しています："
+  "batch.partialFailed": "以下の行は保存できなかったため、再試行できるようにフォームに残しています：",
+  "entry.idsPlain": "基本",
+  "entry.idsStructure": "構形"
 }

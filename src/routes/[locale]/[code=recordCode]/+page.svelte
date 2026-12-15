@@ -20,6 +20,7 @@
   import ShareRecord from '$lib/components/ShareRecord.svelte'
   import { characterLinks, descriptionLinks } from '$lib/links'
   import { cleanIds, encodedCharacter } from '$lib/ids'
+  import { idsLevels } from 'ids-input'
   import { layoutText } from '$lib/layout'
   import { describedTable } from '$lib/encoded'
   import { equivalentSpellings, spellingGroups } from '$lib/ids-variants'
@@ -371,7 +372,7 @@
     <div class="head"><h2>{t('entry.structure')}</h2><a class="button small" href="#edit-ids" data-edit="ids" aria-label={t('entry.editField', { field: t('entry.structure') })}>{t('entry.edit')}</a></div>
     {#if sequences.length}
       <div class="identity">
-        <ul class="forms">{#each groups as group, position (group.ids)}<li class="form" bind:this={formsShown[position]}><ul class="styles">{#each GLYPH_STYLES as style (style)}<li><GlyphFace {style}><IdsGlyph ids={group.ids} layout={group.layout} {style} partRoles={group.ids === sequences[0] ? roleColors : null} colorRoles={colorParts} /></GlyphFace></li>{/each}</ul><p class="sequence">{#each group.spellings as spelling, index (spelling)}<span class="ids" class:secondary={index > 0}>{spelling}</span><CopyButton text={spelling} />{/each}</p><SpellingReport record={entry.id} sequence={group.ids} layout={group.layout} drawing={style => formsShown[position]?.querySelector(`.styles > li:nth-child(${GLYPH_STYLES.indexOf(style) + 1}) svg`) ?? null} /></li>{/each}</ul>
+        <ul class="forms">{#each groups as group, position (group.ids)}{@const levels = idsLevels(group.ids)}<li class="form" bind:this={formsShown[position]}><ul class="styles">{#each GLYPH_STYLES as style (style)}<li><GlyphFace {style}><IdsGlyph ids={group.ids} layout={group.layout} {style} partRoles={group.ids === sequences[0] ? roleColors : null} colorRoles={colorParts} /></GlyphFace></li>{/each}</ul><p class="sequence">{#each group.spellings as spelling, index (spelling)}<span class="ids" class:secondary={index > 0}>{spelling}</span><CopyButton text={spelling} />{/each}</p>{#if levels.plain !== levels.detailed || levels.structure !== levels.detailed}<p class="levels">{#if levels.plain !== levels.detailed}<span class="level"><span class="level-label">{t('entry.idsPlain')}</span><span class="ids secondary">{levels.plain}</span><CopyButton text={levels.plain} /></span>{/if}{#if levels.structure !== levels.detailed && levels.structure !== levels.plain}<span class="level"><span class="level-label">{t('entry.idsStructure')}</span><span class="ids secondary">{levels.structure}</span><CopyButton text={levels.structure} /></span>{/if}</p>{/if}<SpellingReport record={entry.id} sequence={group.ids} layout={group.layout} drawing={style => formsShown[position]?.querySelector(`.styles > li:nth-child(${GLYPH_STYLES.indexOf(style) + 1}) svg`) ?? null} /></li>{/each}</ul>
         <EditLink field="ids" name={t('field.ids')} />
         <div class="others">
           {#each others as spelling (spelling)}<button type="button" class="alt" onclick={() => addIds(spelling)}><span class="ids-text">{spelling}</span><span class="alt-add">+ {t('entry.idsAlternateAdd')}</span></button>{/each}
@@ -594,6 +595,9 @@
   .sequence { display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; margin:0; font-size:22px; line-height:1.35 }
   .form + .form .sequence { font-size:16px; color:var(--muted) }
   .sequence .secondary { font-size:16px; color:var(--muted) }
+  .levels { display:flex; flex-wrap:wrap; align-items:center; gap:6px 14px; margin:0; font-size:15px; color:var(--muted) }
+  .level { display:inline-flex; align-items:center; gap:5px }
+  .level-label { font-size:12px; font-weight:500; color:var(--muted) }
   .form :global(.report) { align-self:flex-start }
   .sites { display:flex; flex-wrap:wrap; gap:4px 12px; margin:0 } dd .sites { margin-top:4px }
   .others { display:flex; flex-wrap:wrap; align-items:center; gap:6px 8px; min-width:0 }

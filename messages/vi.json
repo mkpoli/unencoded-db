@@ -1015,5 +1015,7 @@
   "mcp.tool.edit_source": "Cập nhật thông tin nguồn dùng chung trên tất cả chứng cứ liên kết.",
   "source.editCitationError.slow": "Quá nhiều lượt sửa lúc này. Hãy thử lại sau ít phút.",
   "batch.partialSaved": "Đã lưu {n} mục:",
-  "batch.partialFailed": "Các dòng sau chưa lưu được và đã giữ lại bên dưới để thử lại:"
+  "batch.partialFailed": "Các dòng sau chưa lưu được và đã giữ lại bên dưới để thử lại:",
+  "entry.idsPlain": "Cơ bản",
+  "entry.idsStructure": "Cấu hình"
 }

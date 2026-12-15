@@ -1,4 +1,8 @@
 declare module 'ids-input' {
+  export type IdsLevel = 'detailed' | 'plain' | 'structure'
+  export type IdsLevels = { detailed: string; plain: string; structure: string }
+  export function idsAtLevel(sequence: string, level: IdsLevel): string
+  export function idsLevels(sequence: string): IdsLevels
   export function compatibilitySequences(text: string): string
   export type IdsPart = string | IdsNode | null
   export type IdsNode = { op: string; parts: IdsPart[]; marks?: string; note?: string }

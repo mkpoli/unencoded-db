@@ -1015,5 +1015,7 @@
   "mcp.tool.edit_source": "批次更新共用出處下所有關聯見載的出處資訊。",
   "source.editCitationError.slow": "目前編輯過於頻繁，請稍後再試。",
   "batch.partialSaved": "已儲存{n}個條目：",
-  "batch.partialFailed": "以下列未能儲存，已保留在表單中以便重試："
+  "batch.partialFailed": "以下列未能儲存，已保留在表單中以便重試：",
+  "entry.idsPlain": "基本",
+  "entry.idsStructure": "構形"
 }

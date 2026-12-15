@@ -3,6 +3,8 @@ import { quotations } from '$lib/quotations'
 // module walks every cursor, shapes the rows as JSON or CSV, and names the licence and the counts once.
 import { CLAIM_KINDS, claimsOf, primaryLayoutOf, scopesOf, type Claim } from '$lib/claims'
 import { recordCode } from '$lib/code'
+import { primaryIds } from '$lib/ids'
+import { idsLevels } from 'ids-input'
 import { parseContexts, parseSightingTypes } from '$lib/scripts'
 import { formatDocument } from '$lib/unicode-docs'
 import { exportIndexPage, exportPage, parseMarks, SIGHTING_FIELDS, type ExportEntry, type Sighting } from './entries'
@@ -52,9 +54,11 @@ export async function assertDatasetUnchanged(db: D1Database, revision: number) {
 
 /** A record as the JSON export writes it: lists for the fields the table stores as JSON, and a public code. */
 export function exportedEntry(entry: ExportEntry) {
+  const primary = primaryIds(entry.ids)
   return {
     ...entry,
     code: recordCode(entry.id),
+    ids_levels: primary ? idsLevels(primary) : null,
     types: parseSightingTypes(entry.types),
     marks: parseMarks(entry.marks),
     layout: primaryLayoutOf(entry.claims),

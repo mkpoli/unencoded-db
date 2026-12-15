@@ -5,14 +5,14 @@ import { readDates, sightingDates } from '$lib/server/date-readings'
 // The tool names, schemas and result shapes follow the Model Context Protocol, revision 2025-11-25
 // (https://modelcontextprotocol.io/specification/2025-11-25/server/tools).
 import { isHttpError, type RequestEvent } from '@sveltejs/kit'
-import { isDescription } from 'ids-input'
+import { idsLevels, isDescription } from 'ids-input'
 import { creatorKey, newClaimKey, primaryIdsOf, type Claim, type ClaimKind } from '$lib/claims'
 import { composeValue, FORMATIONS, FORMATION_MAX, FUNCTION_MAX, PART_MAX, PARTS_MAX, ROLES, ROLE_MAX } from '$lib/composition'
 import { parseRecordCode, recordCode } from '$lib/code'
 import { DOCULECTS } from '$lib/doculects'
 import { cleanTag, COLLECTIONS, DEFAULT_SCRIPT_TAG, TAG_IMPLIES_MAX, TAG_LENGTH_MAX, TAG_TYPES, type Tag } from '$lib/tags'
 import { translate } from '$lib/i18n'
-import { cleanIds, IDS_LENGTH_MAX } from '$lib/ids'
+import { cleanIds, IDS_LENGTH_MAX, primaryIds } from '$lib/ids'
 import { ADD_SIGHTINGS_MAX, BOXES_MAX, MEDIA_MAX, PICTURES_BODY_MAX } from '$lib/limits'
 import { REGISTRIES } from '$lib/registries'
 import { RELATION_KINDS } from '$lib/related'
@@ -1247,9 +1247,11 @@ async function getRecord(event: RequestEvent, input: Json) {
     readDates(DB, sightingDates(sightings)),
     commentsOf(DB, id, showHidden),
   ])
+  const primary = primaryIds(entry.ids)
   return {
     ...shown(event, id), rev: entry.rev,
     ...(entry.hidden_at ? { hidden: true, removed: Boolean(entry.removed_by) } : {}),
+    ...(primary ? { ids_levels: idsLevels(primary) } : {}),
     status: entry.status, description: entry.description, radical: entry.radical, strokes: entry.strokes,
     claims: found.claims.map(claim => ({ key: claim.key, kind: claim.kind, value: claim.value, ...(claim.data ? { data: claim.data } : {}), ...(claim.under.length ? { under: claim.under } : {}), evidence: claim.sightings.filter(sighting => showHidden || visible.has(sighting)) })),
     date_readings: Object.fromEntries(dates),
