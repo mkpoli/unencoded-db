@@ -803,6 +803,7 @@
   "tagType.meta": "元信息",
   "tagType.general": "一般",
   "tags.intro": "标签按类型分色显示，并可设置自动携带的上级或关联标签。",
+  "tags.edit": "编辑标签",
   "tags.done": "完成",
   "tags.legend": "标签类型",
   "tags.add": "添加",

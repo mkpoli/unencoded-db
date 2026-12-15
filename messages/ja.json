@@ -803,6 +803,7 @@
   "tagType.meta": "メタ情報",
   "tagType.general": "一般",
   "tags.intro": "タグは種類ごとに色分けされ、上位のタグを自動的に引き継ぐことができます。",
+  "tags.edit": "タグを編集",
   "tags.done": "完了",
   "tags.legend": "タグの種類",
   "tags.add": "追加",
