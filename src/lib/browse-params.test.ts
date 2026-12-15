@@ -88,6 +88,8 @@ test('cleanBrowseSearch strips empty, default, stale and unknown params and norm
   expect(cleanBrowseSearch('?block=ext-b')).toBe('')
   expect(cleanBrowseSearch('?filter=image&block=ext-b')).toBe('?filter=image')
   expect(cleanBrowseSearch('?filter=homograph&block=bogus')).toBe('?filter=homograph')
+  expect(cleanBrowseSearch('?block=ext-k')).toBe('?block=ext-k')
+  expect(cleanBrowseSearch('?filter=encoded&block=ext-k')).toBe('?filter=encoded')
 })
 
 test('browseSearchFromReferrer accepts only same-origin locale browse roots', () => {

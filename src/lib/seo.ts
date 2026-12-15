@@ -4,7 +4,7 @@ export const SITE_ORIGIN = 'https://rare.glyphatlas.org'
 export const PUBLIC_SECTIONS = ['', '/about', '/data', '/mcp', '/fonts', '/radicals', '/tags', '/chronology', '/sources', '/sources/graph'] as const
 
 const LIST_PARAMS: Record<string, readonly string[]> = {
-  '': ['q', 'also', 'script', 'filter', 'genre', 'collection', 'tag', 'creator', 'radical', 'decade', 'in', 'out', 'sort', 'seed', 'after', 'page', 'per'],
+  '': ['q', 'also', 'script', 'filter', 'block', 'genre', 'collection', 'tag', 'creator', 'radical', 'decade', 'in', 'out', 'sort', 'seed', 'after', 'page', 'per'],
   '/chronology': ['at', 'before', 'from'],
   '/sources': ['q', 'publisher', 'sort', 'after'],
   '/sources/graph': ['source', 'citing', 'cited'],

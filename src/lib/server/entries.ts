@@ -15,7 +15,9 @@ import { cleanIds, codePoints, encodedCharacter } from '$lib/ids'
 import { isDescription } from 'ids-input'
 import { referenceComplete } from '$lib/readiness'
 import { statusOf } from '$lib/status'
-import { isUnicodeBlock, sortUnicodeBlockSlices, statusUnicodeBlocks, type UnicodeBlockId, type UnicodeBlockSlice } from '$lib/unicode-blocks'
+import { isPlannedBlock, isUnicodeBlock, PLANNED, sortUnicodeBlockSlices, statusUnicodeBlocks, type UnicodeBlockId, type UnicodeBlockSlice } from '$lib/unicode-blocks'
+import { plannedForExtK } from '$lib/ext-k'
+import { EXT_K_TAG } from './ext-k-tags'
 import { compositionOf, creatorKey, encodingsOf, joinClaims, mapSightings, moveClaims, newClaim, parseClaims, partClaims, primaryIdsOf, primaryLayoutOf, readClaims, relationsTo, restoreClaims, validCreator, valuesOf, type Brought, type Claim, type ClaimError } from '$lib/claims'
 import { partRoleRowsOf, type PartRole } from '$lib/composition'
 import { layoutText } from '$lib/layout'
@@ -483,6 +485,8 @@ export function facetTags(entry: Pick<Entry, 'status' | 'ids' | 'cover_key' | 'r
   const decade = entry.first_year === null ? [] : [`y:${decadeOf(Number(entry.first_year))}`]
   // Status records with encoded Unicode targets are listed under their Unicode block(s) for distribution charts and filtering.
   const blocks = statusUnicodeBlocks(entry.status, claims).map(block => `u:${entry.status}:${block}`)
+  // A record with no status that is an active WS2024 candidate is listed under the planned Extension K.
+  if (plannedForExtK(entry.status, claims)) blocks.push(EXT_K_TAG)
   return ['all', ...filters, ...own, ...marks, ...filed, ...decade, ...blocks]
 }
 
@@ -2375,9 +2379,11 @@ export function listTag(filter?: string | null) {
   return f ?? 'all'
 }
 
-// A Unicode block under a status filter (`u:<status>:<block>`), null when unset, or undefined when invalid.
+// A Unicode block under a status filter (`u:<status>:<block>`) or a planned block with no filter
+// (`u:planned:<block>`), null when unset, or undefined when invalid.
 export function blockTag(filter?: string | null, block?: string | null) {
   if (!block) return null
+  if (isPlannedBlock(block)) return filter ? undefined : `u:${PLANNED}:${block}`
   if (!filter || !(STATUSES as readonly string[]).includes(filter) || !isUnicodeBlock(block)) return undefined
   return `u:${filter}:${block}`
 }
@@ -2891,7 +2897,7 @@ export async function locatedRecords(db: D1Database) {
 
 // The counts a page shows beside its filters. Tags are counted too, and read where they are listed. The
 // radical paths (`b!`, `b:`) are stepped over by key, so the read does not grow with them.
-export const countsStatement = (db: D1Database) => db.prepare(`SELECT tag, n FROM tag_counts WHERE (tag < 'b!' OR tag >= 'b;') AND n > 0 AND tag NOT LIKE '%|%' AND tag NOT LIKE 't:%' AND tag NOT LIKE 'm:%' AND tag NOT LIKE 'u:%'`)
+export const countsStatement = (db: D1Database) => db.prepare(`SELECT tag, n FROM tag_counts WHERE (tag < 'b!' OR tag >= 'b;') AND n > 0 AND tag NOT LIKE '%|%' AND tag NOT LIKE 't:%' AND tag NOT LIKE 'm:%' AND (tag NOT LIKE 'u:%' OR tag LIKE 'u:planned:%')`)
 export async function counts(db: D1Database) {
   const { results } = await countsStatement(db).all<{ tag: string; n: number }>()
   return Object.fromEntries(results.map(row => [row.tag, row.n])) as Record<string, number>

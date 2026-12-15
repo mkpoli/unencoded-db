@@ -46,6 +46,14 @@ export const UNICODE_BLOCKS: readonly UnicodeBlock[] = [
 
 export const UNICODE_BLOCK_IDS: readonly UnicodeBlockId[] = [...UNICODE_BLOCKS.map(block => block.id), 'other']
 
+/** Blocks the IRG is preparing, which have no code points yet; records are listed under them as `u:planned:<block>`. */
+export type PlannedBlockId = 'ext-k'
+export const PLANNED_BLOCKS: readonly PlannedBlockId[] = ['ext-k']
+export const PLANNED = 'planned'
+
+export const isPlannedBlock = (value: string | null | undefined): value is PlannedBlockId =>
+  (PLANNED_BLOCKS as readonly (string | null | undefined)[]).includes(value)
+
 const BLOCK_ORDER = new Map<UnicodeBlockId, number>(UNICODE_BLOCK_IDS.map((id, index) => [id, index]))
 
 export const isUnicodeBlock = (value: string | null | undefined): value is UnicodeBlockId =>
