@@ -36,6 +36,7 @@
   const currentState = $derived<BrowseState>({
     query: data.query,
     also: data.also,
+    exact: data.exact,
     filter: data.filter,
     block: data.block,
     collection: data.collection,
@@ -316,6 +317,7 @@
     const target = browseHref(href(), {
       query: trimmed,
       also: spellings,
+      exact: overrides.exact ?? (trimmed === data.query ? data.exact : false),
       filter: mergeFilter(need, data.filter),
       block: data.block,
       collection: pinned?.name === 'collection' ? pinned.value : null,
@@ -603,6 +605,23 @@
       <div class="pager">{@render sizes()}</div>
     {/if}
     {#if data.also.length}<details class="found also"><summary>{t('browse.alsoSearched', { n: data.also.length })}</summary><ul>{#each data.also as spelling}<li class="ids">{spelling}</li>{/each}</ul></details>{/if}
+    {#if data.variants.length || (data.exact && [...data.query].length === 1)}
+      <div class="variant-bar">
+        {#if data.variants.length}
+          <details class="found also">
+            <summary>{t('browse.variantsIncluded', { n: data.variants.length })}</summary>
+            <ul>
+              {#each data.variants as variant}
+                <li><a class="variant-chip" lang="zh" href={browseHref(href(), { ...currentState, query: variant, also: [], exact: true, page: null, after: null })}>{variant}</a></li>
+              {/each}
+            </ul>
+          </details>
+          <a class="text-link exact-toggle" href={browseHref(href(), { ...currentState, exact: true, page: null, after: null })}>{t('browse.exactOnly')}</a>
+        {:else}
+          <a class="text-link exact-toggle" href={browseHref(href(), { ...currentState, exact: false, page: null, after: null })}>{t('browse.includeVariants')}</a>
+        {/if}
+      </div>
+    {/if}
     {#if shown.tiles.length}
       <div class="tiles" bind:this={grid}>{#each shown.tiles as tile (tile.id)}<Tile {tile} glyph={shown.glyphs[tile.id]} highlighted={returnedEntry === tile.id} />{/each}</div>
     {:else if !shown.partial || done}
@@ -697,6 +716,10 @@
   .also { margin-top:0 }
   .also summary { cursor:pointer; color:var(--muted) }
   .also ul { display:flex; flex-wrap:wrap; gap:4px 12px; margin:6px 0 0; padding:0; list-style:none; overflow-wrap:anywhere }
+  .variant-bar { display:flex; flex-wrap:wrap; align-items:baseline; gap:6px 14px }
+  .variant-chip { display:inline-flex; align-items:center; padding:1px 7px; border:1px solid var(--line); border-radius:6px; background:var(--surface); color:var(--ink); text-decoration:none; font-size:15px }
+  .variant-chip:hover { border-color:var(--line-strong) }
+  .exact-toggle { font-size:13px; white-space:nowrap }
   .ahead { display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px }
   @media (max-width: 38rem) {
     .pages .far { display:none }

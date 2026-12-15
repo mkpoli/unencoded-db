@@ -9,6 +9,7 @@ import { equivalentSpellings, isParts, partSpellings } from './ids-variants'
 
 export const SPELLINGS_SHOWN = 6
 export const CHARACTERS_SHOWN = 8
+export const VARIANTS_SHOWN = 16
 
 export type Written = { text: string; kind: 'description' | 'spelling' | 'similar' }
 export type Suggested = {
@@ -30,7 +31,7 @@ export async function suggest(text: string, table: Descriptions, near: (ids: str
   if (!typed) return { also: [], written: [], characters: [] }
   if ([...typed].length === 1) {
     const written = descriptionsOf(typed, table).slice(0, SPELLINGS_SHOWN).map(description => ({ text: description, kind: 'description' as const }))
-    return { also: isParts(typed) ? partSpellings(typed, table).slice(1) : [], written, characters: variants.slice(0, CHARACTERS_SHOWN).map(char => ({ char, ids: described(char) })) }
+    return { also: isParts(typed) ? partSpellings(typed, table).slice(1) : [], written, characters: variants.slice(0, VARIANTS_SHOWN).map(char => ({ char, ids: described(char) })) }
   }
   const whole = isDescription(typed)
   // A structure left open and a word are searched as typed.
