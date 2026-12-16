@@ -1,7 +1,7 @@
 import { json } from '@sveltejs/kit'
 import { alsoSearch, searchFound, tilesOf } from '$lib/server/entries'
 import { env } from '$lib/server/guard'
-import { expandQueryVariants } from '$lib/server/variants'
+import { expandQueryVariants, isVariantExpandableQuery } from '$lib/server/variants'
 import { positiveId, recordNamed } from '../../_submission.server'
 import type { RequestHandler } from './$types'
 
@@ -20,7 +20,7 @@ export const GET: RequestHandler = async (event) => {
   const db = env(event).DB
   const named = recordNamed(query)
   const also = alsoSearch(query, event.url.searchParams.getAll('also'))
-  const { variants } = !exact && [...query].length === 1
+  const { variants } = !exact && isVariantExpandableQuery(query)
     ? await expandQueryVariants(query, { assets: event.platform?.env?.ASSETS, fetch: event.fetch, origin: event.url.origin }, db, 10)
     : { variants: [] }
   const found = await searchFound(db, { query, also, variants }, PICKED_MAX + 2)

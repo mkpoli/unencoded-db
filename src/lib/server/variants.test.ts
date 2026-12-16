@@ -8,20 +8,23 @@ import { openTestDb } from './testdb'
 import {
   clearVariantsCache,
   expandQueryVariants,
+  incomingIdsRelationVariantsStatement,
   incomingRelationVariantsStatement,
+  outgoingIdsRelationVariantsStatement,
   outgoingRelationVariantsStatement,
   type VariantContext,
 } from './variants'
 
 const BLOCKS_DIR = join(import.meta.dir, '../../../static/variants')
+const IDS_BLOCKS_DIR = join(import.meta.dir, '../../../static/variants-ids')
 
 const localContext: VariantContext = {
   fetch: (async (input: RequestInfo | URL) => {
     const path = String(input)
-    const match = /^\/variants\/([0-9a-f]+)\.tsv$/.exec(path)
-    if (!match) return new Response('not found', { status: 404 })
-    const file = join(BLOCKS_DIR, `${match[1]}.tsv`)
-    if (!existsSync(file)) return new Response('not found', { status: 404 })
+    const charMatch = /^\/variants\/([0-9a-f]+)\.tsv$/.exec(path)
+    const idsMatch = /^\/variants-ids\/([0-9a-f]{2})\.tsv$/.exec(path)
+    const file = charMatch ? join(BLOCKS_DIR, `${charMatch[1]}.tsv`) : idsMatch ? join(IDS_BLOCKS_DIR, `${idsMatch[1]}.tsv`) : null
+    if (!file || !existsSync(file)) return new Response('not found', { status: 404 })
     return new Response(readFileSync(file, 'utf8'), {
       status: 200,
       headers: { 'content-type': 'text/tab-separated-values; charset=utf-8' },
@@ -131,6 +134,26 @@ describe('server variant expansion and search', () => {
     const listPlan = explain(listStmt).join('\n')
     expect(listPlan).not.toContain('SCAN ')
     expect(listPlan).not.toContain('TEMP B-TREE')
+
+    // Unencoded IDS query (⿰尗刂) expands via static IDS blocks to 叔, 𠦑, 尗 and finds both r1 (𠦑) and r2 (⿰尗刂)
+    const { variants: idsVariants } = await expandQueryVariants('⿰尗刂', localContext, db)
+    expect(idsVariants).toContain('叔')
+    expect(idsVariants).toContain('𠦑')
+    const idsSearch = await list(db, { query: '⿰尗刂', variants: idsVariants })
+    expect(idsSearch?.tiles.map(t => t.id).sort()).toEqual([r1, r2].sort())
+    // Exact mode on unencoded IDS restricts to ⿰尗刂 alone
+    const idsExact = await list(db, { query: '⿰尗刂' })
+    expect(idsExact?.tiles.map(t => t.id)).toEqual([r2])
+
+    const idsInPlan = explain(incomingIdsRelationVariantsStatement(db, '⿰尗刂')).join('\n')
+    expect(idsInPlan).toContain('claims_by_value')
+    expect(idsInPlan).not.toContain('SCAN k')
+    const idsOutPlan = explain(outgoingIdsRelationVariantsStatement(db, '⿰尗刂')).join('\n')
+    expect(idsOutPlan).toContain('claims_by_value')
+    expect(idsOutPlan).not.toContain('SCAN k')
+    const idsListPlan = explain(listStatement(db, { query: '⿰尗刂', variants: idsVariants })!).join('\n')
+    expect(idsListPlan).not.toContain('SCAN ')
+    expect(idsListPlan).not.toContain('TEMP B-TREE')
   })
 
   test('caps variant tags and stays well below D1 100-parameter bind limit', () => {

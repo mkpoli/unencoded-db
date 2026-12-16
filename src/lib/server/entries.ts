@@ -2563,9 +2563,10 @@ function listPlan({ filter, block, facet, excludeTags, creator, radical, decade,
     const struct = idsAtLevel(key, 'structure')
     return struct ? [...(struct !== key ? [`p:${struct}`] : []), `p:s:${struct}`] : []
   }
-  const held = structures.flatMap(keys => keys.map(key => {
+  const extraIdsVariants = structures.length === 1 && !words.length && variants?.length ? variantRows(variants) : []
+  const held = structures.flatMap((keys, sIdx) => keys.map((key, kIdx) => {
     const spellings = keys.length === 1 ? [key, ...others] : [key]
-    return [...new Set([...spellings.map(row => `p:${row}`), ...spellings.flatMap(abstractOf)])]
+    return [...new Set([...spellings.map(row => `p:${row}`), ...spellings.flatMap(abstractOf), ...(sIdx === 0 && kIdx === 0 && keys.length === 1 ? extraIdsVariants : [])])]
   }))
   const baseKey = unicodeBlock ?? (base !== 'all' ? base : null)
   const keys = [...(own ? [own] : []), ...(maker ? [maker] : []), ...(filed ? [filed] : []), ...(period ? [period] : []), ...marks, ...(baseKey ? [baseKey] : [])]
