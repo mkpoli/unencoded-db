@@ -359,7 +359,7 @@ test('records are found by description, by word and by parts', async () => {
   const first = (await call('search_records', { limit: 2 })).value
   expect(first.records).toHaveLength(2)
   expect((await call('search_records', { limit: 2, after: first.next })).value.records).toHaveLength(1)
-  expect((await call('search_records', { query: 'a b c d e f' })).failed).toBe(true)
+  expect((await call('search_records', { query: Array.from({ length: 21 }, (_, i) => `w${i}`).join(' ') })).failed).toBe(true)
 })
 
 test('writes keep to the rate limit and to a pause, and reads go on', async () => {
