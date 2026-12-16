@@ -365,6 +365,11 @@
     query = text
     void applyFilters({ noScroll: true, keepFocus: true })
   }
+  function pickTag(name: string) {
+    query = ''
+    tag = name
+    void applyFilters({ noScroll: true, keepFocus: true }, { query: '', also: [], tag: name, collection: null })
+  }
   // The tools a description is typed with open under the box. They are fetched when first opened, and what
   // is taken from them goes where the caret is in the box.
   let tools = $state.raw<{ Tools: typeof import('$lib/components/SearchTools.svelte').default; messages: Record<string, string> | undefined } | null>(null)
@@ -553,7 +558,7 @@
   <div id="search-tools" hidden={!tooling}>
     {#if tooling}{#if tools}<tools.Tools messages={tools.messages} locale={locale()} onpick={put} />{:else}<p class="muted">{t('field.idsLoading')}</p>{/if}{/if}
   </div>
-  {#if mounted && query.trim() !== data.query && !filtering}<SearchSuggestions {query} onsearch={searchFor} />{/if}
+  {#if mounted && query.trim() !== data.query && !filtering}<SearchSuggestions {query} tags={data.tags} onsearch={searchFor} ontag={pickTag} />{/if}
   </search>
   <div class="filter-foot">
     <p class="hint" id="search-hint">{t('browse.idsHint')}</p>
