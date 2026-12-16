@@ -605,7 +605,7 @@
       <div class="pager">{@render sizes()}</div>
     {/if}
     {#if data.also.length}<details class="found also"><summary>{t('browse.alsoSearched', { n: data.also.length })}</summary><ul>{#each data.also as spelling}<li class="ids">{spelling}</li>{/each}</ul></details>{/if}
-    {#if data.variants.length || (data.exact && [...data.query].length === 1)}
+    {#if data.variants.length || (data.exact && ([...data.query].length === 1 || isDescription(cleanIds(data.query))))}
       <div class="variant-bar">
         {#if data.variants.length}
           <details class="found also">

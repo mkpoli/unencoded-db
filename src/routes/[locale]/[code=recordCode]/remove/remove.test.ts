@@ -52,17 +52,15 @@ test('removing a record takes it out of the catalogue, blocks its media, keeps h
   expect(loaded).toMatchObject({ id, rev: 1, sightings: 1 })
   expect((await list(db, {}))!.tiles).toHaveLength(1)
   expect(await mediaVisible(db, 'img-1')).toBe(true)
-  expect(raw.query('SELECT entry_id FROM atlas_sync_state WHERE entry_id = ?').get(id)).toEqual({ entry_id: id })
 
   await expect(actions.default(event({ rev: '1', mark: String(loaded.mark), summary: '  unsourced screenshot ' }))).rejects.toMatchObject({
     status: 303,
     location: `/en/${recordCode(id)}/history`,
   })
 
-  // Gone from catalogue, public media, and Atlas sync queue; permanent row and code remain.
+  // The permanent row and code survive removal from the catalogue and public media.
   expect((await list(db, {}))!.tiles).toHaveLength(0)
   expect(await mediaVisible(db, 'img-1')).toBe(false)
-  expect(raw.query('SELECT entry_id FROM atlas_sync_state WHERE entry_id = ?').get(id)).toBeNull()
   const stored = raw.query('SELECT hidden_at, removed_by FROM entries WHERE id = ?').get(id) as { hidden_at: string | null; removed_by: string | null }
   expect(stored.hidden_at).not.toBeNull()
   expect(stored.removed_by).not.toBeNull()
@@ -75,11 +73,10 @@ test('removing a record takes it out of the catalogue, blocks its media, keeps h
   expect((await rows())[0]).toMatchObject({ kind: 'remove_record', sighting_id: null, summary: 'unsourced screenshot', removed: true })
   expect((await globalHistory(db)).rows[0]).toMatchObject({ kind: 'hide', entry_id: id, sighting_id: null })
 
-  // Put back via history action restores catalogue listing, public media, and Atlas sync queue.
+  // Putting the record back restores its listing and public media.
   await expect(historyActions.putBack(event())).rejects.toMatchObject({ status: 303, location: `/en/${recordCode(id)}` })
   expect((await list(db, {}))!.tiles).toHaveLength(1)
   expect(await mediaVisible(db, 'img-1')).toBe(true)
-  expect(raw.query('SELECT entry_id FROM atlas_sync_state WHERE entry_id = ?').get(id)).toEqual({ entry_id: id })
   expect(raw.query('SELECT hidden_at, removed_by FROM entries WHERE id = ?').get(id)).toEqual({ hidden_at: null, removed_by: null })
   expect((await rows()).slice(0, 2).map(r => r.kind)).toEqual(['put_back_record', 'remove_record'])
 

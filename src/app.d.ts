@@ -21,8 +21,6 @@ declare global {
         ATLAS_CLIENT_SECRET?: string
         ATLAS_ORIGIN?: string
         ATLAS_RATE_LIMIT_PASS?: string
-        ATLAS_SYNC_TOKEN?: string
-        IRG_SYNC_TOKEN?: string
         IP_SALT?: string
         WRITES_PAUSED?: string
         INDEXNOW_KEY?: string

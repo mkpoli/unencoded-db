@@ -1,4 +1,4 @@
-import { partRowsOf } from '../src/lib/structure'
+import { abstractStructureRows, partRowsOf } from '../src/lib/structure'
 import { executeD1, importD1 } from './d1'
 
 // Bring the part and structure rows of every record to what its descriptions give now: filed for records
@@ -16,7 +16,7 @@ const key = (entry: number, tag: string) => `${entry}\n${tag}`
 const have = new Set(held.map(row => key(row.entry_id, row.tag))), want = new Set<string>()
 const updates: string[] = []
 for (const { entry_id, value } of described) {
-  for (const tag of partRowsOf(value)) {
+  for (const tag of [...partRowsOf(value), ...abstractStructureRows(value)]) {
     if (want.has(key(entry_id, tag))) continue
     want.add(key(entry_id, tag))
     // Filed only while the record still states the description.

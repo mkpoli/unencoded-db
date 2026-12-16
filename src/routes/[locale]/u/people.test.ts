@@ -35,7 +35,7 @@ test('an anonymous person\'s changes count for the account they sign in to, befo
   expect(await shown(db)).toEqual([['Named', 3]])
 })
 
-test('the banned, the maintenance accounts and those with only hidden changes are left out', async () => {
+test('only bans and visibility affect inclusion, even for names once used by jobs', async () => {
   const { db, raw } = openTestDb()
   const spammer = await createPerson(db, null, 'Spam'), banned = await createPerson(db, null, 'Banned')
   const maintenance = await createPerson(db, null, 'Catalogue maintenance'), irg = await createPerson(db, null, 'IRG ORT'), moderator = await createPerson(db, null, 'Moderator')
@@ -43,7 +43,8 @@ test('the banned, the maintenance accounts and those with only hidden changes ar
   for (const person of [banned, maintenance, irg, moderator]) await createEntry(db, fields, sighting, [], who(person))
   raw.query("UPDATE people SET banned_at = '2026' WHERE id = ?").run(banned.id)
   await setHidden(db, { entry: hidden }, true, who(moderator), null)
-  expect(await shown(db)).toEqual([['Moderator', 2]])
+  expect((await shown(db)).sort()).toEqual([['Catalogue maintenance', 2], ['IRG ORT', 2], ['Moderator', 2]])
+  expect(await contributorStanding(db, maintenance.id)).toBeTruthy()
 })
 
 test('the page number and kind are bounded', async () => {

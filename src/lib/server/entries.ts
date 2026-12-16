@@ -12,7 +12,7 @@ import { authorKeys, nameKey, nameLabel, sourceKeys, sourceNameKey } from '../na
 // in a list only while it holds that list's tag.
 import { CITES_MAX, closenessOf, closenessRank, CONTEXTS, datesOriginal, datingOriginal, isCiteKind, NEEDS, publicationKind, sourceKind, parseContexts, parseSightingTypes, SIGHTING_TYPES, STATUSES, storeChosen, STYLES, VIAS_MAX, type CiteKind, type Context, type Need, type SightingType, type Status } from '$lib/scripts'
 import { cleanIds, codePoints, encodedCharacter } from '$lib/ids'
-import { isDescription } from 'ids-input'
+import { idsAtLevel, isDescription } from 'ids-input'
 import { referenceComplete } from '$lib/readiness'
 import { statusOf } from '$lib/status'
 import { isPlannedBlock, isUnicodeBlock, PLANNED, sortUnicodeBlockSlices, statusUnicodeBlocks, type UnicodeBlockId, type UnicodeBlockSlice } from '$lib/unicode-blocks'
@@ -27,7 +27,7 @@ import { WHO, WHO_COLUMNS } from './people'
 import type { Tag } from '$lib/tags'
 import { BRANCH_MIN, fileRecord, KANGXI, parsePath, pathsOf, radicalEquivalent } from '$lib/radicals'
 import { groupMates } from '$lib/similar'
-import { partRowsOf, partsOf, structurePattern } from '$lib/structure'
+import { abstractPart, abstractStructureRows, isOperator, partRowsOf, partsOf, structurePattern } from '$lib/structure'
 import { codedRecord, recordCode } from '$lib/code'
 import type { RelationKind } from '$lib/related'
 import { PART_RUN_MAX, PART_SPELLINGS_MAX } from '$lib/ids-variants'
@@ -508,9 +508,9 @@ function wordTags(entry: TagInput, claims: readonly Claim[], sightings: Sighting
 }
 
 export { partsOf }
-// A record is found by the parts and the structures of each description it states (`p:`), read by key like a word and kept the same way.
+// A record is found by the parts, the structures, and the abstract structure (`p:s:`) of each description it states (`p:`), read by key like a word and kept the same way.
 function partTags(claims: readonly Claim[]) {
-  return [...new Set(claims.filter(claim => claim.kind === 'ids').flatMap(claim => partRowsOf(claim.value)))]
+  return [...new Set(claims.filter(claim => claim.kind === 'ids').flatMap(claim => [...partRowsOf(claim.value), ...abstractStructureRows(claim.value)]))]
 }
 
 // The year a list is read by: a record's first year as a number, which keeps no leading zero.
@@ -2442,8 +2442,20 @@ const isPart = (term: string) => [...term].length === 1 && !/[\p{Script=Latin}\p
 export const MATES_MAX = 2
 /** Expanded variant forms merged into a single-character search, at most (keeps D1 bind counts well under 100). */
 export const VARIANTS_MAX = 18
-// The part rows a part is found under: the ideograph its radical code point stands for, then the parts IWDS counts as one with it.
-const partRows = (part: string) => { const own = radicalEquivalent(part); return [...new Set([own, ...groupMates(own).slice(0, MATES_MAX).map(radicalEquivalent)])].map(spelling => `p:${spelling}`) }
+// The part rows a part is found under: its ideograph, its abstract structure form (`p:` and `p:s:`), and IWDS mates (capped at MATES_MAX + 1 rows to stay within D1's bind limit).
+const partRows = (part: string) => {
+  const own = radicalEquivalent(part)
+  const struct = abstractPart(own)
+  const rows = [`p:${own}`]
+  if (struct !== own) rows.push(`p:${struct}`)
+  rows.push(`p:s:${struct}`)
+  for (const mate of groupMates(own)) {
+    if (rows.length > MATES_MAX) break
+    const row = `p:${radicalEquivalent(mate)}`
+    if (!rows.includes(row)) rows.push(row)
+  }
+  return rows.slice(0, MATES_MAX + 1)
+}
 // The index rows a variant form is found under: encoded/PUA characters match as word or part; unencoded IDS match by structure key.
 function variantRows(variants: readonly string[] = []) {
   const rows: string[] = []
@@ -2546,7 +2558,16 @@ function listPlan({ filter, block, facet, excludeTags, creator, radical, decade,
   const { structures, words } = readQuery(query ?? '')
   // A whole description is found under its other spellings too, each one structure of its own.
   const others = alsoSearchIds(query ?? '', also).flatMap(ids => { const keys = structurePattern(ids); return keys?.length === 1 ? keys : [] })
-  const held = structures.flatMap(keys => keys.map(key => [...new Set([key, ...(keys.length === 1 ? others : [])])].map(row => `p:${row}`)))
+  const abstractOf = (key: string): string[] => {
+    if (isOperator(key)) return []
+    const struct = idsAtLevel(key, 'structure')
+    return struct ? [...(struct !== key ? [`p:${struct}`] : []), `p:s:${struct}`] : []
+  }
+  const extraIdsVariants = structures.length === 1 && !words.length && variants?.length ? variantRows(variants) : []
+  const held = structures.flatMap((keys, sIdx) => keys.map((key, kIdx) => {
+    const spellings = keys.length === 1 ? [key, ...others] : [key]
+    return [...new Set([...spellings.map(row => `p:${row}`), ...spellings.flatMap(abstractOf), ...(sIdx === 0 && kIdx === 0 && keys.length === 1 ? extraIdsVariants : [])])]
+  }))
   const baseKey = unicodeBlock ?? (base !== 'all' ? base : null)
   const keys = [...(own ? [own] : []), ...(maker ? [maker] : []), ...(filed ? [filed] : []), ...(period ? [period] : []), ...marks, ...(baseKey ? [baseKey] : [])]
   // A spelling that is one character, the one the parts make, is found wherever a record names it: as a

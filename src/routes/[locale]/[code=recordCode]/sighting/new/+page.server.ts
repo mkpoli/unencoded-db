@@ -63,7 +63,7 @@ export const actions: Actions = {
     }
     if (!sighting) return fail(404, { error: 'missing', values, fulfillChecked })
     notifyIndexNow(event, { entries: [id], ...(fulfillSourceId ? { sources: [fulfillSourceId] } : {}) })
-    archiveCited(event, [fields])
+    archiveCited(event, person.id, [fields])
     redirect(303, `/${event.params.locale}/${recordCode(id)}`)
   },
 }

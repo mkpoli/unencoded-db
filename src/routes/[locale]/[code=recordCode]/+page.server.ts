@@ -10,7 +10,6 @@ import { readNewTag } from '$lib/tags'
 import { encodingsOf, newClaim } from '$lib/claims'
 import { filedUnder, radicalPath } from '$lib/radicals'
 import { env, guardWrite, ipHash } from '$lib/server/guard'
-import { scheduleAtlasSync } from '$lib/server/atlas-evidence'
 import { notifyIndexNow } from '$lib/server/indexnow'
 import { writer } from '$lib/server/people'
 import { relatedRecords } from '$lib/server/related-records'
@@ -121,7 +120,6 @@ export const actions: Actions = {
     const person = await writer(event, DB)
     if (await putBackEntry(DB, id, { actor: person.id, ip: await ipHash(event) }) !== 'done') error(404)
     notifyIndexNow(event, { entries: [id] })
-    scheduleAtlasSync(event, [id])
     redirect(303, `/${event.params.locale}/${recordCode(id)}`)
   },
   edit: async (event) => {
@@ -149,7 +147,6 @@ export const actions: Actions = {
     const result = await editEntry(DB, id, rev, values, who, summary)
     if (!result.ok) return fail(result.code === 'conflict' ? 409 : 404, { error: result.code, values })
     notifyIndexNow(event, { entries: [id] })
-    scheduleAtlasSync(event, [id], { onlyIfChanged: true })
     redirect(303, `/${event.params.locale}/${recordCode(id)}`)
   },
 }

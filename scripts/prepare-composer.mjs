@@ -17,3 +17,9 @@ if (existsSync(variantBlocks)) {
   rmSync(staticVariants, { recursive: true, force: true })
   cpSync(variantBlocks, staticVariants, { recursive: true })
 }
+const variantIdsBlocks = join(modules, 'han-variants', 'data', 'ids')
+const staticVariantsIds = join(process.cwd(), 'static', 'variants-ids')
+if (existsSync(variantIdsBlocks)) {
+  rmSync(staticVariantsIds, { recursive: true, force: true })
+  cpSync(variantIdsBlocks, staticVariantsIds, { recursive: true })
+}
