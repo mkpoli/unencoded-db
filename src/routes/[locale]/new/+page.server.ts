@@ -7,7 +7,6 @@ import { ADD_SIGHTINGS_MAX } from '$lib/limits'
 import { citesEvidence, type Cite, type SightingFields, createEntry, readEntryFields, readSightingFields, validateBatchCites, validateCiteTargets } from '$lib/server/entries'
 import { chargeWrites, env, guardWrite, ipHash } from '$lib/server/guard'
 import { archiveCited } from '$lib/server/archive'
-import { scheduleAtlasSync } from '$lib/server/atlas-evidence'
 import { loadAtlasPrefill } from '$lib/server/atlas-prefill'
 import { notifyIndexNow } from '$lib/server/indexnow'
 import { writer } from '$lib/server/people'
@@ -104,8 +103,7 @@ export const actions: Actions = {
     if (fresh && !(await createTag(DB, tags, fresh, who, groups)).ok) return reject(400, 'tag')
     const id = await createEntry(DB, entry, drafts[0].fields, drafts[0].media, who, drafts.slice(1))
     notifyIndexNow(event, { entries: [id] })
-    scheduleAtlasSync(event, [id])
-    archiveCited(event, drafts.map(draft => draft.fields))
+    archiveCited(event, person.id, drafts.map(draft => draft.fields))
     redirect(303, `/${event.params.locale}/${recordCode(id)}`)
   },
 }

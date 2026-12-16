@@ -3,96 +3,81 @@ import { tokenPerson } from '$lib/server/agents'
 import { openTestDb } from '$lib/server/testdb'
 import { buildIssueTokenSql, parseIssueTokenArgs, validateExistingPerson } from '../../scripts/issue-agent-token'
 
-test('parseIssueTokenArgs parses member, moderator, and existing-person invocations and rejects invalid flags', () => {
-  expect(parseIssueTokenArgs(['--remote', '--name', '大肥魚', '--out', '/tmp/tok'])).toEqual({
-    where: '--remote',
-    name: '大肥魚',
-    person: null,
-    out: '/tmp/tok',
-    moderator: false,
-  })
-  expect(parseIssueTokenArgs(['--local', '--name', '大肥魚', '--out', '/tmp/tok', '--moderator'])).toEqual({
-    where: '--local',
-    name: '大肥魚',
-    person: null,
-    out: '/tmp/tok',
-    moderator: true,
+test('the CLI requires exactly one existing owner and rejects --name', () => {
+  expect(parseIssueTokenArgs(['--local', '--person', 'abc123', '--out', '/tmp/tok'])).toEqual({
+    where: '--local', person: 'abc123', out: '/tmp/tok', moderator: false,
   })
   expect(parseIssueTokenArgs(['--remote', '--person', 'abc123', '--out', '/tmp/tok', '--moderator'])).toEqual({
-    where: '--remote',
-    name: null,
-    person: 'abc123',
-    out: '/tmp/tok',
-    moderator: true,
+    where: '--remote', person: 'abc123', out: '/tmp/tok', moderator: true,
   })
 
   for (const bad of [
     [],
-    ['--local', '--remote', '--name', 'a', '--out', '/tmp/x'],
-    ['--local', '--name', 'a', '--person', 'p1', '--out', '/tmp/x'],
+    ['--local', '--remote', '--person', 'p1', '--out', '/tmp/x'],
+    ['--local', '--name', 'Bot', '--out', '/tmp/x'],
+    ['--local', '--name', 'Bot', '--person', 'p1', '--out', '/tmp/x'],
+    ['--local', '--person', 'p1', '--person', 'p2', '--out', '/tmp/x'],
     ['--local', '--out', '/tmp/x'],
-    ['--local', '--name', '   ', '--out', '/tmp/x'],
-    ['--local', '--name', 'a'.repeat(41), '--out', '/tmp/x'],
     ['--local', '--person', 'bad id!', '--out', '/tmp/x'],
-    ['--local', '--name', 'a', '--out', '/tmp/x', '--unknown'],
-    ['--local', '--name', 'a', '--out', '/tmp/x', '--moderator', '--moderator'],
-    ['--local', '--name', '--out', '/tmp/x'],
+    ['--local', '--person', 'p1', '--out', '/tmp/x', '--unknown'],
+    ['--local', '--person', 'p1', '--out', '/tmp/x', '--moderator', '--moderator'],
+    ['--local', '--person', '--out', '/tmp/x'],
   ]) {
     expect(() => parseIssueTokenArgs(bad)).toThrow()
   }
 })
 
-test('validateExistingPerson refuses missing, merged, banned, and anonymous browser rows', () => {
+const person = {
+  id: 'p1', name: "O'Neil", role: 'member', banned_at: null, merged_into: null, atlas_sub: 'sub1', agent: 0,
+}
+
+test('only active signed-in humans can own agent tokens', () => {
   expect(() => validateExistingPerson('p1', undefined)).toThrow('does not exist')
-  expect(() => validateExistingPerson('p1', { id: 'p1', name: 'Bot', role: 'member', banned_at: null, merged_into: 'p2', atlas_sub: null, agent: 1 })).toThrow('merged into p2')
-  expect(() => validateExistingPerson('p1', { id: 'p1', name: 'Bot', role: 'member', banned_at: '2026-11-01T00:00:00.000Z', merged_into: null, atlas_sub: null, agent: 1 })).toThrow('banned')
-  expect(() => validateExistingPerson('p1', { id: 'p1', name: 'Human', role: 'member', banned_at: null, merged_into: null, atlas_sub: null, agent: 0 })).toThrow('anonymous browser')
-  expect(validateExistingPerson('p1', { id: 'p1', name: 'Bot', role: 'member', banned_at: null, merged_into: null, atlas_sub: null, agent: 1 }).id).toBe('p1')
-  expect(validateExistingPerson('p2', { id: 'p2', name: 'Signed', role: 'member', banned_at: null, merged_into: null, atlas_sub: 'sub1', agent: 0 }).id).toBe('p2')
+  expect(() => validateExistingPerson('p1', { ...person, merged_into: 'p2' })).toThrow('merged into p2')
+  expect(() => validateExistingPerson('p1', { ...person, banned_at: '2026-11-01' })).toThrow('banned')
+  expect(() => validateExistingPerson('p1', { ...person, atlas_sub: null })).toThrow('anonymous browser')
+  expect(() => validateExistingPerson('p1', { ...person, atlas_sub: ' ' })).toThrow('anonymous browser')
+  expect(() => validateExistingPerson('p1', { ...person, agent: 1 })).toThrow('is an agent')
+  expect(() => validateExistingPerson('p1', { ...person, agent: 1, atlas_sub: null })).toThrow('is an agent')
+  expect(validateExistingPerson('p1', person)).toEqual(person)
 })
 
-test('buildIssueTokenSql provisions member and moderator tokens and promotes an existing person', async () => {
+function setup() {
   const { db, raw } = openTestDb()
   const at = new Date().toISOString()
+  raw.query('INSERT INTO people(id, name, atlas_sub, created_at) VALUES(?,?,?,?)').run(person.id, person.name, person.atlas_sub, at)
+  const owner = validateExistingPerson(person.id, person)
+  const issue = (token: string, moderator: boolean) => buildIssueTokenSql({ owner, client: crypto.randomUUID(), token, at, moderator })
+  return { db, raw, issue }
+}
 
-  const memberSql = buildIssueTokenSql({
-    person: 'mem001',
-    name: "O'Bot",
-    client: '11111111-1111-1111-1111-111111111111',
-    token: 'tok-member',
-    at,
-    moderator: false,
-    existingPerson: false,
-  })
-  raw.exec(memberSql)
-  const member = await tokenPerson(db, 'tok-member')
-  expect(member).toMatchObject({ id: 'mem001', name: "O'Bot", moderator: false, banned: false })
+test('token issuance and promotion preserve the human owner', async () => {
+  const { db, raw, issue } = setup()
+  raw.exec(issue('tok-member', false))
+  expect(await tokenPerson(db, 'tok-member')).toMatchObject({ id: person.id, name: person.name, moderator: false, banned: false })
+  raw.exec(issue('tok-promoted', true))
+  expect(await tokenPerson(db, 'tok-promoted')).toMatchObject({ id: person.id, name: person.name, moderator: true, banned: false })
+  expect(raw.query('SELECT COUNT(*) AS n FROM people').get()).toEqual({ n: 1 })
+})
 
-  const modSql = buildIssueTokenSql({
-    person: 'mod001',
-    name: '大肥魚',
-    client: '22222222-2222-2222-2222-222222222222',
-    token: 'tok-mod',
-    at,
-    moderator: true,
-    existingPerson: false,
-  })
-  raw.exec(modSql)
-  const mod = await tokenPerson(db, 'tok-mod')
-  expect(mod).toMatchObject({ id: 'mod001', name: '大肥魚', moderator: true, banned: false })
-
-  // Promoting an existing member via --person + --moderator keeps the same person id and grants moderator role.
-  const promoteSql = buildIssueTokenSql({
-    person: 'mem001',
-    name: "O'Bot",
-    client: '33333333-3333-3333-3333-333333333333',
-    token: 'tok-promoted',
-    at,
-    moderator: true,
-    existingPerson: true,
-  })
-  raw.exec(promoteSql)
-  const promoted = await tokenPerson(db, 'tok-promoted')
-  expect(promoted).toMatchObject({ id: 'mem001', name: "O'Bot", moderator: true, banned: false })
-  expect((raw.query('SELECT COUNT(*) AS n FROM people').get() as { n: number }).n).toBe(2)
+test('an owner change after lookup prevents token issuance and promotion', () => {
+  for (const change of [
+    "UPDATE people SET atlas_sub = 'different' WHERE id = 'p1'",
+    "UPDATE people SET atlas_sub = NULL WHERE id = 'p1'",
+    "UPDATE people SET banned_at = '2026-12-01' WHERE id = 'p1'",
+    "UPDATE people SET agent = 1 WHERE id = 'p1'",
+    "UPDATE people SET merged_into = 'p2' WHERE id = 'p1'",
+    "DELETE FROM people WHERE id = 'p1'",
+  ]) {
+    const { raw, issue } = setup()
+    const sql = issue('stale', true)
+    raw.exec("INSERT INTO people(id, name, created_at) VALUES ('p2', 'Other', '2026-12-01')")
+    raw.exec(change)
+    expect(() => {
+      for (const statement of sql.split(';')) if (statement.trim()) raw.query(statement).run()
+    }).toThrow('NOT NULL')
+    expect(raw.query('SELECT 1 FROM agent_tokens').get()).toBeNull()
+    expect(raw.query('SELECT 1 FROM agent_clients').get()).toBeNull()
+    expect(raw.query("SELECT 1 FROM people WHERE role = 'moderator'").get()).toBeNull()
+  }
 })

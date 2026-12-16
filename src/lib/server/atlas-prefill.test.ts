@@ -43,7 +43,6 @@ function mockClient(crops: Record<string, AtlasCropDetail>, listed: Record<strin
     origin: DEFAULT_ATLAS_ORIGIN,
     async listCheckedCrops(codePoint) { return listed[codePoint] ?? [] },
     async getCrop(cropId) { return crops[cropId] ?? null },
-    async fetchImage() { return null },
   }
 }
 
@@ -52,11 +51,12 @@ test('loadAtlasPrefill returns null when neither atlas_ids nor atlas_crop is giv
   expect(await loadAtlasPrefill(db, {}, {})).toBeNull()
 })
 
-test('loadAtlasPrefill maps crop citation, via, open-licence image, grapheme, and detects existing record', async () => {
-  const { db } = openTestDb()
+test('loadAtlasPrefill maps the crop and detects an existing record on a read-only database', async () => {
+  const { db, raw } = openTestDb()
   const human = await createPerson(db, null, 'Human')
   const existingId = await createEntry(db, entryOf([newClaim('ids', '⿰月兊')]), baseSighting, [], { actor: human.id, ip: null })
 
+  raw.exec('PRAGMA query_only = ON')
   const client = mockClient({
     '3dh00001': {
       id: '3dh00001',
@@ -122,7 +122,6 @@ test('loadAtlasPrefill falls back to query IDS when Glyph Atlas is unreachable',
     origin: DEFAULT_ATLAS_ORIGIN,
     async listCheckedCrops() { throw new Error('network down') },
     async getCrop() { throw new Error('network down') },
-    async fetchImage() { return null },
   }
   const prefill = await loadAtlasPrefill(db, { ATLAS_ORIGIN: DEFAULT_ATLAS_ORIGIN }, { ids: '⿰水金', crop: 'bad' }, broken)
   expect(prefill).toEqual({

@@ -298,8 +298,10 @@ describe('search', () => {
     await editEntry(db, inside, 1, described('⿱艹木'), who, null)
     expect((await list(db, { query: '⿰木木' }))!.tiles.map(tile => tile.id)).toEqual([exact])
     const variant = await createEntry(db, described('⿰𠀀󠄀木'), seen(), [], who)
-    await createEntry(db, described('⿰𠀀木'), seen(), [], who)
-    expect((await list(db, { query: '⿰𠀀󠄀木' }))!.tiles.map(tile => tile.id)).toEqual([variant])
+    const plain = await createEntry(db, described('⿰𠀀木'), seen(), [], who)
+    const otherVariant = await createEntry(db, described('⿰𠀀󠄁木'), seen(), [], who)
+    expect((await list(db, { query: '⿰𠀀󠄀木', order: 'old' }))!.tiles.map(tile => tile.id)).toEqual([variant, plain, otherVariant])
+    expect((await list(db, { query: '⿰𠀀木', order: 'old' }))!.tiles.map(tile => tile.id)).toEqual([variant, plain, otherVariant])
   })
 
   test('other spellings are searched with the description, and bad or excess ones are dropped', async () => {
@@ -350,6 +352,45 @@ describe('search', () => {
     expect((await list(db, { query: '亻 木' }))!.tiles.map(tile => tile.id)).toEqual([id])
     expect((await list(db, { query: 'KANGXI' }))!.tiles.map(tile => tile.id)).toEqual([id])
     expect((await list(db, { query: '亻 艹' }))!.tiles).toEqual([])
+  })
+
+  test('smart abstract-structure search matches wider↔stricter across whole, nested, open-slot, overlay, alternate, and part queries', async () => {
+    const bamboo = await createEntry(db, described('⿱𥫗允'), seen(), [], who)
+    const nested = await createEntry(db, described('⿰氵⿱𥫗允'), seen(), [], who)
+    const waterGrass = await createEntry(db, described('⿰氵⿱艹\uFE00木'), seen(), [], who)
+    const bmpTail = await createEntry(db, described('⿰𠦝一'), seen(), [], who)
+    const fullBamboo = await createEntry(db, described('⿱竹⿰竹竹'), seen(), [], who)
+    const overlay = await createEntry(db, described('⿻戸木'), seen(), [], who)
+    const altVariant = await createEntry(db, described('⿱艹\uFE00⿰日寺'), seen(), [], who)
+    const roofPerson = await createEntry(db, described('⿱𠆢土'), seen(), [], who)
+    // Whole and nested abstract structures (wider → stricter)
+    expect((await list(db, { query: '⿱竹允', order: 'old' }))!.tiles.map(tile => tile.id)).toEqual([bamboo, nested])
+    expect((await list(db, { query: 'UD竹允', order: 'old' }))!.tiles.map(tile => tile.id)).toEqual([bamboo, nested])
+    expect((await list(db, { query: '⿰水⿱艸木' }))!.tiles.map(tile => tile.id)).toEqual([waterGrass])
+    // Partial / open-slot structures (wider → stricter and stricter → wider)
+    expect((await list(db, { query: '⿱竹？', order: 'old' }))!.tiles.map(tile => tile.id)).toEqual([bamboo, nested, fullBamboo])
+    expect((await list(db, { query: '⿱𥫗？', order: 'old' }))!.tiles.map(tile => tile.id)).toEqual([bamboo, nested, fullBamboo])
+    expect((await list(db, { query: '⿰水⿱？木' }))!.tiles.map(tile => tile.id)).toEqual([waterGrass])
+    // BMP-tail, overlay commutativity, and alternate spellings
+    expect((await list(db, { query: '⿰龺一' }))!.tiles.map(tile => tile.id)).toEqual([bmpTail])
+    expect((await list(db, { query: '⿻木戶' }))!.tiles.map(tile => tile.id)).toEqual([overlay])
+    expect((await list(db, { query: '⿱艹時', also: ['⿱艹⿰日寺'] }))!.tiles.map(tile => tile.id)).toEqual([altVariant])
+    // Single-part and multi-part searches (wider ↔ stricter ↔ sibling)
+    expect((await list(db, { query: '竹', order: 'old' }))!.tiles.map(tile => tile.id)).toEqual([bamboo, nested, fullBamboo])
+    expect((await list(db, { query: '𥫗', order: 'old' }))!.tiles.map(tile => tile.id)).toEqual([bamboo, nested, fullBamboo])
+    expect((await list(db, { query: '水 木' }))!.tiles.map(tile => tile.id)).toEqual([waterGrass])
+    expect((await list(db, { query: '亻' }))!.tiles.map(tile => tile.id)).toEqual([roofPerson])
+    expect((await searchTotal(db, { query: '⿱竹允' }))?.n).toBe(2)
+  })
+
+  test('abstract-structure search does not double-count exact matches against the searchTotal cap', async () => {
+    const n = 900
+    raw.prepare(`WITH RECURSIVE seq(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM seq WHERE x < ?)
+      INSERT INTO entries(id, ids, created_by, created_at, updated_at) SELECT x, '⿰木木', ?, '2026', '2026' FROM seq`).run(n, who.actor)
+    raw.exec("INSERT INTO entry_tags(tag, entry_id) SELECT 'all', id FROM entries")
+    raw.exec("INSERT INTO entry_tags(tag, entry_id) SELECT 'p:⿰木木', id FROM entries")
+    raw.prepare("INSERT OR REPLACE INTO tag_counts(tag, n) VALUES ('all', ?)").run(n)
+    expect(await searchTotal(db, { query: '⿰木木' })).toEqual({ n, floor: false, pool: n })
   })
 
   test('rare and absent terms scan bounded candidate ranges and continue without skipping', async () => {
@@ -2389,7 +2430,7 @@ test('parts typed with no structure find the records that spell them another way
   // A character is found written out in the strokes it is drawn from, which the browser names as another spelling.
   const strokes = await createEntry(db, described('⿲㇇丨𰛅'), seen(), [], who)
   expect(alsoSearchParts('水', ['㇇𰛅'])).toEqual(['㇇𰛅'])
-  expect(await found({ query: '水', also: ['㇇𰛅'] })).toEqual([strokes])
+  expect(await found({ query: '水', also: ['㇇𰛅'] })).toEqual([inside, strokes])
   expect(await found({ query: '㇇' })).toEqual([strokes])
   // The widest search stays under the number of values one statement may bind.
   const widest = { filter: 'variant', facet: 't:hakka', radical: '口', decade: '1930', within: ['unicode', 'zitools', 'yedict', 'glyphwiki', 'mj'], without: ['unicode', 'zitools', 'yedict', 'glyphwiki', 'mj'], query: '㔾七丸儿兔', also: ['兹冃冊凷刀', '叉友另囘堇', '夂奂尒彐擧'] }

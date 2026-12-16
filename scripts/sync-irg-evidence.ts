@@ -1,8 +1,8 @@
 // Backfills bibliographic evidence citations from IRG Working Set ORT pages (hc.jsecs.org) onto
 // local or remote RCC records with Extension G/H/J Unicode encodings or `irg-ws` serial claims.
 //
-//   bun scripts/sync-irg-evidence.ts --local [--entry <id>] [--after <id>] [--limit <n>] [--per-entry <n>] [--delay-ms <ms>] [--dry-run]
-//   IRG_SYNC_TOKEN=<secret> bun scripts/sync-irg-evidence.ts --remote https://rare.glyphatlas.org [--entry <id>] [--after <id>] [--limit <n>] [--batch <n>] [--per-entry <n>] [--dry-run]
+//   bun scripts/sync-irg-evidence.ts --local --commander <person> --agent <harness> --model <model> [--entry <id>] [--after <id>] [--limit <n>] [--per-entry <n>] [--delay-ms <ms>] [--dry-run]
+//   MCP_TOKEN=<token> bun scripts/sync-irg-evidence.ts --remote https://rare.glyphatlas.org --agent <harness> --model <model> [--entry <id>] [--after <id>] [--limit <n>] [--batch <n>] [--per-entry <n>] [--dry-run]
 //
 // Cites original works with ORT in `vias` and links evidence scans in `note`; never mirrors scans.
 import { existsSync, readFileSync } from 'node:fs'
@@ -16,8 +16,9 @@ function usage(message?: string): never {
   if (message) console.error(`Error: ${message}\n`)
   console.error([
     'Usage:',
-    '  bun scripts/sync-irg-evidence.ts --local [--entry <id>] [--after <id>] [--limit <n>] [--per-entry <n>] [--delay-ms <ms>] [--dry-run]',
-    '  IRG_SYNC_TOKEN=<secret> bun scripts/sync-irg-evidence.ts --remote <origin> [--entry <id>] [--after <id>] [--limit <n>] [--batch <n>] [--per-entry <n>] [--delay-ms <ms>] [--dry-run]',
+    '  bun scripts/sync-irg-evidence.ts --local --commander <person> --agent <harness> --model <model> [--entry <id>] [--after <id>] [--limit <n>] [--per-entry <n>] [--delay-ms <ms>] [--dry-run]',
+    '  MCP_TOKEN=<token> bun scripts/sync-irg-evidence.ts --remote <origin> --agent <harness> --model <model> [--entry <id>] [--after <id>] [--limit <n>] [--batch <n>] [--per-entry <n>] [--delay-ms <ms>] [--dry-run]',
+    '  --dry-run omits --commander, --agent and --model. Remote commands require a moderator token.',
   ].join('\n'))
   process.exit(1)
 }
@@ -46,7 +47,10 @@ let afterId = 0
 let totalLimit = 200
 let batchSize = 20
 let maxPerEntry = IRG_ORT_SIGHTINGS_MAX
-const token = process.env.IRG_SYNC_TOKEN
+const token = process.env.MCP_TOKEN
+let commander = ''
+let harness = ''
+let model = ''
 let dryRun = false
 let delayMs = 250
 
@@ -54,6 +58,9 @@ for (let i = 0; i < args.length; i++) {
   const flag = args[i]
   if (flag === '--local') { mode = 'local'; continue }
   if (flag === '--remote') { mode = 'remote'; remoteOrigin = args[++i] ?? ''; continue }
+  if (flag === '--commander') { commander = args[++i]?.trim() ?? ''; continue }
+  if (flag === '--agent') { harness = args[++i]?.trim() ?? ''; continue }
+  if (flag === '--model') { model = args[++i]?.trim() ?? ''; continue }
   if (flag === '--entry') { entryId = positiveInt(args[++i], '--entry'); continue }
   if (flag === '--after') { afterId = nonNegativeInt(args[++i], '--after'); continue }
   if (flag === '--limit') { totalLimit = positiveInt(args[++i], '--limit'); continue }
@@ -65,14 +72,17 @@ for (let i = 0; i < args.length; i++) {
 }
 
 if (!mode) usage('--local or --remote is required')
+if (!dryRun && (!harness || !model)) usage('Writes require --agent and --model')
+if (mode === 'local' && !dryRun && !commander) usage('Local writes require --commander')
 if (mode === 'remote') {
+  if (commander) usage('Remote imports use the person identified by MCP_TOKEN')
   let parsed: URL
   try { parsed = new URL(remoteOrigin) } catch { usage('--remote requires an https origin URL') }
   const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname)
   if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && loopback)) {
     usage('--remote requires https:// (http:// is allowed only for loopback hosts)')
   }
-  if (!token) usage('--remote requires IRG_SYNC_TOKEN')
+  if (!token) usage('--remote requires a moderator MCP_TOKEN')
 }
 
 const unihanDir = join(import.meta.dir, '../static/unihan')
@@ -121,7 +131,7 @@ if (mode === 'local') {
       const limit = Math.min(batchSize, target - totalScanned)
       const batch = await syncOrtBatch(
         { DB: proxy.env.DB, unihanSourcesFor: localUnihanSources },
-        { entryId, afterId: cursor, limit, maxPerEntry, delayMs, dryRun },
+        { entryId, afterId: cursor, limit, maxPerEntry, delayMs, ...(dryRun ? { dryRun: true as const } : { author: { person: commander, harness, model } }) },
       )
       logBatch(batch)
       totalScanned += batch.scanned
@@ -136,7 +146,7 @@ if (mode === 'local') {
     await proxy.dispose()
   }
 } else {
-  const endpoint = new URL('/api/sync/irg', remoteOrigin).href
+  const endpoint = new URL('/mcp', remoteOrigin).href
   const target = entryId !== undefined ? 1 : totalLimit
   while (totalScanned < target) {
     const limit = Math.min(batchSize, target - totalScanned)
@@ -148,14 +158,29 @@ if (mode === 'local') {
           authorization: `Bearer ${token}`,
           'content-type': 'application/json',
         },
-        body: JSON.stringify({ entryId, afterId: cursor, limit, maxPerEntry, dryRun }),
+        redirect: 'error',
+        body: JSON.stringify({
+          jsonrpc: '2.0', id: cursor, method: 'tools/call',
+          params: {
+            name: 'import_irg_evidence',
+            arguments: {
+              entry_id: entryId, after_id: entryId === undefined ? cursor : undefined,
+              limit, max_per_entry: maxPerEntry, dry_run: dryRun,
+              agent: dryRun ? undefined : { harness, model },
+            },
+          },
+        }),
         signal: AbortSignal.timeout(120_000),
       })
       if (!response.ok) {
         const body = await response.text().catch(() => '')
         throw new Error(`Sync endpoint returned ${response.status}: ${body.slice(0, 500)}`)
       }
-      batch = await response.json() as OrtBatchResult
+      const reply = await response.json() as { error?: { message: string }; result?: { content: { text: string }[]; isError?: boolean } }
+      if (!reply.result) throw new Error(reply.error?.message ?? 'Missing import result')
+      const text = reply.result.content[0].text
+      if (reply.result.isError) throw new Error(text)
+      batch = JSON.parse(text) as OrtBatchResult
     } catch (err) {
       if (entryId === undefined) console.error(`Interrupted before batch; resume with: --after ${cursor}`)
       throw err
