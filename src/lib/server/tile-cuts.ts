@@ -27,7 +27,10 @@ export const tileCutsStatement = (db: D1Database, ids: readonly number[]) =>
   db.prepare(`SELECT s.entry_id, s.id AS sighting_id, x.position, x.image_key, x.image_w, x.image_h, x.thumb_key, x.box
     FROM json_each(?) j
     JOIN sightings s ON s.id IN (
-      SELECT id FROM sightings WHERE entry_id = j.value AND hidden_at IS NULL ORDER BY id LIMIT ${TILE_CUTS_MAX}
+      SELECT id FROM sightings
+      WHERE entry_id = j.value AND hidden_at IS NULL
+        AND EXISTS (SELECT 1 FROM sighting_media m WHERE m.sighting_id = sightings.id AND m.position = 0)
+      ORDER BY id LIMIT ${TILE_CUTS_MAX}
     )
     JOIN sighting_media x ON x.sighting_id = s.id AND x.position = 0`)
     .bind(JSON.stringify(ids))

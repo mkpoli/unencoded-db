@@ -413,16 +413,18 @@ export function readClaims(form: FormData, tags: readonly Pick<Tag, 'name' | 'la
   }
   const primary = next.get('ids')![0]?.value ?? null
 
-  // Roles and functions belong to one sequence: a changed first description takes them away unless the form names it.
+  // Roles, functions, and sub-scripts belong to one sequence: a changed first description takes them away unless the form names it.
   if (form.has('composition')) {
     const parsed = parseComposition(form.get('composition'))
     const analysis = parsed && primary && parsed.ids === primary ? analyze(primary, parsed) : null
     const parts = analysis?.parts.map(part => part.part) ?? []
     const roles = analysis?.parts.map(part => part.role) ?? []
     const functions = analysis?.parts.map(part => part.func) ?? []
+    const scripts = analysis?.parts.map(part => part.script ?? '') ?? []
     const hasFunctions = functions.some(Boolean)
-    next.set('composition', analysis && parsed && (roles.some(Boolean) || hasFunctions || parsed.formation)
-      ? [made('composition', primary!, { parts, roles, ...(hasFunctions ? { functions } : {}), formation: parsed.formation })]
+    const hasScripts = scripts.some(Boolean)
+    next.set('composition', analysis && parsed && (roles.some(Boolean) || hasFunctions || hasScripts || parsed.formation)
+      ? [made('composition', primary!, { parts, roles, ...(hasFunctions ? { functions } : {}), ...(hasScripts ? { scripts } : {}), formation: parsed.formation })]
       : [])
   } else if (next.get('composition')![0]?.value !== primary) next.set('composition', [])
 

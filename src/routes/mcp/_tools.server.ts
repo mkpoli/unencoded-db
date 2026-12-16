@@ -7,7 +7,7 @@ import { readDates, sightingDates } from '$lib/server/date-readings'
 import { isHttpError, type RequestEvent } from '@sveltejs/kit'
 import { idsLevels, isDescription } from 'ids-input'
 import { creatorKey, newClaimKey, primaryIdsOf, type Claim, type ClaimKind } from '$lib/claims'
-import { composeValue, FORMATIONS, FORMATION_MAX, FUNCTION_MAX, PART_MAX, PARTS_MAX, ROLES, ROLE_MAX } from '$lib/composition'
+import { composeValue, FORMATIONS, FORMATION_MAX, FUNCTION_MAX, HYBRID_TAG, PART_MAX, PARTS_MAX, ROLES, ROLE_MAX, SCRIPT_MAX } from '$lib/composition'
 import { parseRecordCode, recordCode } from '$lib/code'
 import { DOCULECTS } from '$lib/doculects'
 import { cleanTag, COLLECTIONS, DEFAULT_SCRIPT_TAG, TAG_IMPLIES_MAX, TAG_LENGTH_MAX, TAG_TYPES, type Tag } from '$lib/tags'
@@ -21,7 +21,8 @@ import { CITE_KINDS, CITES_MAX, CLOSENESS, CONTEXTS, datingOriginal, parseContex
 import { candidates } from '$lib/server/candidates'
 import { addComment, cleanComment, commentsOf, setCommentHidden } from '$lib/server/comments'
 import { createTag, implyTag, moveTag, renameTag, tagList, taxonomy, unimplyTag } from '$lib/server/tags'
-import { addSighting, CITATION_FIELDS, citesEvidence, CiteValidationError, createEntry, editEntry, editSighting, editSource, ENTRY_HISTORY_PAGE, getEntry, getEntryRow, getSighting, getVisibleSource, heldPictures, history, linkedSightings, linkSightings, list, mediaVisible, mergeEntry, mergedInto, namedVias, openReports, preserveHiddenCites, putBackEntry, putBackSighting, rawCitesOfSighting, readBoxes, readCitationFields, readEntryFields, readSightingFields, redactRevision, removeEntry, removeSighting, resolveReport, restoreSighting, sameIds, SEARCH_LENGTH_MAX, SEARCH_TERMS_MAX, setHidden, SHARED_SYNC_MAX, SIGHTING_FIELDS, SightingLimitError, SIGHTINGS_MAX, syncLinkedSightings, unmergeEntry, validateBatchCites, validateCiteTargets, viaKey, viaRows, type Cite, type SightingFields, type StoredImage, type ViaPicture } from '$lib/server/entries'
+import { exactTagMatches, extractHashTags } from '$lib/tag-search'
+import { addSighting, CITATION_FIELDS, citesEvidence, CiteValidationError, createEntry, editEntry, editSighting, editSource, ENTRY_HISTORY_PAGE, getEntry, getEntryRow, getSighting, getVisibleSource, heldPictures, history, linkedSightings, linkSightings, list, mediaVisible, mergeEntry, mergedInto, namedVias, openReports, preserveHiddenCites, putBackEntry, putBackSighting, rawCitesOfSighting, readBoxes, readCitationFields, readEntryFields, readSightingFields, redactRevision, removeEntry, removeSighting, resolveReport, restoreSighting, sameIds, SEARCH_LENGTH_MAX, SEARCH_TEXT_TERMS_MAX, setHidden, SHARED_SYNC_MAX, SIGHTING_FIELDS, SightingLimitError, SIGHTINGS_MAX, syncLinkedSightings, unmergeEntry, validateBatchCites, validateCiteTargets, viaKey, viaRows, type Cite, type SightingFields, type StoredImage, type ViaPicture } from '$lib/server/entries'
 import { chargeWrites, env, guardWrite, ipHash } from '$lib/server/guard'
 import { archiveCited } from '$lib/server/archive'
 import { citedBy, notifyIndexNow } from '$lib/server/indexnow'
@@ -466,28 +467,33 @@ function entryForm(input: Json, tags: readonly string[], cite: (value: unknown) 
       const parts: string[] = []
       const roles: string[] = []
       const functions: string[] = []
+      const scripts: string[] = []
       for (const entry of rawParts) {
         if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw new Refusal('Each item in composition.parts must be an object with `part`.')
         const row = entry as Json
         if (typeof row.part !== 'string') throw new Refusal('Each item in composition.parts must have a string `part`.')
         if (row.role !== undefined && typeof row.role !== 'string') throw new Refusal('composition.parts[].role must be a string.')
         if (row.function !== undefined && typeof row.function !== 'string') throw new Refusal('composition.parts[].function must be a string.')
+        if (row.script !== undefined && typeof row.script !== 'string') throw new Refusal('composition.parts[].script must be a string.')
         const part = row.part.normalize('NFC').trim()
         const role = (row.role ?? '').normalize('NFC').trim()
         const fn = (row.function ?? '').normalize('NFC').trim()
+        const script = (row.script ?? '').normalize('NFC').trim()
         if (!part || [...part].length > PART_MAX) throw new Refusal(`Each part in composition.parts is 1 to ${PART_MAX} characters.`)
         if ([...role].length > ROLE_MAX) throw new Refusal(`composition.parts[].role is at most ${ROLE_MAX} characters.`)
         if ([...fn].length > FUNCTION_MAX) throw new Refusal(`composition.parts[].function is at most ${FUNCTION_MAX} characters.`)
+        if ([...script].length > SCRIPT_MAX) throw new Refusal(`composition.parts[].script is at most ${SCRIPT_MAX} characters.`)
         parts.push(part)
         roles.push(role)
         functions.push(fn)
+        scripts.push(script)
       }
-      const hasAnalysis = roles.some(Boolean) || functions.some(Boolean) || Boolean(rawFormation)
-      if (!hasAnalysis) throw new Refusal('composition needs a formation or at least one part with a role or function; pass null to clear it.')
+      const hasAnalysis = roles.some(Boolean) || functions.some(Boolean) || scripts.some(Boolean) || Boolean(rawFormation)
+      if (!hasAnalysis) throw new Refusal('composition needs a formation or at least one part with a role, function, or script; pass null to clear it.')
       if (!primary) throw new Refusal('composition requires ids on the record.')
       // When `parts` is omitted (formation-only override), omit `parts` from JSON so `analyze` keeps the parsed IDS parts.
       const serialized = hasParts
-        ? composeValue(primary, parts, roles, rawFormation || null, functions)
+        ? composeValue(primary, parts, roles, rawFormation || null, functions, scripts)
         : JSON.stringify({ ids: primary, roles: [], formation: rawFormation || null })
       form.set('composition', serialized)
     }
@@ -1325,8 +1331,13 @@ const SEARCH_PAGE_MAX = 50
 
 async function searchRecords(event: RequestEvent, input: Json) {
   const limit = Number.isInteger(input.limit) ? Math.min(Math.max(input.limit as number, 1), SEARCH_PAGE_MAX) : SEARCH_PAGE
-  const page = await list(env(event).DB, { query: text(input.query).trim(), after: text(input.after) || null, limit })
-  if (!page) throw new Refusal(`Search for up to ${SEARCH_TERMS_MAX} words, characters or structures such as ⿰氵？, in at most ${SEARCH_LENGTH_MAX} characters.`)
+  const rawQuery = text(input.query).trim()
+  const db = env(event).DB
+  const tags = rawQuery ? await tagList(db) : []
+  const { tags: hashTags, rest: searchQuery } = rawQuery ? extractHashTags(rawQuery, tags) : { tags: [] as string[], rest: '' }
+  const matchedTags = searchQuery ? exactTagMatches(searchQuery, tags) : []
+  const page = await list(db, { query: searchQuery, hashTags, matchedTags, after: text(input.after) || null, limit })
+  if (!page) throw new Refusal(`Search for up to ${SEARCH_TEXT_TERMS_MAX} terms or structures such as ⿰氵？, in at most ${SEARCH_LENGTH_MAX} characters.`)
   return {
     records: page.tiles.map(tile => ({ ...shown(event, tile.id), ids: tile.ids, status: tile.status, sightings: tile.sightings, first_year: tile.firstYear, registered_in: tile.marks })),
     next: page.next,
@@ -1543,7 +1554,7 @@ function recordFields(evidence: Json, key?: Json) {
     ids: { type: 'array', minItems: 1, items: { type: 'string' }, description: 'Ideographic description sequences of the form as the picture shows it. The first one draws the glyph; the others are further ways to describe the same form. Leave it out when the form cannot be described: the record then shows its picture.' },
     composition: {
       type: 'object',
-      description: 'Structural analysis of the first IDS: component roles, optional reusable function labels (作用), and optional formation override. Pass null to clear; omit to keep unchanged.',
+      description: 'Structural analysis of the first IDS: component roles, optional reusable function labels (作用), optional sub-script tags, and optional formation override. Pass null to clear; omit to keep unchanged.',
       properties: {
         formation: { type: 'string', description: `Optional formation override (${FORMATIONS.join(', ')}, or custom text). Leave out to derive from part roles.` },
         parts: {
@@ -1554,6 +1565,7 @@ function recordFields(evidence: Json, key?: Json) {
               part: { type: 'string', description: 'Component character or IDS sub-expression.' },
               role: { type: 'string', description: `Role of the part: ${ROLES.join(', ')}, or custom text.` },
               function: { type: 'string', description: 'Optional reusable function label describing why this component is used (e.g. 度量衡「倍」字省略, 提示白讀或訓讀（福州方言字）, 表示民族名).' },
+              script: { type: 'string', description: `Optional sub-script tag for a component written in another script or symbol system (e.g. 蘇州碼子, kana, bopomofo). Automatically files the record under that script and ${HYBRID_TAG}.` },
             },
           },
         },
@@ -1611,7 +1623,7 @@ const TOOLS: Tool[] = [
   },
   {
     name: 'search_records', title: 'Search records', annotations: READS, run: searchRecords,
-    description: 'Records found by a description sequence or a structure they hold (⿰氵？, or ⿲ alone), an encoded character, or words from their readings, meanings, tags and sources. Without a query, every record, those with the most evidence first. first_year numbers years as ISO 8601 does: 168 BCE is -167.',
+    description: 'Records found by a description sequence or a structure they hold (⿰氵？, or ⿲ alone), an encoded character, or full-text search across descriptions, readings, meanings, tags, sources, notes, quotes and comments. Without a query, every record, those with the most evidence first. first_year numbers years as ISO 8601 does: 168 BCE is -167.',
     inputSchema: { type: 'object', properties: {
       query: { type: 'string' },
       limit: { type: 'integer', minimum: 1, maximum: SEARCH_PAGE_MAX, default: SEARCH_PAGE },

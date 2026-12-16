@@ -222,12 +222,12 @@
     }
   })
   const reloaded = () => (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)?.type === 'reload'
-  export const snapshot: Snapshot<{ tiles: Shown['tiles']; next: string | null; partial: boolean; total: Shown['total']; scanned: number; y: number } | null> = {
-    capture: () => loaded?.for === data ? { tiles: loaded.tiles, next: loaded.next, partial: loaded.partial, total: loaded.total, scanned: loaded.scanned, y: scrollY } : null,
+  export const snapshot: Snapshot<{ tiles: Shown['tiles']; cuts?: Shown['cuts']; next: string | null; partial: boolean; total: Shown['total']; scanned: number; y: number } | null> = {
+    capture: () => loaded?.for === data ? { tiles: loaded.tiles, cuts: loaded.cuts, next: loaded.next, partial: loaded.partial, total: loaded.total, scanned: loaded.scanned, y: scrollY } : null,
     restore: value => {
       if (!value || (arrival === 'enter' && reloaded())) return
-      const { y, ...pages } = value
-      loaded = { ...pages, total: pages.total ?? null, scanned: pages.scanned ?? 0, glyphs: data.glyphs ?? {}, cuts: data.cuts ?? {}, for: data }
+      const { y, cuts, ...pages } = value
+      loaded = { ...pages, total: pages.total ?? null, scanned: pages.scanned ?? 0, glyphs: data.glyphs ?? {}, cuts: cuts ?? data.cuts ?? {}, for: data }
       tick().then(() => {
         scrollTo(scrollX, y)
         requestAnimationFrame(() => scrollTo(scrollX, y))
@@ -364,6 +364,11 @@
   function searchFor(text: string) {
     query = text
     void applyFilters({ noScroll: true, keepFocus: true })
+  }
+  function pickTag(name: string) {
+    query = ''
+    tag = name
+    void applyFilters({ noScroll: true, keepFocus: true }, { query: '', also: [], tag: name, collection: null })
   }
   // The tools a description is typed with open under the box. They are fetched when first opened, and what
   // is taken from them goes where the caret is in the box.
@@ -553,7 +558,7 @@
   <div id="search-tools" hidden={!tooling}>
     {#if tooling}{#if tools}<tools.Tools messages={tools.messages} locale={locale()} onpick={put} />{:else}<p class="muted">{t('field.idsLoading')}</p>{/if}{/if}
   </div>
-  {#if mounted && query.trim() !== data.query && !filtering}<SearchSuggestions {query} onsearch={searchFor} />{/if}
+  {#if mounted && query.trim() !== data.query && !filtering}<SearchSuggestions {query} tags={data.tags} onsearch={searchFor} ontag={pickTag} />{/if}
   </search>
   <div class="filter-foot">
     <p class="hint" id="search-hint">{t('browse.idsHint')}</p>

@@ -41,7 +41,7 @@
   import ArchiveLinks from '$lib/components/ArchiveLinks.svelte'
   import type { Fill } from '$lib/encoded'
   import { compositionOf, documentsOf, encodingsOf, idsForms, primaryLayoutOf, supportedBy, valuesOf } from '$lib/claims'
-  import { analyze, partKey, partRoleTones, validPartKey } from '$lib/composition'
+  import { analyze, HYBRID_TAG, partKey, partRoleTones, validPartKey } from '$lib/composition'
   import { formationLabel, roleLabel, roleTone } from '$lib/composition-labels'
   import { codePage, marksOf, registryLabel } from '$lib/registries'
   import { documentUrl, formatDocumentPage } from '$lib/unicode-docs'
@@ -218,8 +218,20 @@
   const unicode = $derived(encodings.find(encoding => encoding.charset === 'unicode'))
   const subject = $derived(entry.ids || (unicode && encodedCharacter(unicode.code)))
   const tagsByName = $derived(tagLookup(data.tags))
-  const labels = $derived(tagLabels(localized(data.tags, locale())))
-  const closure = $derived(implicationClosure(valuesOf(claims, 'tag'), data.tags))
+  const localizedTags = $derived(localized(data.tags, locale()))
+  const labels = $derived(tagLabels(localizedTags))
+  const scriptOptions = $derived(localizedTags.filter(tag => tag.type === 'script' && tag.name !== 'han').map(tag => ({ name: tag.name, label: tag.label })))
+  const compositionImplied = $derived.by(() => {
+    const parts = analysis?.parts.filter(part => part.script) ?? []
+    if (!parts.length) return []
+    const out: { name: string; via: string }[] = []
+    for (const part of parts) {
+      out.push({ name: part.script!, via: part.part })
+      out.push({ name: HYBRID_TAG, via: part.script! })
+    }
+    return out
+  })
+  const closure = $derived(implicationClosure(valuesOf(claims, 'tag'), data.tags, compositionImplied))
   const directTags = $derived([...closure.direct].sort((a, b) => TAG_TYPES.indexOf(tagsByName.get(a)?.type ?? 'general') - TAG_TYPES.indexOf(tagsByName.get(b)?.type ?? 'general')))
   const scriptLabels = $derived(directTags.filter(value => tagsByName.get(value)?.type === 'script').map(value => labels.get(value) ?? value))
   const seoTitle = $derived(subject ? `${snippet(subject, 36)} · ${recordLabel}` : recordLabel)
@@ -421,7 +433,7 @@
       </div>
     {/if}
     {#if analysis?.tagged}
-      <p class="formation"><span class="label">{t('field.formation')}</span><span class="method">{formationLabel(at, analysis.formation)}</span>{#each analysis.parts.filter(part => part.role || part.func) as part, index (index)}{@const key = partKey(part.part)}{@const tone = roleTone(part.role)}{#if validPartKey(key)}<a class="part part-link" data-role={tone ?? undefined} href={href(`/part/${encodeURIComponent(key)}`)}><span class="part-glyph">{part.part}</span>{#if part.role}<span class="part-role">· {roleLabel(at, part.role)}</span>{/if}{#if part.func}<span class="part-func">{part.func}</span>{/if}</a>{:else}<span class="part" data-role={tone ?? undefined}><span class="part-glyph">{part.part}</span>{#if part.role}<span class="part-role">· {roleLabel(at, part.role)}</span>{/if}{#if part.func}<span class="part-func">{part.func}</span>{/if}</span>{/if}{/each}{#if roleColors}<Switch size="sm" class="color-toggle" checked={colorParts} onchange={value => colorParts = value}><span class="color-swatch" aria-hidden="true"></span><span>{t('entry.colorRoles')}</span></Switch>{/if}<EditLink field="composition" name={t('field.formation')} /></p>
+      <p class="formation"><span class="label">{t('field.formation')}</span><span class="method">{formationLabel(at, analysis.formation)}</span>{#each analysis.parts.filter(part => part.role || part.func || part.script) as part, index (index)}{@const key = partKey(part.part)}{@const tone = roleTone(part.role)}{#if validPartKey(key)}<a class="part part-link" data-role={tone ?? undefined} href={href(`/part/${encodeURIComponent(key)}`)}><span class="part-glyph">{part.part}</span>{#if part.role}<span class="part-role">· {roleLabel(at, part.role)}</span>{/if}{#if part.func}<span class="part-func">{part.func}</span>{/if}{#if part.script}<span class="part-script">{labels.get(part.script) ?? part.script}</span>{/if}</a>{:else}<span class="part" data-role={tone ?? undefined}><span class="part-glyph">{part.part}</span>{#if part.role}<span class="part-role">· {roleLabel(at, part.role)}</span>{/if}{#if part.func}<span class="part-func">{part.func}</span>{/if}{#if part.script}<span class="part-script">{labels.get(part.script) ?? part.script}</span>{/if}</span>{/if}{/each}{#if roleColors}<Switch size="sm" class="color-toggle" checked={colorParts} onchange={value => colorParts = value}><span class="color-swatch" aria-hidden="true"></span><span>{t('entry.colorRoles')}</span></Switch>{/if}<EditLink field="composition" name={t('field.formation')} /></p>
     {:else if analysis}
       <p class="formation"><span class="label">{t('field.formation')}</span><EditLink field="composition" name={t('entry.addFormation')} add /></p>
     {/if}
@@ -497,7 +509,7 @@
       {#key `${entry.id}:${entry.rev}:${editing}`}
         <CharacterFields bind:this={fields} anchor="edit-ids" exclude={entry.id} encoded={editValues.claims.some(c => c.kind === 'encoding' || (c.kind === 'relation' && c.data?.relationship === 'homograph'))} values={editIds} layout={primaryLayoutOf(editValues.claims)} glyph={editValues.glyph} bind:primary onfill={facts => filled = facts}>
           <div class="sheet">
-            <CompositionField anchor="edit-composition" ids={primary} value={editComposition} />
+            <CompositionField anchor="edit-composition" ids={primary} value={editComposition} scripts={scriptOptions} />
             <IdentityFields anchor="edit-identity" claims={editValues.claims} radical={editValues.radical} strokes={editValues.strokes} fill={filled} ids={primary} />
           </div>
         </CharacterFields>
@@ -655,6 +667,7 @@
   .part-link:hover, .part-link:focus-visible { border-color:var(--role-ink, var(--accent)); color:var(--role-ink, var(--accent)); box-shadow:inset 0 0 0 1px var(--role-ink, var(--accent)) }
   .part-glyph { color:var(--role-ink, var(--ink)); font-weight:600 }
   .part-func { padding:0 6px; border-radius:999px; background:var(--surface); color:var(--role-ink, var(--accent)); font-size:11.5px }
+  .part-script { padding:0 6px; border-radius:999px; border:1px solid var(--line); color:var(--muted); font-size:11.5px }
   .color-swatch { inline-size:10px; block-size:10px; border-radius:50%; background:linear-gradient(135deg, var(--role-semantic-ink) 50%, var(--role-phonetic-ink) 50%); flex:none }
   :global(.color-toggle[aria-checked="false"]) .color-swatch { background:var(--muted) }
   @media (forced-colors: active) {
