@@ -3,7 +3,7 @@
 // of leaving some of its parts open (⿰氵？, ⿰？五), so a search for a structure reads one row and never the
 // descriptions themselves. A structure typed to search with is read into the same keys.
 // Nothing here touches the network or the page, so it runs in the browser, on the server and in tests.
-import { isNode, parse, unalias, type IdsPart } from 'ids-input'
+import { idsAtLevel, isNode, parse, unalias, type IdsPart } from 'ids-input'
 import { radicalEquivalent } from './radicals'
 import { treeOf, write, type Tree } from './similar'
 
@@ -45,6 +45,15 @@ export function structureKeys(ids: string): string[] {
 export const partsOf = (ids: string) => [...new Set([...ids].filter(char => !/[\s\u2FF0-\u2FFF\u31EF]/u.test(char)).map(radicalEquivalent))]
 /** The rows a record is found by for a description it states: one for each part, then one for each structure. */
 export const partRowsOf = (ids: string) => [...new Set([...partsOf(ids), ...structureKeys(ids)])].map(key => `p:${key}`)
+
+const HAS_OPEN = /[？⬚＋]/u
+/** The abstract-structure row (`p:s:<structure>`) for a complete description without open slots, folding positional and UCV L1 forms. */
+export function abstractStructureRow(ids: string): string | null {
+  const structure = idsAtLevel(ids, 'structure')
+  if (HAS_OPEN.test(structure)) return null
+  const tree = treeOf(structure)
+  return tree && typeof tree !== 'string' ? `p:s:${write(tree)}` : null
+}
 
 type Pattern = null | string | { op: string; parts: Pattern[] }
 // A part left open reads as null, as a missing one does.

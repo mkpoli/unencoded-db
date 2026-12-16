@@ -352,6 +352,20 @@ describe('search', () => {
     expect((await list(db, { query: '亻 艹' }))!.tiles).toEqual([])
   })
 
+  test('finds whole descriptions across positional, variation-selector, and BMP-tail forms via abstract structure', async () => {
+    const bamboo = await createEntry(db, described('⿱𥫗允'), seen(), [], who)
+    const waterGrass = await createEntry(db, described('⿰氵⿱艹\uFE00木'), seen(), [], who)
+    const bmpTail = await createEntry(db, described('⿰𠦝一'), seen(), [], who)
+    const fullBamboo = await createEntry(db, described('⿱竹⿰竹竹'), seen(), [], who)
+    expect((await list(db, { query: '⿱竹允' }))!.tiles.map(tile => tile.id)).toEqual([bamboo])
+    expect((await list(db, { query: 'UD竹允' }))!.tiles.map(tile => tile.id)).toEqual([bamboo])
+    expect((await list(db, { query: '⿰水⿱艸木' }))!.tiles.map(tile => tile.id)).toEqual([waterGrass])
+    expect((await list(db, { query: '⿰龺一' }))!.tiles.map(tile => tile.id)).toEqual([bmpTail])
+    expect((await searchTotal(db, { query: '⿱竹允' }))?.n).toBe(1)
+    // Single-part search stays verbatim on stored parts, so 竹 finds only full-form 竹.
+    expect((await list(db, { query: '竹' }))!.tiles.map(tile => tile.id)).toEqual([fullBamboo])
+  })
+
   test('rare and absent terms scan bounded candidate ranges and continue without skipping', async () => {
     const n = SEARCH_WINDOW * 3 + 20
     raw.prepare(`WITH RECURSIVE seq(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM seq WHERE x < ?)
