@@ -972,3 +972,23 @@ test('0079 lists active WS2024 candidates with no status under the planned Exten
   expect(raw.query("SELECT n FROM tag_counts WHERE tag = 'u:planned:ext-k'").all()).toEqual([{ n: 1 }])
   raw.close()
 })
+
+test('0082 retires existing service identities without touching namesakes or losing evidence', async () => {
+  const raw = new Database(':memory:')
+  raw.exec('PRAGMA foreign_keys = ON')
+  for (const name of readdirSync(join(import.meta.dir, '../../../migrations')).sort()) {
+    if (name < '0082') raw.exec(migration(name))
+  }
+  raw.exec(`INSERT INTO people(id, name, agent, created_at) VALUES
+    ('00000000a71a', 'Shared', 1, '2026'), ('00000000a4c1', 'Archive', 1, '2026'),
+    ('000000001260', 'Job', 1, '2026'), ('person', 'Shared', 0, '2026')`)
+  const db = d1Over(raw)
+  const id = await createEntry(db, { claims: [], description: null, radical: null, strokes: null },
+    { place: 'Book', url: null, title: null, author: null, publisher: null, report_date: null, container: null, source_kind: null, publication_kind: null, volume: null, number: null, vias: [], closeness: null, original_date: null, page: null, contexts: null, style: null, types: null, quotes: null, note: null },
+    [], { actor: '00000000a71a', ip: null })
+  raw.exec(migration('0082_retire_service_accounts.sql'))
+  expect(raw.query('SELECT id FROM people WHERE banned_at IS NULL').all()).toEqual([{ id: 'person' }])
+  expect(raw.query('SELECT created_by FROM sightings WHERE entry_id = ?').get(id)).toEqual({ created_by: '00000000a71a' })
+  expect(raw.query('SELECT actor FROM revisions WHERE entry_id = ?').all(id)).toEqual([{ actor: '00000000a71a' }, { actor: '00000000a71a' }])
+  expect(raw.query('PRAGMA foreign_key_check').all()).toEqual([])
+})

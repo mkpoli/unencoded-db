@@ -42,7 +42,7 @@ Bibliographic citations and IRG discussion records from [hc.jsecs.org](https://h
 ```sh
 bun scripts/sync-irg-evidence.ts --local --dry-run
 bun scripts/sync-irg-evidence.ts --local --entry 1 --commander "$PERSON_ID" --agent "$HARNESS" --model "$MODEL"
-bun scripts/sync-irg-evidence.ts --remote https://rare.glyphatlas.org --dry-run
+MCP_TOKEN="$(cat "$TOKEN_FILE")" bun scripts/sync-irg-evidence.ts --remote https://rare.glyphatlas.org --dry-run
 ```
 
 Remote imports require a moderator’s personal `MCP_TOKEN`. Supply `--agent` and `--model` for writes. Each imported sighting cites the original work, places the ORT entry in `via`, links the ORT evidence scans in `note` without mirroring copyrighted scans into `MEDIA`, and stays omitted if a contributor later removes it.
