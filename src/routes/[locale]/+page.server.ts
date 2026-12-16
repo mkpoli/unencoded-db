@@ -7,6 +7,7 @@ import { expandQueryVariants, isVariantExpandableQuery, VARIANT_SEARCH_MAX } fro
 import { parseRecordCode, recordCode } from '$lib/code'
 import { orderOf, pageSizeOf, seedOf } from '$lib/order'
 import { BROWSE_PREFS_COOKIE, cleanExcludeTags, parseBrowsePrefs, parseYearBound } from '$lib/browse-prefs'
+import { exactTagMatches, extractHashTags } from '$lib/tag-search'
 import type { PageServerLoad } from './$types'
 
 const FILTER_PARAMS = ['q', 'filter', 'block', 'collection', 'tag', 'genre', 'script', 'creator', 'radical', 'decade', 'in', 'out', 'not', 'from', 'to', 'after', 'page'] as const
@@ -93,23 +94,27 @@ export const load: PageServerLoad = async (event) => {
   const yearFrom = rawFrom, yearTo = rawTo
   const facet = collection ? `c:${collection}` : tag ? `t:${tag}` : null
   if (named) redirect(303, `/${event.params.locale}/${recordCode(named.id)}`)
+  // `#tag` tokens filter by tag directly; plain queries matching a tag's name/label/alias also find records under that tag.
+  const { tags: hashTags, rest: searchQuery } = searchError ? { tags: [] as string[], rest: query } : extractHashTags(query, tags)
+  const effectiveSearchError = searchError ?? (searchQuery ? searchProblem(searchQuery) : null)
+  const matchedTags = !effectiveSearchError && searchQuery ? exactTagMatches(searchQuery, tags) : []
   // A whole description, or a query of parts alone, is also searched under the other spellings the browser found for it: ?also=, at most a few.
-  const also = searchError ? [] : alsoSearch(query, searchParams.getAll('also'))
+  const also = effectiveSearchError ? [] : alsoSearch(searchQuery, searchParams.getAll('also'))
   const variantLimit = Math.max(0, VARIANT_SEARCH_MAX - also.length)
-  const expanded = !searchError && !exact && variantLimit > 0 && isVariantExpandableQuery(query)
-    ? await expandQueryVariants(query, { assets: event.platform?.env?.ASSETS, fetch: event.fetch, origin: event.url.origin }, db, variantLimit)
+  const expanded = !effectiveSearchError && !exact && variantLimit > 0 && isVariantExpandableQuery(searchQuery)
+    ? await expandQueryVariants(searchQuery, { assets: event.platform?.env?.ASSETS, fetch: event.fetch, origin: event.url.origin }, db, variantLimit)
     : { variants: [], derived: [], direct: [] }
   const variants = expanded.variants
   const derived = expanded.derived
   const searchVariants = [...variants, ...derived.map(item => item.ids)]
-  const unplaced = { filter, block, facet, excludeTags, creator, radical, decade, yearFrom, yearTo, within, without, query, also, variants: searchVariants, order, seed, limit: per }
+  const unplaced = { filter, block, facet, hashTags, matchedTags, excludeTags, creator, radical, decade, yearFrom, yearTo, within, without, query: searchQuery, also, variants: searchVariants, order, seed, limit: per }
   // The pages are counted where the list is opened, not on the reads that add to it.
   // On page 1 (or cursor reads), there is no page cursor to look up first, so list/count/total run in one wave.
   let start: string | null | undefined = null
   let counted: { records: number; pages: number; floor: boolean } | null = null
   let page: Awaited<ReturnType<typeof list>> = null
   let total: Awaited<ReturnType<typeof searchTotal>> = null
-  if (searchError) {
+  if (effectiveSearchError) {
     // Nothing to query when the search itself is invalid.
   } else if (number > 1 && placed === null) {
     ;[start, counted] = await Promise.all([pageCursor(db, unplaced, number), pageCount(db, unplaced)])
@@ -133,7 +138,7 @@ export const load: PageServerLoad = async (event) => {
   }
   const pages = counted?.pages ?? null
   const after = start ?? placed
-  if (!page && !searchError) error(404)
+  if (!page && !effectiveSearchError) error(404)
   const glyphs = await tileGlyphs(event.platform, event.url.origin, page?.tiles ?? [], event.locals.glyphStyle)
-  return { ...(page ?? { tiles: [], next: null, partial: false, read: 0 }), counts: totals, tags, groups, total, pages, per, records: counted?.records ?? null, recordsFloor: counted?.floor ?? false, number, glyphs, filter, block, collection, tag, excludeTags, creator, creators, radical: radical?.normalize('NFC') ?? null, decade, yearFrom, yearTo, within, without, query, also, variants, derived, exact, searchError, order, seed, continued: after !== null && query.length > 0 }
+  return { ...(page ?? { tiles: [], next: null, partial: false, read: 0 }), counts: totals, tags, groups, total, pages, per, records: counted?.records ?? null, recordsFloor: counted?.floor ?? false, number, glyphs, filter, block, collection, tag, excludeTags, creator, creators, radical: radical?.normalize('NFC') ?? null, decade, yearFrom, yearTo, within, without, query, also, variants, derived, exact, searchError: effectiveSearchError, order, seed, continued: after !== null && query.length > 0 }
 }

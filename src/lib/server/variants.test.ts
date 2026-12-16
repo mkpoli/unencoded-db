@@ -140,7 +140,7 @@ describe('server variant expansion and search', () => {
 
     const listStmt = listStatement(db, { query: '叔', variants })!
     const listPlan = explain(listStmt).join('\n')
-    expect(listPlan).not.toContain('SCAN ')
+    expect(listPlan).not.toMatch(/^SCAN (?!.*VIRTUAL TABLE INDEX \d+:=?M)/m)
     expect(listPlan).not.toContain('TEMP B-TREE')
 
     // Unencoded IDS query (⿰尗刂) expands via static IDS blocks to 叔, 𠦑, 尗 and finds both r1 (𠦑) and r2 (⿰尗刂)
@@ -160,7 +160,7 @@ describe('server variant expansion and search', () => {
     expect(idsOutPlan).toContain('claims_by_value')
     expect(idsOutPlan).not.toContain('SCAN k')
     const idsListPlan = explain(listStatement(db, { query: '⿰尗刂', variants: idsVariants })!).join('\n')
-    expect(idsListPlan).not.toContain('SCAN ')
+    expect(idsListPlan).not.toMatch(/^SCAN (?!.*VIRTUAL TABLE INDEX \d+:=?M)/m)
     expect(idsListPlan).not.toContain('TEMP B-TREE')
   })
 

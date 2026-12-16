@@ -1,7 +1,9 @@
 import { expect, test } from 'bun:test'
 import { recordCode } from '$lib/code'
 import { openTestDb } from '$lib/server/testdb'
-import { SEARCH_WINDOW, SIGHTINGS_MAX } from '$lib/server/entries'
+import { newClaim } from '$lib/claims'
+import { createEntry, SEARCH_WINDOW, SIGHTINGS_MAX } from '$lib/server/entries'
+import { createPerson } from '$lib/server/people'
 import { actions as createActions } from './[locale]/new/+page.server'
 import { actions as detailActions, load as detailLoad } from './[locale]/[code=recordCode]/+page.server'
 import { actions as addSightingActions } from './[locale]/[code=recordCode]/sighting/new/+page.server'
@@ -156,12 +158,40 @@ test('browse recognizes complete IDS without applying the component term limit',
 test('browse explains invalid search terms without showing unfiltered entries', async () => {
   const { db } = openTestDb()
   const event = (q: string) => ({ url: new URL(`https://example.test/en?q=${encodeURIComponent(q)}`), locals: { glyphStyle: 'sans' }, platform: { env: { DB: db } } }) as any
-  expect(await browseLoad(event('one two three four five six'))).toMatchObject({ searchError: 'tooManyTerms', tiles: [], next: null })
+  expect(await browseLoad(event(Array.from({ length: 21 }, (_, i) => `t${i}`).join(' ')))).toMatchObject({ searchError: 'tooManyTerms', tiles: [], next: null })
   expect(await browseLoad(event('... 、'))).toMatchObject({ searchError: 'noSearchTerms', tiles: [], next: null })
   expect(await browseLoad(event('⿲'))).toMatchObject({ searchError: null, tiles: [] })
   const longQuery = 'a'.repeat(201)
   expect(await browseLoad(event(longQuery))).toMatchObject({ searchError: 'queryTooLong', query: longQuery, tiles: [], next: null })
   expect(await browseLoad(event('a'.repeat(200)))).toMatchObject({ searchError: null })
+})
+
+test('browse search field supports #tag filters and plain-text tag label/alias matches', async () => {
+  const { db } = openTestDb()
+  const who = { actor: (await createPerson(db)).id, ip: null }
+  const tagged = await createEntry(
+    db,
+    { description: 'herbal signboard', radical: null, strokes: null, claims: [newClaim('tag', 'medicine')] },
+    { place: 'Apothecary', url: null, title: null, author: null, publisher: null, report_date: null, container: null, source_kind: null, publication_kind: null, volume: null, number: null, vias: [], closeness: null, original_date: null, page: null, contexts: null, style: null, types: null, quotes: null, note: null },
+    [],
+    who,
+  )
+  const mentioned = await createEntry(
+    db,
+    { description: 'Mentions 醫藥 in prose only', radical: null, strokes: null, claims: [] },
+    { place: 'Bookshop', url: null, title: null, author: null, publisher: null, report_date: null, container: null, source_kind: null, publication_kind: null, volume: null, number: null, vias: [], closeness: null, original_date: null, page: null, contexts: null, style: null, types: null, quotes: null, note: null },
+    [],
+    who,
+  )
+  const event = (q: string) => ({ url: new URL(`https://example.test/en?q=${encodeURIComponent(q)}`), locals: { glyphStyle: 'sans' }, platform: { env: { DB: db } } }) as any
+  const idsFor = async (q: string) => ((await browseLoad(event(q))) as { tiles: { id: number }[] }).tiles.map(t => t.id)
+  // #tag filters strictly to records carrying that tag (by slug or localized label)
+  expect(await idsFor('#medicine')).toEqual([tagged])
+  expect(await idsFor('#醫藥')).toEqual([tagged])
+  expect(await idsFor('#醫藥 signboard')).toEqual([tagged])
+  expect(await idsFor('#醫藥 Bookshop')).toEqual([])
+  // Plain label finds both tagged records and prose mentions
+  expect((await idsFor('醫藥')).sort()).toEqual([tagged, mentioned].sort())
 })
 
 test('submission needs a picture or a link', async () => {
