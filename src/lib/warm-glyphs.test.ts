@@ -161,3 +161,23 @@ test('the plan and the run share the folder the settled list is kept in', () => 
   expect(folder('plan')).toBe(folder('warm'))
   expect(steps.find(step => step.uses?.startsWith('actions/cache/save@'))!.with?.path).toBe(`${folder('warm')}/settled.json`)
 })
+
+test('partial progress is saved under a distinct prefix key on failure or cancellation', () => {
+  const saves = steps.filter(step => step.uses?.startsWith('actions/cache/save@'))
+  expect(saves.length).toBe(2)
+  expect(saves[1].if).toContain('failure()')
+  expect(saves[1].if).toContain('cancelled()')
+  expect(saves[1].with?.key?.startsWith(KEY_PREFIX)).toBe(true)
+  expect(saves[1].with?.key).not.toBe(saves[0].with?.key)
+  expect(saves[1].with?.path).toBe(saves[0].with?.path)
+})
+
+test('warm reports incremental settled progress after each style', async () => {
+  const addresses = addressesOf(records)
+  const { options } = site()
+  const snapshots: number[] = []
+  await warm(origin, addresses, [], { ...options, onProgress: s => snapshots.push(s.length) })
+  expect(snapshots.length).toBe(GLYPH_STYLES.length)
+  expect(snapshots[0]).toBe(2)
+  expect(snapshots.at(-1)).toBe(GLYPH_STYLES.length * 2)
+})

@@ -1,10 +1,10 @@
 name: Warm glyphs
 
-# Draws the glyphs no earlier run settled, once a deploy has finished. A newer deploy takes over from a run still going.
+# Draws the glyphs no earlier run settled on a daily schedule (or on demand), rather than
+# restarting from zero on every deploy. Partial progress is cached on failure or cancellation.
 on:
-  workflow_run:
-    workflows: [Deploy]
-    types: [completed]
+  schedule:
+    - cron: '17 18 * * *'
   workflow_dispatch:
 
 permissions:
@@ -12,12 +12,11 @@ permissions:
 
 concurrency:
   group: warm-glyphs
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   warm:
     name: Warm glyphs
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 120
     environment: production
@@ -45,9 +44,16 @@ jobs:
       - id: warm
         if: steps.settled.outputs.cache-hit != 'true'
         run: bun scripts/warm-glyphs.ts warm https://rare.glyphatlas.org .warm-glyphs
-      # Reached only when the run before it completed: a failed or cancelled one keeps no key.
+      # Reached only when the run before it completed: a failed or cancelled one keeps no exact key.
       - if: steps.settled.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .warm-glyphs/settled.json
           key: ${{ steps.plan.outputs.key }}
+      # Save incremental progress on failure or cancellation under a distinct prefix key so the next
+      # run restores already-warmed addresses instead of restarting from zero.
+      - if: (failure() || cancelled()) && steps.settled.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .warm-glyphs/settled.json
+          key: warm-glyphs-v1-partial-${{ github.run_id }}-${{ github.run_attempt }}
