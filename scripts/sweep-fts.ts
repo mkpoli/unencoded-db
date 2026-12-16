@@ -23,7 +23,7 @@ type ViaRow = {
   container: string | null; source_kind: string | null; publication_kind: string | null; volume: string | null; number: string | null
 }
 type CiteRow = {
-  sighting_id: number; kind: string; target_sighting_id: number | null; quote: string | null; note: string | null
+  sighting_id: number; kind: string; cited_id: number | null; quote: string | null; note: string | null
   url: string | null; title: string | null; author: string | null; publisher: string | null; report_date: string | null
   container: string | null; source_kind: string | null; publication_kind: string | null; volume: string | null; number: string | null
 }
@@ -50,7 +50,7 @@ const viaRows = read<ViaRow>(`
   ORDER BY v.sighting_id, v.position
 `)
 const citeRows = read<CiteRow>(`
-  SELECT k.sighting_id, k.kind, k.target_sighting_id, k.quote, k.note, c.url, c.title, c.author, c.publisher, c.report_date, c.container, c.source_kind, c.publication_kind, c.volume, c.number
+  SELECT k.sighting_id, k.kind, k.cited_id, k.quote, k.note, c.url, c.title, c.author, c.publisher, c.report_date, c.container, c.source_kind, c.publication_kind, c.volume, c.number
   FROM sighting_cites k
   JOIN sightings s ON s.id = k.sighting_id
   JOIN entries e ON e.id = s.entry_id
@@ -79,9 +79,9 @@ for (const { sighting_id, ...via } of viaRows) {
   viasBySighting.set(sighting_id, list)
 }
 const citesBySighting = new Map<number, Cite[]>()
-for (const { sighting_id, target_sighting_id, kind, ...cite } of citeRows) {
+for (const { sighting_id, cited_id, kind, ...cite } of citeRows) {
   const list = citesBySighting.get(sighting_id) ?? []
-  list.push({ ...cite, kind: kind as Cite['kind'], sighting: target_sighting_id })
+  list.push({ ...cite, kind: kind as Cite['kind'], sighting: cited_id })
   citesBySighting.set(sighting_id, list)
 }
 const sightingsByEntry = new Map<number, SightingFields[]>()
@@ -97,11 +97,14 @@ for (const row of commentRows) {
   commentsByEntry.set(row.entry_id, list)
 }
 
-const statements: string[] = ['DELETE FROM entry_fts;']
+const statements: string[] = [
+  'DELETE FROM entry_fts WHERE rowid NOT IN (SELECT id FROM entries WHERE merged_into IS NULL AND hidden_at IS NULL);',
+]
 for (const entry of entries) {
   const claims = readClaims(claimsByEntry.get(entry.id) ?? [])
   const doc = ftsDocument(entry, claims, sightingsByEntry.get(entry.id) ?? [], commentsByEntry.get(entry.id) ?? [])
   statements.push(
+    `DELETE FROM entry_fts WHERE rowid = ${entry.id};`,
     `INSERT INTO entry_fts(rowid, description, claims, sources, mentions, comments) VALUES(${entry.id}, ${literal(doc.description)}, ${literal(doc.claims)}, ${literal(doc.sources)}, ${literal(doc.mentions)}, ${literal(doc.comments)});`,
   )
 }
