@@ -200,7 +200,11 @@ test('format=index serves a compact cached catalogue without evidence and tolera
     default: {
       async match(req: Request) {
         const hit = stored.get(req.url)
-        return hit ? new Response(hit.body, { headers: hit.headers }) : undefined
+        if (!hit) return undefined
+        const cached = new Response(hit.body, { headers: hit.headers })
+        // Workers returns a response with immutable headers on a cache hit.
+        cached.headers.set = () => { throw new TypeError('Immutable headers') }
+        return cached
       },
       async put(req: Request, res: Response) {
         stored.set(req.url, { body: await res.text(), headers: new Headers(res.headers) })
@@ -232,6 +236,9 @@ test('format=index serves a compact cached catalogue without evidence and tolera
     // Second request (even with different extra query params) hits the edge cache with zero D1 reads.
     const beforeHit = queries
     const second = await GET({ url: new URL('https://example.test/api/export?format=index&v=2'), platform: { env: { DB: counting }, ctx: fakeCtx } } as any)
+    second.headers.set('x-frame-options', 'SAMEORIGIN')
+    expect(second.headers.get('access-control-allow-origin')).toBe('*')
+    expect(second.headers.get('x-frame-options')).toBe('SAMEORIGIN')
     expect(await second.json()).toEqual(body)
     expect(queries).toBe(beforeHit)
   } finally {
