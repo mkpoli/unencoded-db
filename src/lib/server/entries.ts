@@ -27,7 +27,7 @@ import { WHO, WHO_COLUMNS } from './people'
 import type { Tag } from '$lib/tags'
 import { BRANCH_MIN, fileRecord, KANGXI, parsePath, pathsOf, radicalEquivalent } from '$lib/radicals'
 import { groupMates } from '$lib/similar'
-import { abstractStructureRows, abstractStructures, partRowsOf, partsOf, structurePattern } from '$lib/structure'
+import { abstractPart, abstractStructureRows, isOperator, partRowsOf, partsOf, structurePattern } from '$lib/structure'
 import { codedRecord, recordCode } from '$lib/code'
 import type { RelationKind } from '$lib/related'
 import { PART_RUN_MAX, PART_SPELLINGS_MAX } from '$lib/ids-variants'
@@ -2442,8 +2442,20 @@ const isPart = (term: string) => [...term].length === 1 && !/[\p{Script=Latin}\p
 export const MATES_MAX = 2
 /** Expanded variant forms merged into a single-character search, at most (keeps D1 bind counts well under 100). */
 export const VARIANTS_MAX = 18
-// The part rows a part is found under: the ideograph its radical code point stands for, then the parts IWDS counts as one with it.
-const partRows = (part: string) => { const own = radicalEquivalent(part); return [...new Set([own, ...groupMates(own).slice(0, MATES_MAX).map(radicalEquivalent)])].map(spelling => `p:${spelling}`) }
+// The part rows a part is found under: its ideograph, its abstract structure form (`p:` and `p:s:`), and IWDS mates (capped at MATES_MAX + 1 rows to stay within D1's bind limit).
+const partRows = (part: string) => {
+  const own = radicalEquivalent(part)
+  const struct = abstractPart(own)
+  const rows = [`p:${own}`]
+  if (struct !== own) rows.push(`p:${struct}`)
+  rows.push(`p:s:${struct}`)
+  for (const mate of groupMates(own)) {
+    if (rows.length > MATES_MAX) break
+    const row = `p:${radicalEquivalent(mate)}`
+    if (!rows.includes(row)) rows.push(row)
+  }
+  return rows.slice(0, MATES_MAX + 1)
+}
 // The index rows a variant form is found under: encoded/PUA characters match as word or part; unencoded IDS match by structure key.
 function variantRows(variants: readonly string[] = []) {
   const rows: string[] = []
@@ -2546,17 +2558,14 @@ function listPlan({ filter, block, facet, excludeTags, creator, radical, decade,
   const { structures, words } = readQuery(query ?? '')
   // A whole description is found under its other spellings too, each one structure of its own.
   const others = alsoSearchIds(query ?? '', also).flatMap(ids => { const keys = structurePattern(ids); return keys?.length === 1 ? keys : [] })
+  const abstractOf = (key: string): string[] => {
+    if (isOperator(key)) return []
+    const struct = idsAtLevel(key, 'structure')
+    return struct ? [...(struct !== key ? [`p:${struct}`] : []), `p:s:${struct}`] : []
+  }
   const held = structures.flatMap(keys => keys.map(key => {
     const spellings = keys.length === 1 ? [key, ...others] : [key]
-    // Explicit variation-selector queries stay exact; plain/structure queries also match abstract structure.
-    const abstractTags = keys.length === 1
-      ? spellings.flatMap(spelling => {
-          if (idsAtLevel(spelling, 'plain') !== spelling) return []
-          const [primary] = abstractStructures(spelling)
-          return primary ? [...(primary !== spelling ? [`p:${primary}`] : []), `p:s:${primary}`] : []
-        })
-      : []
-    return [...new Set([...spellings.map(row => `p:${row}`), ...abstractTags])]
+    return [...new Set([...spellings.map(row => `p:${row}`), ...spellings.flatMap(abstractOf)])]
   }))
   const baseKey = unicodeBlock ?? (base !== 'all' ? base : null)
   const keys = [...(own ? [own] : []), ...(maker ? [maker] : []), ...(filed ? [filed] : []), ...(period ? [period] : []), ...marks, ...(baseKey ? [baseKey] : [])]

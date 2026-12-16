@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { PATTERN_KEYS_MAX, STRUCTURE_KEYS_MAX, abstractStructureRows, abstractStructures, partRowsOf, structureKeys, structurePattern } from './structure'
+import { PATTERN_KEYS_MAX, STRUCTURE_KEYS_MAX, abstractStructureRows, partRowsOf, structureKeys, structurePattern } from './structure'
 
 test('a description is filed under each structure it holds, whole and with parts left open', () => {
   expect(structureKeys('⿲㇇丨𰛅')).toEqual(['⿲', '⿲㇇丨𰛅', '⿲？丨𰛅', '⿲㇇？𰛅', '⿲？？𰛅', '⿲㇇丨？', '⿲？丨？', '⿲㇇？？'])
@@ -40,18 +40,15 @@ test('every key a structure is searched by is one its descriptions are filed und
   }
 })
 
-test('abstractStructureRows derives p:s: keys only when abstract structure differs from stored spelling', () => {
-  expect(abstractStructureRows('⿱𥫗允')).toEqual(['p:s:⿱竹允'])
+test('abstractStructureRows derives p:s: keys for abstract parts, subtrees, and open-slot patterns without duplicating partRowsOf', () => {
+  expect(abstractStructureRows('⿱𥫗允')).toEqual(['p:s:竹', 'p:s:⿱竹允', 'p:s:⿱竹？'])
   expect(abstractStructureRows('⿱竹允')).toEqual([])
-  expect(abstractStructureRows('⿰氵⿱艹\uFE00木')).toEqual(['p:s:⿰水⿱艸木'])
-  expect(abstractStructureRows('⿰龺一')).toEqual(['p:s:⿰𠦝一'])
+  expect(abstractStructureRows('⿰氵⿱艹\uFE00木')).toEqual(['p:s:水', 'p:s:艸', 'p:s:⿰水⿱艸木', 'p:s:⿰？⿱艸木', 'p:s:⿰水？', 'p:s:⿱艸木', 'p:s:⿱艸？'])
+  expect(abstractStructureRows('⿰龺一')).toEqual(['p:s:𠦝', 'p:s:⿰𠦝一', 'p:s:⿰𠦝？'])
   expect(abstractStructureRows('⿰𠦝一')).toEqual([])
   // Binary overlays keep commutativity in both directions.
-  expect(abstractStructureRows('⿻戸木')).toEqual(['p:s:⿻戶木', 'p:s:⿻木戶'])
+  expect(abstractStructureRows('⿻戸木')).toEqual(['p:s:戶', 'p:s:⿻戶木', 'p:s:⿻戶？', 'p:s:⿻木戶', 'p:s:⿻？戶'])
   expect(abstractStructureRows('⿻戶木')).toEqual([])
-  expect(abstractStructures('⿻木戶')).toEqual(['⿻木戶', '⿻戶木'])
-  expect(abstractStructureRows('⿱竹？')).toEqual([])
-  expect(abstractStructureRows('⿰⬚木')).toEqual([])
   expect(abstractStructureRows('水')).toEqual([])
   expect(abstractStructureRows('⿰氵')).toEqual([])
   // Leaf part rows stay verbatim so /part/竹 does not include positional 𥫗 records.
