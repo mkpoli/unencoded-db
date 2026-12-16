@@ -572,6 +572,7 @@
   "browse.found": "找到{n}条",
   "browse.alsoSearched": "同时搜索了{n}种其他写法",
   "browse.variantsIncluded": "含{n}个异体字",
+  "browse.derivedVariantsIncluded": "含{n}个结构推导异写",
   "browse.exactOnly": "仅精确匹配",
   "browse.includeVariants": "包含异体字",
   "browse.pageLeft": "还有{n}页",

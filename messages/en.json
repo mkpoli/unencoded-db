@@ -572,6 +572,7 @@
   "browse.found": "{n} found",
   "browse.alsoSearched": "Also searched {n} other spellings",
   "browse.variantsIncluded": "Including {n} variants",
+  "browse.derivedVariantsIncluded": "Including {n} derived forms",
   "browse.exactOnly": "Exact only",
   "browse.includeVariants": "Include variants",
   "browse.pageLeft": "{n} more page",

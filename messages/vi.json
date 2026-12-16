@@ -572,6 +572,7 @@
   "browse.found": "Tìm thấy {n}",
   "browse.alsoSearched": "Cũng đã tìm {n} cách viết khác",
   "browse.variantsIncluded": "Gồm {n} dị thể",
+  "browse.derivedVariantsIncluded": "Gồm {n} dạng suy diễn cấu trúc",
   "browse.exactOnly": "Chỉ khớp chính xác",
   "browse.includeVariants": "Gồm dị thể",
   "browse.pageLeft": "Còn {n} trang",
