@@ -12,7 +12,7 @@ export type Addresses = Record<GlyphStyle, string[]>
 /** A drawing kept, a description the composer cannot draw, or the status of an address still open. */
 export type Answer = 'drawn' | 'undrawable' | number
 type Get = (url: string) => Promise<Response>
-type Options = { get?: Get; pause?: (ms: number) => Promise<unknown>; log?: (line: string) => void }
+type Options = { get?: Get; pause?: (ms: number) => Promise<unknown>; log?: (line: string) => void; onProgress?: (settled: string[]) => void }
 
 /** What every key starts with; the number changes with the form of the settled list. */
 export const KEY_PREFIX = 'warm-glyphs-v1-'
@@ -76,6 +76,7 @@ export async function warm(origin: string, addresses: Addresses, settled: Iterab
     // A description the composer cannot draw is an answer. A few open addresses are expected; a style
     // mostly open means the run did not work.
     if (open.length > wanted.length / 20) unwarmed.push(style)
+    options.onProgress?.(now)
   }
   return { settled: now, unwarmed }
 }
@@ -96,8 +97,19 @@ if (import.meta.main) {
     const [origin, folder] = rest
     const addresses = JSON.parse(readFileSync(join(folder, 'addresses.json'), 'utf8')) as Addresses
     const list = join(folder, 'settled.json')
-    const { settled, unwarmed } = await warm(origin, addresses, existsSync(list) ? JSON.parse(readFileSync(list, 'utf8')) as string[] : [])
+    let latest: string[] = existsSync(list) ? JSON.parse(readFileSync(list, 'utf8')) as string[] : []
+    const flush = (items: string[]) => {
+      latest = items
+      writeFileSync(list, JSON.stringify(items))
+    }
+    const onSignal = (signal: NodeJS.Signals) => {
+      flush(latest)
+      process.exit(signal === 'SIGINT' ? 130 : 143)
+    }
+    process.on('SIGINT', onSignal)
+    process.on('SIGTERM', onSignal)
+    const { settled, unwarmed } = await warm(origin, addresses, latest, { onProgress: flush })
+    flush(settled)
     if (unwarmed.length) throw new Error(`Not warmed: ${unwarmed.join(', ')}`)
-    writeFileSync(list, JSON.stringify(settled))
   } else throw new Error(usage)
 }

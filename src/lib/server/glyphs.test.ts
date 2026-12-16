@@ -1,10 +1,32 @@
 import { afterEach, expect, setSystemTime, test } from 'bun:test'
 import { readFile } from 'node:fs/promises'
 import { gzipSync } from 'node:zlib'
-import { composerDrawing, composerUrl, composerVersion, glyphStyleOf } from '$lib/composer'
+import { composerDrawing, composerUrl, composerVersion, GLYPH_STYLES, glyphStyleOf } from '$lib/composer'
 import { MISSING_MS } from './glyph-cache'
 import { composerReader, drawGlyph, glyphName, glyphPaths, sourceKey, tileGlyphs, UndrawableError } from './glyphs'
 import { hashHex } from './image'
+
+test('plain 天 and 天 VS17 draw separately and round-trip through the pinned cache', async () => {
+  for (const style of GLYPH_STYLES) {
+    const store = new Map<string, string>()
+    const bucket = {
+      get: async (key: string) => store.has(key) ? { text: async () => store.get(key)! } : null,
+      put: async (key: string, value: string) => { store.set(key, value) },
+    } as unknown as Pick<R2Bucket, 'get' | 'put'>
+    const host = style === 'sans' ? 'ucv-outlines-sans' : 'ucv-outlines'
+    const outlines = await readFile(new URL(`../../../node_modules/ids-input/data/${host}.json.gz`, import.meta.url))
+    const assets = { fetch: async () => new Response(outlines) }
+    const glyphs = [{ ids: '天' }, { ids: '天\u{E0100}' }, { ids: '&GW-u5929-g;' }]
+    const paths = await Promise.all(glyphs.map(glyph => drawGlyph(bucket, glyph, { style, assets, origin: 'https://example.test' })))
+    expect(paths[0]).toMatch(/^M/)
+    expect(paths[1]).toMatch(/^M/)
+    expect(paths[0]).not.toBe(paths[1])
+    expect(paths[2]).toBe(paths[0])
+    expect(new Set(store.keys())).toEqual(new Set(await Promise.all(glyphs.map(async glyph =>
+      `glyphs/${composerDrawing(style)}/${await hashHex(glyph.ids)}.txt`))))
+    expect(await glyphPaths(bucket, glyphs, style)).toEqual(Object.fromEntries(glyphs.map((glyph, i) => [glyph.ids, paths[i]!])))
+  }
+})
 
 test('a page reads cached drawings by the cleaned description', async () => {
   const key = `glyphs/${composerDrawing('sans')}/${await hashHex('⿰魚羊')}.txt`
