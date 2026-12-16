@@ -17,13 +17,21 @@ import {
 
 const BLOCKS_DIR = join(import.meta.dir, '../../../static/variants')
 const IDS_BLOCKS_DIR = join(import.meta.dir, '../../../static/variants-ids')
+const META_DIR = join(import.meta.dir, '../../../static/variants-meta')
 
 const localContext: VariantContext = {
   fetch: (async (input: RequestInfo | URL) => {
     const path = String(input)
     const charMatch = /^\/variants\/([0-9a-f]+)\.tsv$/.exec(path)
     const idsMatch = /^\/variants-ids\/([0-9a-f]{2})\.tsv$/.exec(path)
-    const file = charMatch ? join(BLOCKS_DIR, `${charMatch[1]}.tsv`) : idsMatch ? join(IDS_BLOCKS_DIR, `${idsMatch[1]}.tsv`) : null
+    const metaMatch = /^\/variants-meta\/(components|layouts)\.tsv$/.exec(path)
+    const file = charMatch
+      ? join(BLOCKS_DIR, `${charMatch[1]}.tsv`)
+      : idsMatch
+        ? join(IDS_BLOCKS_DIR, `${idsMatch[1]}.tsv`)
+        : metaMatch
+          ? join(META_DIR, `${metaMatch[1]}.tsv`)
+          : null
     if (!file || !existsSync(file)) return new Response('not found', { status: 404 })
     return new Response(readFileSync(file, 'utf8'), {
       status: 200,
@@ -154,6 +162,42 @@ describe('server variant expansion and search', () => {
     const idsListPlan = explain(listStatement(db, { query: '⿰尗刂', variants: idsVariants })!).join('\n')
     expect(idsListPlan).not.toContain('SCAN ')
     expect(idsListPlan).not.toContain('TEMP B-TREE')
+  })
+
+  test('derives 1-step structural 異寫字 for whole-IDS queries in a separate tier and matches D1 records', async () => {
+    clearVariantsCache()
+    const { db, raw } = openTestDb()
+    const who = { actor: (await createPerson(db)).id, ip: null }
+
+    const { variants, derived } = await expandQueryVariants('⿰亻木', localContext)
+    expect(derived.length).toBeGreaterThan(0)
+    // Derived structural forms are kept strictly separate from attested variants.
+    const attestedSet = new Set(variants)
+    for (const item of derived) {
+      expect(attestedSet.has(item.ids)).toBe(false)
+      expect(item.ids).not.toBe('⿰亻木')
+      expect(item.count).toBeGreaterThanOrEqual(3)
+    }
+
+    // Store a record under one of the derived structural IDS forms and confirm search finds it.
+    const targetIds = derived[0].ids
+    const derivedRecord = await createEntry(db, fields({
+      claims: [newClaim('ids', targetIds)],
+    }), seen('p.10'), [], who)
+
+    const searchVariants = [...variants, ...derived.map(d => d.ids)]
+    const found = await list(db, { query: '⿰亻木', variants: searchVariants })
+    expect(found?.tiles.map(t => t.id)).toContain(derivedRecord)
+
+    // Exact mode excludes derived structural forms.
+    const exactOnly = await list(db, { query: '⿰亻木' })
+    expect(exactOnly?.tiles.map(t => t.id)).not.toContain(derivedRecord)
+
+    // Verify EXPLAIN QUERY PLAN remains indexed with derived variants included.
+    const stmt = listStatement(db, { query: '⿰亻木', variants: searchVariants })! as unknown as { sql: string; values: unknown[] }
+    const plan = (raw.query(`EXPLAIN QUERY PLAN ${stmt.sql}`).all(...(stmt.values as never[])) as { detail: string }[]).map(r => r.detail).join('\n')
+    expect(plan).not.toContain('SCAN ')
+    expect(plan).not.toContain('TEMP B-TREE')
   })
 
   test('caps variant tags and stays well below D1 100-parameter bind limit', () => {

@@ -605,17 +605,29 @@
       <div class="pager">{@render sizes()}</div>
     {/if}
     {#if data.also.length}<details class="found also"><summary>{t('browse.alsoSearched', { n: data.also.length })}</summary><ul>{#each data.also as spelling}<li class="ids">{spelling}</li>{/each}</ul></details>{/if}
-    {#if data.variants.length || (data.exact && ([...data.query].length === 1 || isDescription(cleanIds(data.query))))}
+    {#if data.variants.length || data.derived.length || (data.exact && ([...data.query].length === 1 || isDescription(cleanIds(data.query))))}
       <div class="variant-bar">
-        {#if data.variants.length}
-          <details class="found also">
-            <summary>{t('browse.variantsIncluded', { n: data.variants.length })}</summary>
-            <ul>
-              {#each data.variants as variant}
-                <li><a class="variant-chip" lang="zh" href={browseHref(href(), { ...currentState, query: variant, also: [], exact: true, page: null, after: null })}>{variant}</a></li>
-              {/each}
-            </ul>
-          </details>
+        {#if data.variants.length || data.derived.length}
+          {#if data.variants.length}
+            <details class="found also">
+              <summary>{t('browse.variantsIncluded', { n: data.variants.length })}</summary>
+              <ul>
+                {#each data.variants as variant}
+                  <li><a class="variant-chip" lang="zh" href={browseHref(href(), { ...currentState, query: variant, also: [], exact: true, page: null, after: null })}>{variant}</a></li>
+                {/each}
+              </ul>
+            </details>
+          {/if}
+          {#if data.derived.length}
+            <details class="found also">
+              <summary>{t('browse.derivedVariantsIncluded', { n: data.derived.length })}</summary>
+              <ul>
+                {#each data.derived as item}
+                  <li><a class="variant-chip derived" lang="zh" title={`${item.from} → ${item.to} (${item.count})`} href={browseHref(href(), { ...currentState, query: item.ids, also: [], exact: true, page: null, after: null })}>{item.ids}</a></li>
+                {/each}
+              </ul>
+            </details>
+          {/if}
           <a class="text-link exact-toggle" href={browseHref(href(), { ...currentState, exact: true, page: null, after: null })}>{t('browse.exactOnly')}</a>
         {:else}
           <a class="text-link exact-toggle" href={browseHref(href(), { ...currentState, exact: false, page: null, after: null })}>{t('browse.includeVariants')}</a>
@@ -718,6 +730,7 @@
   .also ul { display:flex; flex-wrap:wrap; gap:4px 12px; margin:6px 0 0; padding:0; list-style:none; overflow-wrap:anywhere }
   .variant-bar { display:flex; flex-wrap:wrap; align-items:baseline; gap:6px 14px }
   .variant-chip { display:inline-flex; align-items:center; padding:1px 7px; border:1px solid var(--line); border-radius:6px; background:var(--surface); color:var(--ink); text-decoration:none; font-size:15px }
+  .variant-chip.derived { border-style:dashed }
   .variant-chip:hover { border-color:var(--line-strong) }
   .exact-toggle { font-size:13px; white-space:nowrap }
   .ahead { display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px }

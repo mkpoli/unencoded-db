@@ -97,9 +97,11 @@ export const load: PageServerLoad = async (event) => {
   const also = searchError ? [] : alsoSearch(query, searchParams.getAll('also'))
   const expanded = !searchError && !exact && isVariantExpandableQuery(query)
     ? await expandQueryVariants(query, { assets: event.platform?.env?.ASSETS, fetch: event.fetch, origin: event.url.origin }, db)
-    : { variants: [], direct: [] }
+    : { variants: [], derived: [], direct: [] }
   const variants = expanded.variants
-  const unplaced = { filter, block, facet, excludeTags, creator, radical, decade, yearFrom, yearTo, within, without, query, also, variants, order, seed, limit: per }
+  const derived = expanded.derived
+  const searchVariants = [...variants, ...derived.map(item => item.ids)]
+  const unplaced = { filter, block, facet, excludeTags, creator, radical, decade, yearFrom, yearTo, within, without, query, also, variants: searchVariants, order, seed, limit: per }
   // The pages are counted where the list is opened, not on the reads that add to it.
   // On page 1 (or cursor reads), there is no page cursor to look up first, so list/count/total run in one wave.
   let start: string | null | undefined = null
@@ -132,5 +134,5 @@ export const load: PageServerLoad = async (event) => {
   const after = start ?? placed
   if (!page && !searchError) error(404)
   const glyphs = await tileGlyphs(event.platform, event.url.origin, page?.tiles ?? [], event.locals.glyphStyle)
-  return { ...(page ?? { tiles: [], next: null, partial: false, read: 0 }), counts: totals, tags, groups, total, pages, per, records: counted?.records ?? null, recordsFloor: counted?.floor ?? false, number, glyphs, filter, block, collection, tag, excludeTags, creator, creators, radical: radical?.normalize('NFC') ?? null, decade, yearFrom, yearTo, within, without, query, also, variants, exact, searchError, order, seed, continued: after !== null && query.length > 0 }
+  return { ...(page ?? { tiles: [], next: null, partial: false, read: 0 }), counts: totals, tags, groups, total, pages, per, records: counted?.records ?? null, recordsFloor: counted?.floor ?? false, number, glyphs, filter, block, collection, tag, excludeTags, creator, creators, radical: radical?.normalize('NFC') ?? null, decade, yearFrom, yearTo, within, without, query, also, variants, derived, exact, searchError, order, seed, continued: after !== null && query.length > 0 }
 }

@@ -23,3 +23,11 @@ if (existsSync(variantIdsBlocks)) {
   rmSync(staticVariantsIds, { recursive: true, force: true })
   cpSync(variantIdsBlocks, staticVariantsIds, { recursive: true })
 }
+const variantDataDir = join(modules, 'han-variants', 'data')
+const staticVariantsMeta = join(process.cwd(), 'static', 'variants-meta')
+if (existsSync(join(variantDataDir, 'components.tsv')) && existsSync(join(variantDataDir, 'layouts.tsv'))) {
+  rmSync(staticVariantsMeta, { recursive: true, force: true })
+  mkdirSync(staticVariantsMeta, { recursive: true })
+  cpSync(join(variantDataDir, 'components.tsv'), join(staticVariantsMeta, 'components.tsv'))
+  cpSync(join(variantDataDir, 'layouts.tsv'), join(staticVariantsMeta, 'layouts.tsv'))
+}

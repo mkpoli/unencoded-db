@@ -572,6 +572,7 @@
   "browse.found": "該当{n}件",
   "browse.alsoSearched": "ほかの表記{n}件も検索",
   "browse.variantsIncluded": "異体字{n}件を含む",
+  "browse.derivedVariantsIncluded": "構造導出異写{n}件を含む",
   "browse.exactOnly": "完全一致のみ",
   "browse.includeVariants": "異体字を含む",
   "browse.pageLeft": "残り{n}ページ",

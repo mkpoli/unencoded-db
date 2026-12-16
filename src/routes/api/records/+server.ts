@@ -20,9 +20,10 @@ export const GET: RequestHandler = async (event) => {
   const db = env(event).DB
   const named = recordNamed(query)
   const also = alsoSearch(query, event.url.searchParams.getAll('also'))
-  const { variants } = !exact && isVariantExpandableQuery(query)
+  const expanded = !exact && isVariantExpandableQuery(query)
     ? await expandQueryVariants(query, { assets: event.platform?.env?.ASSETS, fetch: event.fetch, origin: event.url.origin }, db, 10)
-    : { variants: [] }
+    : { variants: [], derived: [] }
+  const variants = [...expanded.variants, ...expanded.derived.map(item => item.ids)]
   const found = await searchFound(db, { query, also, variants }, PICKED_MAX + 2)
   const picked = [...new Set([...(named ? [named] : []), ...(found ?? [])])].filter(id => id !== exclude)
   const tiles = await tilesOf(db, picked)
