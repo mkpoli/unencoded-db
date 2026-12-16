@@ -642,6 +642,8 @@
   "field.role": "Role",
   "field.partFunction": "Function",
   "field.partFunctionHint": "Function (optional)",
+  "field.partScript": "Sub-script",
+  "field.partScriptHint": "Sub-script (optional)",
   "parts.annotatedHeading": "Analyzed components",
   "parts.showAll": "Show all {n}",
   "part.title": "Part: {part}",

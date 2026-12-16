@@ -19,7 +19,7 @@ import { isPlannedBlock, isUnicodeBlock, PLANNED, sortUnicodeBlockSlices, status
 import { plannedForExtK } from '$lib/ext-k'
 import { EXT_K_TAG } from './ext-k-tags'
 import { compositionOf, creatorKey, encodingsOf, joinClaims, mapSightings, moveClaims, newClaim, parseClaims, partClaims, primaryIdsOf, primaryLayoutOf, readClaims, relationsTo, restoreClaims, validCreator, valuesOf, type Brought, type Claim, type ClaimError } from '$lib/claims'
-import { partRoleRowsOf, type PartRole } from '$lib/composition'
+import { partRoleRowsOf, partScriptsOf, type PartRole } from '$lib/composition'
 import { layoutText } from '$lib/layout'
 import { MARKED, registeredIn } from '$lib/registries'
 import { FILE_ROWS, ensureTags, filedUnder } from './tags'
@@ -664,7 +664,7 @@ function tagRows(db: D1Database, owner: number | string) {
   return [
     db.prepare(`UPDATE tag_counts SET n = n - 1 WHERE tag IN (SELECT tag FROM entry_tags WHERE entry_id = ${sql} AND ${TAG_ROWS})`).bind(...values),
     db.prepare(`DELETE FROM entry_tags WHERE entry_id = ${sql} AND ${TAG_ROWS}`).bind(...values),
-    db.prepare(`WITH RECURSIVE ${filedUnder(`= ${sql}`)} ${FILE_ROWS} WHERE e.merged_into IS NULL AND e.hidden_at IS NULL`).bind(...values),
+    db.prepare(`WITH RECURSIVE ${filedUnder(`= ${sql}`)} ${FILE_ROWS} WHERE e.merged_into IS NULL AND e.hidden_at IS NULL`).bind(...values, ...values, ...values),
     db.prepare(`INSERT INTO tag_counts(tag, n) SELECT tag, 1 FROM entry_tags WHERE entry_id = ${sql} AND ${TAG_ROWS} ON CONFLICT(tag) DO UPDATE SET n = n + 1`).bind(...values),
   ]
 }
@@ -688,9 +688,10 @@ function partRoleRows(db: D1Database, owner: number | string, rows: readonly Par
       WHERE json_extract(j.value, '$.part') = entry_part_roles.part
         AND json_extract(j.value, '$.role') = entry_part_roles.role
         AND json_extract(j.value, '$.func') = entry_part_roles.func
+        AND COALESCE(json_extract(j.value, '$.script'), '') = entry_part_roles.script
     )`).bind(...values, payload),
-    db.prepare(`INSERT OR IGNORE INTO entry_part_roles(part, entry_id, role, func)
-      SELECT json_extract(j.value, '$.part'), ${sql}, json_extract(j.value, '$.role'), json_extract(j.value, '$.func')
+    db.prepare(`INSERT OR IGNORE INTO entry_part_roles(part, entry_id, role, func, script)
+      SELECT json_extract(j.value, '$.part'), ${sql}, json_extract(j.value, '$.role'), json_extract(j.value, '$.func'), COALESCE(json_extract(j.value, '$.script'), '')
       FROM json_each(?) j`).bind(...values, payload),
   ]
 }
@@ -727,9 +728,9 @@ async function reindex(db: D1Database, id: number, entry: Entry, claims: readonl
     db.prepare('UPDATE tag_counts SET n = n - 1 WHERE tag IN (SELECT value FROM json_each(?))').bind(JSON.stringify(gone.filter(facet))),
     db.prepare('INSERT INTO tag_counts(tag, n) SELECT value, 1 FROM json_each(?) WHERE true ON CONFLICT(tag) DO UPDATE SET n = n + 1').bind(JSON.stringify(added.filter(facet))),
     ...ftsRows(db, id, fts),
+    ...partRoleRows(db, id, live ? partRoleRowsOf(primaryIdsOf(claims), compositionOf(claims)) : []),
     ...tagRows(db, id),
     ...formRows(db, id, live ? formsOf(claims) : []),
-    ...partRoleRows(db, id, live ? partRoleRowsOf(primaryIdsOf(claims), compositionOf(claims)) : []),
   ]
 }
 
@@ -926,7 +927,7 @@ export async function createEntry(db: D1Database, fields: EntryFields, sighting:
     const dates = await prepareDates(db, sightingDates(drafts.map(draft => draft.fields)))
     const sources = await Promise.all(drafts.map(draft => sourceOf(db, draft.fields, dates.book)))
     const summary = summarize(drafts.map(draft => ({ ...draft.fields, media: draft.media })), dates.book)
-    await ensureTags(db, valuesOf(claims, 'tag'), who)
+    await ensureTags(db, [...valuesOf(claims, 'tag'), ...partScriptsOf(primaryIdsOf(claims), compositionOf(claims))], who)
     const tags = [...new Set(tagsOf({ ...fields, merged_into: null, hidden_at: null } as unknown as Entry, claims, summary))]
     const fts = ftsDocument(fields, claims, summary.visible)
     const hasDraftCites = sources.some(source => source.cites.some(cite => cite.draft != null))
@@ -956,9 +957,9 @@ export async function createEntry(db: D1Database, fields: EntryFields, sighting:
       db.prepare(`INSERT INTO entry_tags(tag, entry_id, sightings, year) SELECT value, ${ENTRY_SEQ}, CASE WHEN value GLOB '[wp]:*' THEN 0 ELSE ? END, CASE WHEN value GLOB '[wp]:*' THEN NULL ELSE ? END FROM json_each(?)`).bind(summary.visible.length, yearOf(summary.first_year), JSON.stringify(tags)),
       db.prepare('INSERT INTO tag_counts(tag, n) SELECT value, 1 FROM json_each(?) WHERE true ON CONFLICT(tag) DO UPDATE SET n = n + 1').bind(JSON.stringify(tags.filter(facet))),
       db.prepare(`INSERT INTO entry_fts(rowid, description, claims, sources, mentions, comments) VALUES(${ENTRY_SEQ}, ?, ?, ?, ?, ?)`).bind(fts.description, fts.claims, fts.sources, fts.mentions, fts.comments),
+      ...partRoleRows(db, ENTRY_SEQ, partRoleRowsOf(primaryIdsOf(claims), compositionOf(claims))),
       ...tagRows(db, ENTRY_SEQ),
       ...formRows(db, ENTRY_SEQ, formsOf(claims)),
-      ...partRoleRows(db, ENTRY_SEQ, partRoleRowsOf(primaryIdsOf(claims), compositionOf(claims))),
       recount(db, ENTRY_SEQ),
       ...(hasAnyCites ? sourceCitationsRefreshStatements(db, ENTRY_SEQ) : []),
       ...dates.reindex,
@@ -995,7 +996,7 @@ const checkChanged = (db: D1Database, id: number, who: Who) => db.prepare(`INSER
 const redacted = async (db: D1Database, from: number | null) => from !== null && Boolean(await db.prepare('SELECT 1 FROM revisions WHERE id = ? AND redacted_at IS NOT NULL').bind(from).first())
 
 export async function editEntry(db: D1Database, id: number, baseRev: number, fields: EntryFields, who: Who, summary: string | null, kind: 'edit' | 'revert' = 'edit', from: number | null = null): Promise<EditResult> {
-  await ensureTags(db, valuesOf(fields.claims, 'tag'), who)
+  await ensureTags(db, [...valuesOf(fields.claims, 'tag'), ...partScriptsOf(primaryIdsOf(fields.claims), compositionOf(fields.claims))], who)
   for (let attempt = 0; ; attempt++) {
     const mark = await revisionMark(db, id)
     if (await redacted(db, from)) return { ok: false, code: 'missing' }
@@ -2036,7 +2037,7 @@ async function relocate(db: D1Database, from: number, id: number, baseRev: numbe
     if (sighting.rev !== baseRev) return 'conflict'
     if (standsAlone(leaving, id)) return 'only'
     if (staying.length >= SIGHTINGS_MAX) return 'crowded'
-    if (made) await ensureTags(db, valuesOf(made.claims, 'tag'), who)
+    if (made) await ensureTags(db, [...valuesOf(made.claims, 'tag'), ...partScriptsOf(primaryIdsOf(made.claims), compositionOf(made.claims))], who)
     const past = (entry: number, way: 'from' | 'to') => db.prepare(`SELECT json_extract(snapshot, '$.moved') AS moved FROM revisions WHERE entry_id = ? AND kind IN ('create','edit') AND json_extract(snapshot, '$.moved.sighting') = ? AND json_extract(snapshot, '$.moved.${way}') IS NOT NULL ORDER BY id DESC LIMIT 1`).bind(entry, id)
     const [came, went] = (await db.batch<{ moved: string }>([past(from, 'from'), past(into, 'to')])).map(({ results }) => results[0] ? JSON.parse(results[0].moved) as Partial<Brought> & { first?: number } : null)
     // Moved back, it is again the part of the record it was.

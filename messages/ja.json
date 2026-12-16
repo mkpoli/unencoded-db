@@ -642,6 +642,8 @@
   "field.role": "役割",
   "field.partFunction": "働き",
   "field.partFunctionHint": "働き（任意）",
+  "field.partScript": "文字",
+  "field.partScriptHint": "付属文字（任意）",
   "parts.annotatedHeading": "分析済み部品",
   "parts.showAll": "すべて表示（{n}件）",
   "part.title": "部品：{part}",

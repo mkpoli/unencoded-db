@@ -191,7 +191,11 @@ export type ImpliedTag = { name: string; via: string[] }
  * Returns the deduplicated `direct` tags, the automatically carried `implied` tags (each with the
  * immediate carrying tag names in `via`), and `all` (`direct` followed by `implied`).
  */
-export function implicationClosure(direct: readonly string[], tags: readonly (Pick<TagRef, 'name' | 'implies'> & { aliases?: readonly string[] })[]): { direct: string[]; implied: ImpliedTag[]; all: string[] } {
+export function implicationClosure(
+  direct: readonly string[],
+  tags: readonly (Pick<TagRef, 'name' | 'implies'> & { aliases?: readonly string[] })[],
+  extra: readonly { name: string; via: string }[] = [],
+): { direct: string[]; implied: ImpliedTag[]; all: string[] } {
   const byName = new Map(tags.map(tag => [tag.name, tag]))
   const directList: string[] = []
   const directSet = new Set<string>()
@@ -203,6 +207,17 @@ export function implicationClosure(direct: readonly string[], tags: readonly (Pi
   const viaMap = new Map<string, Set<string>>()
   const visited = new Set<string>(directList)
   const queue: string[] = [...directList]
+  for (const item of extra) {
+    const target = canonicalName(item.name, tags)
+    if (!target || directSet.has(target)) continue
+    const sources = viaMap.get(target) ?? new Set<string>()
+    sources.add(item.via)
+    viaMap.set(target, sources)
+    if (!visited.has(target)) {
+      visited.add(target)
+      queue.push(target)
+    }
+  }
   let steps = 0
   const maxSteps = Math.max(tags.length * 4, 256)
   while (queue.length && steps < maxSteps) {
