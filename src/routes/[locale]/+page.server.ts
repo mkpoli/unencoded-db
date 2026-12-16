@@ -3,6 +3,7 @@ import { error, redirect } from '@sveltejs/kit'
 import { alsoSearch, blockTag, counts, creatorCounts, creatorTag, cursorOf, decadeTag, excludeFacetTags, facetTag, list, listTag, markTags, pageCount, pageCursor, pageOf, radicalTag, searchProblem, searchTotal, yearRangeOf } from '$lib/server/entries'
 import { env } from '$lib/server/guard'
 import { tileGlyphs } from '$lib/server/glyphs'
+import { tileCuts } from '$lib/server/tile-cuts'
 import { expandQueryVariants, isVariantExpandableQuery, VARIANT_SEARCH_MAX } from '$lib/server/variants'
 import { parseRecordCode, recordCode } from '$lib/code'
 import { orderOf, pageSizeOf, seedOf } from '$lib/order'
@@ -139,6 +140,9 @@ export const load: PageServerLoad = async (event) => {
   const pages = counted?.pages ?? null
   const after = start ?? placed
   if (!page && !effectiveSearchError) error(404)
-  const glyphs = await tileGlyphs(event.platform, event.url.origin, page?.tiles ?? [], event.locals.glyphStyle)
-  return { ...(page ?? { tiles: [], next: null, partial: false, read: 0 }), counts: totals, tags, groups, total, pages, per, records: counted?.records ?? null, recordsFloor: counted?.floor ?? false, number, glyphs, filter, block, collection, tag, excludeTags, creator, creators, radical: radical?.normalize('NFC') ?? null, decade, yearFrom, yearTo, within, without, query, also, variants, derived, exact, searchError: effectiveSearchError, order, seed, continued: after !== null && query.length > 0 }
+  const [glyphs, cuts] = await Promise.all([
+    tileGlyphs(event.platform, event.url.origin, page?.tiles ?? [], event.locals.glyphStyle),
+    tileCuts(db, page?.tiles ?? []),
+  ])
+  return { ...(page ?? { tiles: [], next: null, partial: false, read: 0 }), counts: totals, tags, groups, total, pages, per, records: counted?.records ?? null, recordsFloor: counted?.floor ?? false, number, glyphs, cuts, filter, block, collection, tag, excludeTags, creator, creators, radical: radical?.normalize('NFC') ?? null, decade, yearFrom, yearTo, within, without, query, also, variants, derived, exact, searchError: effectiveSearchError, order, seed, continued: after !== null && query.length > 0 }
 }

@@ -64,8 +64,8 @@
   }
   // Further pages are appended as the list nears its end. They belong to the listing they were read for,
   // and a new listing starts again from its own first page.
-  type Shown = { for: typeof data; tiles: typeof data.tiles; glyphs: Record<string, string | null>; next: string | null; partial: boolean; total: typeof data.total; scanned: number }
-  const fresh = (from: typeof data): Shown => ({ for: from, tiles: from.tiles, glyphs: from.glyphs ?? {}, next: from.next, partial: from.partial, total: from.total, scanned: from.read })
+  type Shown = { for: typeof data; tiles: typeof data.tiles; glyphs: Record<string, string | null>; cuts: typeof data.cuts; next: string | null; partial: boolean; total: typeof data.total; scanned: number }
+  const fresh = (from: typeof data): Shown => ({ for: from, tiles: from.tiles, glyphs: from.glyphs ?? {}, cuts: from.cuts ?? {}, next: from.next, partial: from.partial, total: from.total, scanned: from.read })
   let loaded = $state.raw<Shown | null>(null)
   const shown = $derived(!paging && loaded?.for === data ? loaded : fresh(data))
   const REACH = 400
@@ -89,7 +89,7 @@
       const next = result.data as typeof data
       // A record already shown is not added twice, whatever the page that brings it again.
       const shownIds = new Set(base.tiles.map(tile => tile.id))
-      loaded = { for: from, tiles: [...base.tiles, ...next.tiles.filter(tile => !shownIds.has(tile.id))], glyphs: { ...base.glyphs, ...next.glyphs }, next: next.next, partial: next.partial, total: base.total, scanned: base.scanned + next.read }
+      loaded = { for: from, tiles: [...base.tiles, ...next.tiles.filter(tile => !shownIds.has(tile.id))], glyphs: { ...base.glyphs, ...next.glyphs }, cuts: { ...base.cuts, ...next.cuts }, next: next.next, partial: next.partial, total: base.total, scanned: base.scanned + next.read }
       failedFor = null
       // The sentinel has moved down. Until the observer looks at it again it is taken to be far, and it is
       // observed afresh so the observer reports where it is now, even if scrolling has brought it back.
@@ -222,12 +222,12 @@
     }
   })
   const reloaded = () => (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)?.type === 'reload'
-  export const snapshot: Snapshot<{ tiles: Shown['tiles']; next: string | null; partial: boolean; total: Shown['total']; scanned: number; y: number } | null> = {
-    capture: () => loaded?.for === data ? { tiles: loaded.tiles, next: loaded.next, partial: loaded.partial, total: loaded.total, scanned: loaded.scanned, y: scrollY } : null,
+  export const snapshot: Snapshot<{ tiles: Shown['tiles']; cuts?: Shown['cuts']; next: string | null; partial: boolean; total: Shown['total']; scanned: number; y: number } | null> = {
+    capture: () => loaded?.for === data ? { tiles: loaded.tiles, cuts: loaded.cuts, next: loaded.next, partial: loaded.partial, total: loaded.total, scanned: loaded.scanned, y: scrollY } : null,
     restore: value => {
       if (!value || (arrival === 'enter' && reloaded())) return
-      const { y, ...pages } = value
-      loaded = { ...pages, total: pages.total ?? null, scanned: pages.scanned ?? 0, glyphs: data.glyphs ?? {}, for: data }
+      const { y, cuts, ...pages } = value
+      loaded = { ...pages, total: pages.total ?? null, scanned: pages.scanned ?? 0, glyphs: data.glyphs ?? {}, cuts: cuts ?? data.cuts ?? {}, for: data }
       tick().then(() => {
         scrollTo(scrollX, y)
         requestAnimationFrame(() => scrollTo(scrollX, y))
@@ -640,7 +640,7 @@
       </div>
     {/if}
     {#if shown.tiles.length}
-      <div class="tiles" bind:this={grid}>{#each shown.tiles as tile (tile.id)}<Tile {tile} glyph={shown.glyphs[tile.id]} highlighted={returnedEntry === tile.id} />{/each}</div>
+      <div class="tiles" bind:this={grid}>{#each shown.tiles as tile (tile.id)}<Tile {tile} glyph={shown.glyphs[tile.id]} cuts={shown.cuts[tile.id]} highlighted={returnedEntry === tile.id} />{/each}</div>
     {:else if !shown.partial || done}
       <div class="empty">
         <p>{data.continued ? t('browse.searchSegmentEmpty') : hasFilters ? t('browse.empty') : t('browse.emptyAll')}</p>
