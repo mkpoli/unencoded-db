@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
 import { ARCHIVES_MAX } from '$lib/source-archives'
-import { ARCHIVER_ID, ARCHIVER_NAME, UNARCHIVED, archiveCited, archiveNow, archiveSources, isAlreadyArchived, isPublicWebUrl, offersArchiveNow, waybackArchive } from './archive'
+import { UNARCHIVED, archiveCited, archiveNow, archiveSources, isAlreadyArchived, isPublicWebUrl, offersArchiveNow, waybackArchive } from './archive'
 import { citationHash, createEntry, setHidden, type EntryFields, type SightingFields } from './entries'
-import { createPerson } from './people'
+import { createPerson, resolveAgentActor } from './people'
 import { editSourceArchive, sourceArchiveChanges, sourceArchives } from './source-archives'
 import { openTestDb } from './testdb'
 
@@ -151,25 +151,37 @@ describe('archived copies of cited sources', () => {
   const plan = (sql: string, values: unknown[]) => (raw.query(`EXPLAIN QUERY PLAN ${sql}`).all(...(values as never[])) as { detail: string }[]).map(row => row.detail).join('\n')
   const event = (tasks: Promise<unknown>[]) => ({ platform: { env: { DB: db }, ctx: { waitUntil: (task: Promise<unknown>) => { tasks.push(task) } } } as unknown as App.Platform })
 
-  test('a newly cited page and its via are copied under the maintenance account', async () => {
+  test('a cited page and its via are attributed to their submitter', async () => {
     const work = 'https://example.org/book/1', post = 'https://example.org/post/2'
     const sighting = seen({ title: '乙', url: work, vias: [{ url: post, title: null, author: '丙', publisher: null, report_date: null, container: null, source_kind: null, publication_kind: null, volume: null, number: null, quote: null }] })
     await createEntry(db, entry, sighting, [], who)
     const { asked, fetch } = available(), tasks: Promise<unknown>[] = []
-    archiveCited(event(tasks), [sighting], fetch)
+    archiveCited(event(tasks), who.actor, [sighting], fetch)
     expect(tasks).toHaveLength(1)
     await Promise.all(tasks)
     expect(asked).toHaveLength(2)
     for (const url of [work, post]) {
       expect(await sourceArchives(db, sourceOf(url))).toEqual([snapshot(url)])
       const { changes } = await sourceArchiveChanges(db, sourceOf(url), null)
-      expect(changes.map(({ url, removed, actor, name }) => ({ url, removed, actor, name }))).toEqual([{ url: snapshot(url), removed: 0, actor: ARCHIVER_ID, name: ARCHIVER_NAME }])
+      expect(changes.map(({ url, removed, actor }) => ({ url, removed, actor }))).toEqual([{ url: snapshot(url), removed: 0, actor: who.actor }])
     }
+  })
+
+  test('background copies retain the submitting agent and its commander', async () => {
+    const agent = await resolveAgentActor(db, { agent: 'Importer', model: 'fixture', commander: who.actor })
+    const url = 'https://example.org/via'
+    const sighting = seen({ url })
+    await createEntry(db, entry, sighting, [], agent)
+    const tasks: Promise<unknown>[] = []
+    archiveCited(event(tasks), agent.actor, [sighting], available().fetch)
+    await Promise.all(tasks)
+    expect(raw.query('SELECT actor FROM source_archive_changes').all()).toEqual([{ actor: agent.actor }])
+    expect((await sourceArchiveChanges(db, sourceOf(url), null)).changes[0].actor).toBe(who.actor)
   })
 
   test('nothing is asked without waitUntil, or for an archive, a private address or a source that held a copy', async () => {
     const { asked, fetch } = available()
-    archiveCited({ platform: undefined }, [seen({ url: 'https://example.org/a' })], fetch)
+    archiveCited({ platform: undefined }, who.actor, [seen({ url: 'https://example.org/a' })], fetch)
     const kept = seen({ title: '丁', url: 'https://example.org/kept' }), removed = seen({ title: '戊', url: 'https://example.org/removed' })
     const hidden = seen({ title: '己', url: 'https://example.org/hidden' })
     const archived = seen({ title: '庚', url: 'https://archive.ph/AbCd' }), local = seen({ title: '辛', url: 'http://169.254.169.254/latest/meta-data/' })
@@ -180,9 +192,9 @@ describe('archived copies of cited sources', () => {
     expect(await editSourceArchive(db, sourceOf(removed.url!), 'https://archive.ph/removed', false, who.actor)).toBe('ok')
     expect(await editSourceArchive(db, sourceOf(removed.url!), 'https://archive.ph/removed', true, who.actor)).toBe('ok')
     const tasks: Promise<unknown>[] = []
-    archiveCited(event(tasks), [archived, local], fetch)
+    archiveCited(event(tasks), who.actor, [archived, local], fetch)
     expect(tasks).toHaveLength(0)
-    await archiveSources(event(tasks), db, [kept, removed, hidden], fetch)
+    await archiveSources(event(tasks), db, who.actor, [kept, removed, hidden], fetch)
     expect(asked).toHaveLength(0)
     expect(await sourceArchives(db, sourceOf(kept.url!))).toEqual(['https://archive.ph/kept'])
     expect(await sourceArchives(db, sourceOf(removed.url!))).toEqual([])
@@ -195,7 +207,7 @@ describe('archived copies of cited sources', () => {
       await editSourceArchive(db, sourceOf(url), 'https://archive.ph/race', false, who.actor)
       return Response.json({ archived_snapshots: { closest: { available: true, url: snapshot(url) } } })
     }) as unknown as typeof globalThis.fetch
-    await archiveSources({ platform: undefined }, db, [sighting], fetch)
+    await archiveSources({ platform: undefined }, db, who.actor, [sighting], fetch)
     expect(await sourceArchives(db, sourceOf(url))).toEqual(['https://archive.ph/race'])
     expect(raw.query('SELECT count(*) AS n FROM source_archive_changes').get()).toEqual({ n: 1 })
   })
@@ -208,7 +220,7 @@ describe('archived copies of cited sources', () => {
       await editSourceArchive(db, sourceOf(url), snapshot(url), true, who.actor)
       return Response.json({ archived_snapshots: { closest: { available: true, url: snapshot(url) } } })
     }) as unknown as typeof globalThis.fetch
-    await archiveSources({ platform: undefined }, db, [sighting], fetch)
+    await archiveSources({ platform: undefined }, db, who.actor, [sighting], fetch)
     expect(await sourceArchives(db, sourceOf(url))).toEqual([])
     expect(raw.query('SELECT count(*) AS n FROM source_archive_changes').get()).toEqual({ n: 2 })
   })
