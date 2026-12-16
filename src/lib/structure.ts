@@ -3,7 +3,7 @@
 // of leaving some of its parts open (⿰氵？, ⿰？五), so a search for a structure reads one row and never the
 // descriptions themselves. A structure typed to search with is read into the same keys.
 // Nothing here touches the network or the page, so it runs in the browser, on the server and in tests.
-import { isNode, parse, unalias, type IdsPart } from 'ids-input'
+import { idsAtLevel, isNode, parse, unalias, type IdsPart } from 'ids-input'
 import { radicalEquivalent } from './radicals'
 import { treeOf, write, type Tree } from './similar'
 
@@ -45,6 +45,36 @@ export function structureKeys(ids: string): string[] {
 export const partsOf = (ids: string) => [...new Set([...ids].filter(char => !/[\s\u2FF0-\u2FFF\u31EF]/u.test(char)).map(radicalEquivalent))]
 /** The rows a record is found by for a description it states: one for each part, then one for each structure. */
 export const partRowsOf = (ids: string) => [...new Set([...partsOf(ids), ...structureKeys(ids)])].map(key => `p:${key}`)
+
+const PART_SLOTS: readonly ((part: string) => [string, number])[] = [
+  part => [`⿰${part}？`, 1],
+  part => [`⿱${part}？`, 1],
+  part => [`⿱？${part}`, 2],
+  part => [`⿰？${part}`, 2],
+  part => [`⿺${part}？`, 1],
+]
+/** The abstract-structure base of a single part (folding positional, UCD, BMP-tail, and UCV L1 forms). */
+export function abstractPart(part: string): string {
+  const own = radicalEquivalent(part)
+  for (const slot of PART_SLOTS) {
+    const [ids, index] = slot(own)
+    const folded = [...idsAtLevel(ids, 'structure')][index]
+    if (folded && folded !== own) return radicalEquivalent(folded)
+  }
+  return own
+}
+
+/**
+ * The abstract-structure row(s) (`p:s:<key>`) filed for a description: every abstract part, structure, and
+ * open-slot key that differs from the description's own `partRowsOf` keys, so exact matches never store a
+ * duplicate row and `/part/<char>` stays verbatim.
+ */
+export function abstractStructureRows(ids: string): string[] {
+  const own = new Set([...partsOf(ids), ...structureKeys(ids)])
+  const structure = idsAtLevel(ids, 'structure')
+  const abstract = [...new Set([...partsOf(structure), ...structureKeys(structure)])]
+  return abstract.filter(key => !own.has(key)).map(key => `p:s:${key}`)
+}
 
 type Pattern = null | string | { op: string; parts: Pattern[] }
 // A part left open reads as null, as a missing one does.
