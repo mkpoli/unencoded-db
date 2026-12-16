@@ -14,6 +14,7 @@
   import GlyphFace from '$lib/components/GlyphFace.svelte'
   import SpellingReport from '$lib/components/SpellingReport.svelte'
   import { GLYPH_STYLES } from '$lib/composer'
+  import EvidenceCuts from '$lib/components/EvidenceCuts.svelte'
   import EvidenceGroups from '$lib/components/EvidenceGroups.svelte'
   import EvidencePictures from '$lib/components/EvidencePictures.svelte'
   import CopyButton from '$lib/components/CopyButton.svelte'
@@ -402,6 +403,15 @@
           <a class="text-link small" href="#edit-ids" onclick={another}>+ {t('entry.idsAnother')}</a>
         </div>
       </div>
+      <EvidenceCuts
+        sightings={data.sightings}
+        dates={data.dates}
+        subject={subject ?? null}
+        recordCode={recordCode(entry.id)}
+        earliestSightingId={data.earliest?.sighting ?? null}
+        preparing={(sightingId, position) => Boolean(preparing[`${sightingId}:${position}`])}
+        ondownload={(sighting, picture, position) => download(sighting, picture, position)}
+      />
       <p class="sites">{#each descriptionLinks(sequences[0], at) as link}<a class="text-link small" href={link.href} target="_blank" rel="noopener" title={link.title}>{link.name} ↗</a>{/each}</p>
     {:else}
       <div class="identity">
