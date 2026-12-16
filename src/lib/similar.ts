@@ -10,7 +10,7 @@
 // similar to every description that holds all its parts, the nearer the fewer other parts that one has.
 // BabelStone takes most characters down to strokes, so only a part built of components (no ⿻, no stroke) is
 // expanded, until none is. Nothing here touches the network or the page, so it runs in the browser, on the server and in tests.
-import { isNode, parse, type IdsPart } from 'ids-input'
+import { idsAtLevel, isNode, parse, type IdsPart } from 'ids-input'
 import groupData from './data/component-groups.json'
 import { radicalEquivalent } from './radicals'
 
@@ -153,7 +153,7 @@ const PART = /^[\p{L}\p{M}\p{Nl}\p{Co}]/u
 export const isPlaceholder = (leaf: string) => !PART.test(leaf)
 
 /** A description read once, for comparing with many. */
-export type Prepared = { text: string; normal: string; grouped: string; shape: string; leaves: string[]; keys: string[]; counts: Map<string, number>; placeholder: boolean }
+export type Prepared = { text: string; normal: string; abstract: string; grouped: string; shape: string; leaves: string[]; keys: string[]; counts: Map<string, number>; placeholder: boolean }
 
 export function prepare(ids: string, data: Data): Prepared | null {
   const tree = expand(ids, data)
@@ -161,7 +161,8 @@ export function prepare(ids: string, data: Data): Prepared | null {
   const leaves = leavesOf(tree), keys = leaves.map(groupKey)
   const counts = new Map<string, number>()
   for (const key of keys) counts.set(key, (counts.get(key) ?? 0) + 1)
-  return { text: plain(ids), normal: write(tree), grouped: write(tree, groupKey), shape: write(tree, () => '*'), leaves, keys, counts, placeholder: leaves.some(isPlaceholder) }
+  const normal = write(tree)
+  return { text: plain(ids), normal, abstract: idsAtLevel(normal, 'structure'), grouped: write(tree, groupKey), shape: write(tree, () => '*'), leaves, keys, counts, placeholder: leaves.some(isPlaceholder) }
 }
 
 const sameCounts = (a: string[], b: string[]) => { const left = [...a].sort(), right = [...b].sort(); return left.length === right.length && left.every((leaf, i) => leaf === right[i]) }
@@ -201,7 +202,7 @@ function tierOne(q: Prepared, c: Prepared | null, text: string, data: Data): Hit
   const open = !q.placeholder
   if (open && q.text === text) return { tier: 'same', score: 1 }
   if (!c) return null
-  if (open && (q.normal === c.normal || q.grouped === c.grouped)) return { tier: 'probable', score: 1 }
+  if (open && (q.normal === c.normal || q.grouped === c.grouped || q.abstract === c.abstract)) return { tier: 'probable', score: 1 }
   if (sameCounts(q.leaves, c.leaves)) return { tier: 'similar', score: REARRANGED }
   if (sameRemainderStrokes(q, c, data)) return { tier: 'similar', score: STROKE_SPLIT }
   const structured = q.shape !== '*' && q.shape === c.shape

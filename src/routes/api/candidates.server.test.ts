@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 import { openTestDb } from '$lib/server/testdb'
 import { descriptionsStatement, loadStatement, spellings, spellingStatement, SPELLINGS_MAX } from '$lib/server/candidates'
+import { abstractStructureRows, partRowsOf } from '$lib/structure'
 import { partsOf, sameIds } from '$lib/server/entries'
 import { GET as candidates } from './candidates/+server'
 
@@ -136,4 +137,19 @@ test('a record that names a character the parts make comes back as naming it, wh
   expect(found.map(record => record.named ?? false)).toEqual([false, false, false, true])
   const statement = raw.query("EXPLAIN QUERY PLAN SELECT entry_id FROM entry_tags WHERE tag = ? ORDER BY entry_id DESC LIMIT ?").all('w:休', 8) as { detail: string }[]
   expect(statement.map(row => row.detail).join('\n')).toMatch(/^SEARCH entry_tags USING PRIMARY KEY \(tag=\?\)$/)
+})
+
+test('abstract-structure spellings surface positional, IVS, and BMP-tail duplicates via p:s: rows', async () => {
+  const { event, raw } = fixture()
+  const add = (id: number, ids: string) => {
+    raw.prepare("INSERT INTO entries(id, ids, created_by, created_at, updated_at) VALUES (?, ?, 'a', '2026', '2026')").run(id, ids)
+    raw.prepare("INSERT INTO claims(entry_id, position, key, kind, value) VALUES (?, 0, ?, 'ids', ?)").run(id, `ids${id}`, ids)
+    for (const tag of [...partRowsOf(ids), ...abstractStructureRows(ids)]) raw.prepare('INSERT OR IGNORE INTO entry_tags(tag, entry_id) VALUES (?, ?)').run(tag, id)
+  }
+  add(20, '⿱𥫗允')
+  add(21, '⿰𠦝一')
+  add(22, '⿰氵⿱艹\uFE00木')
+  expect((await ask(event, q('⿱竹允'))).map(record => record.id)).toContain(20)
+  expect((await ask(event, q('⿰龺一'))).map(record => record.id)).toContain(21)
+  expect((await ask(event, q('⿰水⿱艸木'))).map(record => record.id)).toContain(22)
 })
