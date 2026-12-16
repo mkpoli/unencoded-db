@@ -7,7 +7,7 @@ import { readDates, sightingDates } from '$lib/server/date-readings'
 import { isHttpError, type RequestEvent } from '@sveltejs/kit'
 import { idsLevels, isDescription } from 'ids-input'
 import { creatorKey, newClaimKey, primaryIdsOf, type Claim, type ClaimKind } from '$lib/claims'
-import { composeValue, FORMATIONS, FORMATION_MAX, FUNCTION_MAX, PART_MAX, PARTS_MAX, ROLES, ROLE_MAX } from '$lib/composition'
+import { composeValue, FORMATIONS, FORMATION_MAX, FUNCTION_MAX, HYBRID_TAG, PART_MAX, PARTS_MAX, ROLES, ROLE_MAX, SCRIPT_MAX } from '$lib/composition'
 import { parseRecordCode, recordCode } from '$lib/code'
 import { DOCULECTS } from '$lib/doculects'
 import { cleanTag, COLLECTIONS, DEFAULT_SCRIPT_TAG, TAG_IMPLIES_MAX, TAG_LENGTH_MAX, TAG_TYPES, type Tag } from '$lib/tags'
@@ -467,28 +467,33 @@ function entryForm(input: Json, tags: readonly string[], cite: (value: unknown) 
       const parts: string[] = []
       const roles: string[] = []
       const functions: string[] = []
+      const scripts: string[] = []
       for (const entry of rawParts) {
         if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw new Refusal('Each item in composition.parts must be an object with `part`.')
         const row = entry as Json
         if (typeof row.part !== 'string') throw new Refusal('Each item in composition.parts must have a string `part`.')
         if (row.role !== undefined && typeof row.role !== 'string') throw new Refusal('composition.parts[].role must be a string.')
         if (row.function !== undefined && typeof row.function !== 'string') throw new Refusal('composition.parts[].function must be a string.')
+        if (row.script !== undefined && typeof row.script !== 'string') throw new Refusal('composition.parts[].script must be a string.')
         const part = row.part.normalize('NFC').trim()
         const role = (row.role ?? '').normalize('NFC').trim()
         const fn = (row.function ?? '').normalize('NFC').trim()
+        const script = (row.script ?? '').normalize('NFC').trim()
         if (!part || [...part].length > PART_MAX) throw new Refusal(`Each part in composition.parts is 1 to ${PART_MAX} characters.`)
         if ([...role].length > ROLE_MAX) throw new Refusal(`composition.parts[].role is at most ${ROLE_MAX} characters.`)
         if ([...fn].length > FUNCTION_MAX) throw new Refusal(`composition.parts[].function is at most ${FUNCTION_MAX} characters.`)
+        if ([...script].length > SCRIPT_MAX) throw new Refusal(`composition.parts[].script is at most ${SCRIPT_MAX} characters.`)
         parts.push(part)
         roles.push(role)
         functions.push(fn)
+        scripts.push(script)
       }
-      const hasAnalysis = roles.some(Boolean) || functions.some(Boolean) || Boolean(rawFormation)
-      if (!hasAnalysis) throw new Refusal('composition needs a formation or at least one part with a role or function; pass null to clear it.')
+      const hasAnalysis = roles.some(Boolean) || functions.some(Boolean) || scripts.some(Boolean) || Boolean(rawFormation)
+      if (!hasAnalysis) throw new Refusal('composition needs a formation or at least one part with a role, function, or script; pass null to clear it.')
       if (!primary) throw new Refusal('composition requires ids on the record.')
       // When `parts` is omitted (formation-only override), omit `parts` from JSON so `analyze` keeps the parsed IDS parts.
       const serialized = hasParts
-        ? composeValue(primary, parts, roles, rawFormation || null, functions)
+        ? composeValue(primary, parts, roles, rawFormation || null, functions, scripts)
         : JSON.stringify({ ids: primary, roles: [], formation: rawFormation || null })
       form.set('composition', serialized)
     }
@@ -1549,7 +1554,7 @@ function recordFields(evidence: Json, key?: Json) {
     ids: { type: 'array', minItems: 1, items: { type: 'string' }, description: 'Ideographic description sequences of the form as the picture shows it. The first one draws the glyph; the others are further ways to describe the same form. Leave it out when the form cannot be described: the record then shows its picture.' },
     composition: {
       type: 'object',
-      description: 'Structural analysis of the first IDS: component roles, optional reusable function labels (作用), and optional formation override. Pass null to clear; omit to keep unchanged.',
+      description: 'Structural analysis of the first IDS: component roles, optional reusable function labels (作用), optional sub-script tags, and optional formation override. Pass null to clear; omit to keep unchanged.',
       properties: {
         formation: { type: 'string', description: `Optional formation override (${FORMATIONS.join(', ')}, or custom text). Leave out to derive from part roles.` },
         parts: {
@@ -1560,6 +1565,7 @@ function recordFields(evidence: Json, key?: Json) {
               part: { type: 'string', description: 'Component character or IDS sub-expression.' },
               role: { type: 'string', description: `Role of the part: ${ROLES.join(', ')}, or custom text.` },
               function: { type: 'string', description: 'Optional reusable function label describing why this component is used (e.g. 度量衡「倍」字省略, 提示白讀或訓讀（福州方言字）, 表示民族名).' },
+              script: { type: 'string', description: `Optional sub-script tag for a component written in another script or symbol system (e.g. 蘇州碼子, kana, bopomofo). Automatically files the record under that script and ${HYBRID_TAG}.` },
             },
           },
         },

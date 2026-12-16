@@ -642,6 +642,8 @@
   "field.role": "Vai trò",
   "field.partFunction": "Chức năng",
   "field.partFunctionHint": "Chức năng (tuỳ chọn)",
+  "field.partScript": "Văn tự",
+  "field.partScriptHint": "Văn tự phụ (tuỳ chọn)",
   "parts.annotatedHeading": "Bộ phận đã phân tích",
   "parts.showAll": "Hiện tất cả {n}",
   "part.title": "Bộ phận: {part}",

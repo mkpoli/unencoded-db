@@ -642,6 +642,8 @@
   "field.role": "역할",
   "field.partFunction": "기능",
   "field.partFunctionHint": "기능(선택)",
+  "field.partScript": "문자",
+  "field.partScriptHint": "부속 문자(선택)",
   "parts.annotatedHeading": "분석된 부품",
   "parts.showAll": "전체 {n}개 보기",
   "part.title": "부품: {part}",

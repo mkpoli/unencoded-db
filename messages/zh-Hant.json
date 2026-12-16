@@ -642,6 +642,8 @@
   "field.role": "角色",
   "field.partFunction": "作用",
   "field.partFunctionHint": "作用（可選）",
+  "field.partScript": "文字",
+  "field.partScriptHint": "附屬文字（可選）",
   "parts.annotatedHeading": "已分析部件",
   "parts.showAll": "顯示全部{n}個",
   "part.title": "部件：{part}",
