@@ -2,7 +2,6 @@ import { error, fail, redirect } from '@sveltejs/kit'
 import { recordCode } from '$lib/code'
 import { editEntry, citesEvidence, ENTRY_HISTORY_PAGE, getEntry, getEntryRow, history, mergedInto, putBackEntry, putBackSighting, redactRevision, restoreSighting, unmergeEntry } from '$lib/server/entries'
 import { env, guardWrite, ipHash } from '$lib/server/guard'
-import { scheduleAtlasSync } from '$lib/server/atlas-evidence'
 import { citedBy, notifyIndexNow } from '$lib/server/indexnow'
 import { thank, thankable, thankedOf } from '$lib/server/notifications'
 import { tagList } from '$lib/server/tags'
@@ -108,7 +107,6 @@ export const actions: Actions = {
       const person = await writer(event, db)
       if (await putBackEntry(db, id, { actor: person.id, ip: await ipHash(event) }) !== 'done') error(404)
       notifyIndexNow(event, { entries: [id] })
-      scheduleAtlasSync(event, [id])
       redirect(303, `/${event.params.locale}/${recordCode(id)}`)
     }
     const sightingId = positiveId(String(form.get('sighting') ?? ''))

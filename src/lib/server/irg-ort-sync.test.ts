@@ -1,9 +1,9 @@
 import { expect, test } from 'bun:test'
 import { newClaim } from '$lib/claims'
 import { createEntry, getEntry, removeSighting, type EntryFields, type SightingFields } from './entries'
-import { createPerson } from './people'
+import { createPerson, resolveAgentActor } from './people'
 import { openTestDb } from './testdb'
-import { IRG_ORT_ACTOR_ID, ortTargetsForClaims, parseOrtUrl, syncOrtEntry } from './irg-ort-sync'
+import { OrtAttributionError, ortTargetsForClaims, parseOrtUrl, syncOrtEntry } from './irg-ort-sync'
 
 const enc = (obj: unknown) => JSON.stringify(obj).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 
@@ -64,21 +64,22 @@ test('syncOrtEntry imports bibliographic sightings without mirroring images, res
   expect((await getEntry(db, entryId))!.sightings).toHaveLength(1)
 
   // Partial capped run imports the first source; second run imports the remaining source.
-  const first = await syncOrtEntry(db, entryId, { unihanSources: { '\u{323B5}': ['GZ-0381601'] }, fetcher, maxPerEntry: 1 })
+  const author = { person: person.id, harness: 'Importer', model: 'Fixture' }
+  const first = await syncOrtEntry(db, entryId, { unihanSources: { '\u{323B5}': ['GZ-0381601'] }, fetcher, author, maxPerEntry: 1 })
   expect(first).toEqual({ entryId, targets: 1, added: 1, skipped: 0, refs: ['GZ-0381601'] })
-  const resumed = await syncOrtEntry(db, entryId, { unihanSources: { '\u{323B5}': ['GZ-0381601'] }, fetcher, maxPerEntry: 5 })
+  const resumed = await syncOrtEntry(db, entryId, { unihanSources: { '\u{323B5}': ['GZ-0381601'] }, fetcher, author, maxPerEntry: 5 })
   expect(resumed).toEqual({ entryId, targets: 1, added: 1, skipped: 1, refs: ['UTC-03207'] })
 
   const after = (await getEntry(db, entryId))!
   expect(after.sightings).toHaveLength(3)
-  const imported = after.sightings.filter(s => s.by_id === IRG_ORT_ACTOR_ID)
+  const imported = after.sightings.filter(s => s.by_id === person.id && s.by_agent === author.harness && s.by_model === author.model)
   expect(imported).toHaveLength(2)
   expect(imported[0].media).toEqual([])
   expect(imported[0].vias[0]?.url).toBe('https://hc.jsecs.org/irg/ws2021/app/index.php?id=00010')
 
   // Removing an imported sighting keeps it omitted on subsequent syncs.
   await removeSighting(db, entryId, imported[0].id, imported[0].rev, { actor: person.id, ip: null }, 'duplicate')
-  const afterRemove = await syncOrtEntry(db, entryId, { unihanSources: { '\u{323B5}': ['GZ-0381601'] }, fetcher })
+  const afterRemove = await syncOrtEntry(db, entryId, { unihanSources: { '\u{323B5}': ['GZ-0381601'] }, fetcher, author })
   expect(afterRemove.added).toBe(0)
 })
 
@@ -96,7 +97,30 @@ test('syncOrtEntry skips non-200, redirect and non-HTML responses cleanly', asyn
     new Response('{"ok":true}', { status: 200, headers: { 'content-type': 'application/json' } }),
     new Response('x', { status: 200, headers: { 'content-type': 'text/html', 'content-length': String(10 * 1024 * 1024) } }),
   ]) {
-    const res = await syncOrtEntry(db, entryId, { fetcher: async () => response })
+    const res = await syncOrtEntry(db, entryId, { dryRun: true, fetcher: async () => response })
     expect(res).toEqual({ entryId, targets: 1, added: 0, skipped: 1, refs: [] })
   }
+})
+
+test('imports require a named personal agent and reject unbound and mismatched identities', async () => {
+  const { db } = openTestDb()
+  const person = await createPerson(db)
+  const standalone = await createPerson(db)
+  await db.prepare('UPDATE people SET agent = 1 WHERE id = ?').bind(standalone.id).run()
+  const { actor } = await resolveAgentActor(db, { commander: person.id, agent: 'Importer', model: 'Fixture' })
+  const author = { person: actor, harness: 'Importer', model: 'Fixture' }
+  for (const invalid of [
+    { ...author, person: standalone.id },
+    { ...author, model: 'Different' },
+    { ...author, person: person.id, model: '' },
+    { ...author, person: person.id, harness: '' },
+  ]) {
+    await expect(syncOrtEntry(db, 1, { author: invalid })).rejects.toBeInstanceOf(OrtAttributionError)
+  }
+  expect((await syncOrtEntry(db, 1, { author })).added).toBe(0)
+  await db.prepare('UPDATE people SET banned_at = ? WHERE id = ?').bind(new Date().toISOString(), actor).run()
+  await expect(syncOrtEntry(db, 1, { author: { ...author, person: person.id } })).rejects.toBeInstanceOf(OrtAttributionError)
+  await db.prepare('UPDATE people SET banned_at = NULL WHERE id = ?').bind(actor).run()
+  await db.prepare('UPDATE people SET banned_at = ? WHERE id = ?').bind(new Date().toISOString(), person.id).run()
+  await expect(syncOrtEntry(db, 1, { author })).rejects.toBeInstanceOf(OrtAttributionError)
 })

@@ -5,11 +5,10 @@ import {
   createAtlasClient,
   isOpenImageLicence,
   mapCropToSighting,
-  selectCandidates,
+  selectPrefillCrop,
   toCodePointSlug,
   type AtlasClient,
   type AtlasCropDetail,
-  type AtlasSyncEnv,
 } from './atlas-evidence'
 import type { SightingFields } from './entries'
 
@@ -52,7 +51,7 @@ function cropPictureUrl(detail: AtlasCropDetail, origin: string): string | null 
  */
 export async function loadAtlasPrefill(
   db: D1Database,
-  bindings: Pick<AtlasSyncEnv, 'ATLAS' | 'ATLAS_ORIGIN' | 'ATLAS_RATE_LIMIT_PASS'>,
+  bindings: Pick<App.Platform['env'], 'ATLAS' | 'ATLAS_ORIGIN' | 'ATLAS_RATE_LIMIT_PASS'>,
   params: { ids?: string | null; crop?: string | null; grapheme?: string | null },
   clientOverride?: AtlasClient,
 ): Promise<AtlasPrefill | null> {
@@ -82,7 +81,7 @@ export async function loadAtlasPrefill(
         if (fetched && !fetched.withheld) detail = fetched
       } else if (ids) {
         const listed = await client.listCheckedCrops(toCodePointSlug(ids), { maxPages: 1 })
-        const [picked] = selectCandidates(listed, { existingCrops: new Set(), existingBooks: new Set(), limit: 1 })
+        const picked = selectPrefillCrop(listed)
         if (picked) {
           const fetched = await client.getCrop(picked.id)
           if (fetched && !fetched.withheld) detail = { ...picked, ...fetched, id: fetched.id || picked.id }

@@ -24,8 +24,8 @@ import { createTag, implyTag, moveTag, renameTag, tagList, taxonomy, unimplyTag 
 import { addSighting, CITATION_FIELDS, citesEvidence, CiteValidationError, createEntry, editEntry, editSighting, editSource, ENTRY_HISTORY_PAGE, getEntry, getEntryRow, getSighting, getVisibleSource, heldPictures, history, linkedSightings, linkSightings, list, mediaVisible, mergeEntry, mergedInto, namedVias, openReports, preserveHiddenCites, putBackEntry, putBackSighting, rawCitesOfSighting, readBoxes, readCitationFields, readEntryFields, readSightingFields, redactRevision, removeEntry, removeSighting, resolveReport, restoreSighting, sameIds, SEARCH_LENGTH_MAX, SEARCH_TERMS_MAX, setHidden, SHARED_SYNC_MAX, SIGHTING_FIELDS, SightingLimitError, SIGHTINGS_MAX, syncLinkedSightings, unmergeEntry, validateBatchCites, validateCiteTargets, viaKey, viaRows, type Cite, type SightingFields, type StoredImage, type ViaPicture } from '$lib/server/entries'
 import { chargeWrites, env, guardWrite, ipHash } from '$lib/server/guard'
 import { archiveCited } from '$lib/server/archive'
-import { scheduleAtlasSync } from '$lib/server/atlas-evidence'
 import { citedBy, notifyIndexNow } from '$lib/server/indexnow'
+import { IRG_ORT_BATCH_MAX, OrtAttributionError, syncOrtBatch } from '$lib/server/irg-ort-sync'
 import { MAX_WRITE_BODY } from '$lib/server/body-limit'
 import { MAX_IMAGE, prepareImage, sniff } from '$lib/server/image'
 import { pagesOf } from '$lib/pdf-pages'
@@ -675,8 +675,7 @@ async function addRecord(event: RequestEvent, input: Json) {
   const person = await agentWriter(event, DB, agentSaid(input))
   const id = await createEntry(DB, entry, drafts[0].fields, drafts[0].media, { actor: person.id, ip: await ipHash(event) }, drafts.slice(1))
   notifyIndexNow(event, { entries: [id] })
-  scheduleAtlasSync(event, [id])
-  archiveCited(event, drafts.map(draft => draft.fields))
+  archiveCited(event, person.id, drafts.map(draft => draft.fields))
   const warnings = await citeDateWarnings(DB, drafts.map(draft => draft.fields))
   return { ...shown(event, id), ...(warnings.length ? { warnings } : {}) }
 }
@@ -712,7 +711,7 @@ async function addSightingTo(event: RequestEvent, input: Json) {
   }
   if (!sighting) throw new Refusal(said('missing'))
   notifyIndexNow(event, { entries: [id] })
-  archiveCited(event, [fields])
+  archiveCited(event, person.id, [fields])
   const warnings = await citeDateWarnings(DB, [fields])
   return { record: shown(event, id), sighting, ...(warnings.length ? { warnings } : {}) }
 }
@@ -737,7 +736,6 @@ async function editRecordOf(event: RequestEvent, input: Json) {
   const result = await editEntry(DB, id, rev, fields, { actor: person.id, ip: await ipHash(event) }, summaryOf(input))
   if (!result.ok) throw result.code === 'conflict' ? changed((await getEntry(DB, id))?.entry.rev ?? rev) : new Refusal(said(result.code))
   notifyIndexNow(event, { entries: [id] })
-  scheduleAtlasSync(event, [id], { onlyIfChanged: true })
   return { record: shown(event, id), rev: result.rev }
 }
 
@@ -814,7 +812,7 @@ async function editSightingOf(event: RequestEvent, input: Json) {
     skipped = propagated.skipped
   }
   notifyIndexNow(event, { entries: [...new Set([id, ...synced.map(item => item.record.id)])], sources: citedBy(sighting) })
-  archiveCited(event, [fields])
+  archiveCited(event, person.id, [fields])
   const warnings = await citeDateWarnings(DB, [fields])
   return { record: shown(event, id), sighting: sighting.id, rev: result.rev, ...(synced.length ? { synced } : {}), ...(skipped ? { skipped } : {}), ...(warnings.length ? { warnings } : {}) }
 }
@@ -885,7 +883,7 @@ async function linkSightingsOf(event: RequestEvent, input: Json) {
   const updatedEntries = result.cited_entry_id && result.cited_entry_id !== result.entry_id ? [result.entry_id, result.cited_entry_id] : [result.entry_id]
   const updated = await getSighting(DB, sightingId)
   notifyIndexNow(event, { entries: updatedEntries, sources: updated ? citedBy(updated) : [] })
-  if (updated) archiveCited(event, [updated])
+  if (updated) archiveCited(event, person.id, [updated])
   const warnings = updated ? await citeDateWarnings(DB, [updated]) : []
   return { record: shown(event, result.entry_id), sighting: sightingId, rev: result.rev, ...(warnings.length ? { warnings } : {}) }
 }
@@ -1200,7 +1198,6 @@ async function restoreRevisionTo(event: RequestEvent, input: Json) {
     const person = await agentWriter(event, DB, agentSaid(input))
     if (await putBackEntry(DB, id, { actor: person.id, ip: await ipHash(event) }) !== 'done') throw new Refusal(said('missing'))
     notifyIndexNow(event, { entries: [id] })
-    scheduleAtlasSync(event, [id])
     return { record: shown(event, id), restored: true }
   }
 
@@ -1244,7 +1241,6 @@ async function restoreRevisionTo(event: RequestEvent, input: Json) {
   const result = await editEntry(DB, id, baseRev, fields, { actor: person.id, ip: await ipHash(event) }, `r${old.rev}`, 'revert', revisionId)
   if (!result.ok) throw result.code === 'conflict' ? changed((await getEntry(DB, id))?.entry.rev ?? baseRev) : new Refusal(said('missing'))
   notifyIndexNow(event, { entries: [id] })
-  scheduleAtlasSync(event, [id], { onlyIfChanged: true })
   return { record: shown(event, id), rev: result.rev }
 }
 
@@ -1796,7 +1792,64 @@ const TOOLS: Tool[] = [
   },
 ]
 
+async function importIrgEvidence(event: RequestEvent, input: Json) {
+  const person = event.locals.person
+  if (!person || !isModerator(event)) throw new Refusal('This action requires moderator permission.')
+  // Imports follow the regular write freeze even when authorized by a moderator.
+  await guard(event, 'ADDS')
+  if (typeof input.dry_run !== 'boolean') throw new Refusal('dry_run must be true or false.')
+  const integer = (name: string, min: number, max = Number.MAX_SAFE_INTEGER) => {
+    const value = input[name]
+    if (value === undefined) return undefined
+    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < min || value > max) {
+      throw new Refusal(`${name} must be an integer from ${min} to ${max}.`)
+    }
+    return value
+  }
+  const entryId = integer('entry_id', 1)
+  const afterId = integer('after_id', 0)
+  const limit = integer('limit', 1, IRG_ORT_BATCH_MAX)
+  const maxPerEntry = integer('max_per_entry', 1, SIGHTINGS_MAX)
+  if ((entryId === undefined) === (afterId === undefined)) throw new Refusal('Specify exactly one of entry_id or after_id.')
+  const identity = record(input.agent)
+  if (!input.dry_run && (typeof identity.harness !== 'string' || typeof identity.model !== 'string')) {
+    throw new Refusal('Specify the importing agent’s harness and model.')
+  }
+  const { harness, model } = agentSaid(input)
+  const { DB, ASSETS } = env(event)
+  try {
+    const batch = await syncOrtBatch({ DB, ASSETS, origin: event.url.origin }, {
+      entryId, afterId, limit, maxPerEntry,
+      ...(input.dry_run
+        ? { dryRun: true as const }
+        : { author: { person: person.id, harness: harness ?? '', model: model ?? '' } }),
+    })
+    if (!input.dry_run && batch.added) {
+      notifyIndexNow(event, { entries: batch.results.filter(item => item.added > 0).map(item => item.entryId) })
+    }
+    return batch
+  } catch (cause) {
+    if (cause instanceof OrtAttributionError) throw new Refusal(cause.message)
+    throw cause
+  }
+}
+
 const MOD_TOOLS: Tool[] = [
+  {
+    name: 'import_irg_evidence', title: 'Import IRG evidence', annotations: ADDS, run: importIrgEvidence,
+    description: 'Moderator only. Preview or import citations from IRG Working Set pages for one record or a bounded batch. Writes require a harness and model.',
+    inputSchema: { type: 'object', required: ['dry_run'], properties: {
+      agent: { type: 'object', required: ['harness', 'model'], properties: {
+        harness: { type: 'string', minLength: 1, maxLength: 40 },
+        model: { type: 'string', minLength: 1, maxLength: AGENT_NAME_MAX },
+      } },
+      entry_id: { type: 'integer', minimum: 1, description: 'A single record id.' },
+      after_id: { type: 'integer', minimum: 0, description: 'Scan records after this id. Use 0 for the first batch.' },
+      limit: { type: 'integer', minimum: 1, maximum: IRG_ORT_BATCH_MAX },
+      max_per_entry: { type: 'integer', minimum: 1, maximum: SIGHTINGS_MAX },
+      dry_run: { type: 'boolean', description: 'Preview citations without saving them.' },
+    } },
+  },
   {
     name: 'set_hidden', title: 'Hide or unhide a record or sighting', annotations: EDITS, run: setHiddenTo,
     description: 'Moderator only. Hide or restore visibility of a record or one of its sightings.',
