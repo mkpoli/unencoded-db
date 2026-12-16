@@ -110,15 +110,13 @@ async function loadDeriveRules(context: VariantContext): Promise<DeriveRules | n
       fetchMetaText('/variants-meta/components.tsv', context),
       fetchMetaText('/variants-meta/layouts.tsv', context),
     ])
-    if (!componentsText) {
-      deriveRulesCache = null
-      return null
-    }
+    if (!componentsText) return null
     const rules: DeriveRules = {
       componentIndex: buildComponentIndex(parseComponentVariants(componentsText), DERIVED_MIN_COUNT),
-      layouts: layoutsText ? parseLayoutVariants(layoutsText) : [],
+      layouts: layoutsText ? parseLayoutVariants(layoutsText).filter(r => r.count >= DERIVED_MIN_COUNT) : [],
     }
-    deriveRulesCache = rules
+    // Only cache once both rule tables load so a transient 503 on either asset recovers on retry.
+    if (layoutsText) deriveRulesCache = rules
     return rules
   })().finally(() => {
     deriveRulesInflight = null

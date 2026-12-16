@@ -23,9 +23,16 @@ export const GET: RequestHandler = async (event) => {
   const expanded = !exact && isVariantExpandableQuery(query)
     ? await expandQueryVariants(query, { assets: event.platform?.env?.ASSETS, fetch: event.fetch, origin: event.url.origin }, db, 10)
     : { variants: [], derived: [] }
-  const variants = [...expanded.variants, ...expanded.derived.map(item => item.ids)]
-  const found = await searchFound(db, { query, also, variants }, PICKED_MAX + 2)
-  const picked = [...new Set([...(named ? [named] : []), ...(found ?? [])])].filter(id => id !== exclude)
+  const attested = await searchFound(db, { query, also, variants: expanded.variants }, PICKED_MAX + 2)
+  const picked = [...new Set([...(named ? [named] : []), ...(attested ?? [])])].filter(id => id !== exclude)
+  if (picked.length < PICKED_MAX && expanded.derived.length) {
+    const derivedIds = expanded.derived.map(item => item.ids)
+    const fallback = await searchFound(db, { query, also, variants: derivedIds }, PICKED_MAX + 2)
+    for (const id of fallback ?? []) {
+      if (id !== exclude && !picked.includes(id)) picked.push(id)
+      if (picked.length >= PICKED_MAX) break
+    }
+  }
   const tiles = await tilesOf(db, picked)
   return json(picked.flatMap(id => {
     const tile = tiles.get(id)

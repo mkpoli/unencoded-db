@@ -198,6 +198,23 @@ describe('server variant expansion and search', () => {
     const plan = (raw.query(`EXPLAIN QUERY PLAN ${stmt.sql}`).all(...(stmt.values as never[])) as { detail: string }[]).map(r => r.detail).join('\n')
     expect(plan).not.toContain('SCAN ')
     expect(plan).not.toContain('TEMP B-TREE')
+
+    // Layout anchor slot and minCount>=3: ⿰木山 must not match ⿰山⬚ -> ⿱山⬚
+    const { derived: shanRight } = await expandQueryVariants('⿰木山', localContext)
+    expect(shanRight.some(d => d.ids === '⿱木山')).toBe(false)
+    for (const item of shanRight) expect(item.count).toBeGreaterThanOrEqual(3)
+
+    // Transient 503 on either components.tsv or layouts.tsv recovers on subsequent requests
+    for (const badFile of ['components.tsv', 'layouts.tsv']) {
+      clearVariantsCache()
+      const flakyContext: VariantContext = {
+        fetch: (async (input: RequestInfo | URL) =>
+          String(input).includes(badFile) ? new Response('unavailable', { status: 503 }) : localContext.fetch!(input)) as typeof fetch,
+      }
+      await expandQueryVariants('⿰山木', flakyContext)
+      const recovered = await expandQueryVariants('⿰山木', localContext)
+      expect(recovered.derived.some(d => d.ids === '⿱山木')).toBe(true)
+    }
   })
 
   test('caps variant tags and stays well below D1 100-parameter bind limit', () => {

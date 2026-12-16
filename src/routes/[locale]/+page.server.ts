@@ -3,7 +3,7 @@ import { error, redirect } from '@sveltejs/kit'
 import { alsoSearch, blockTag, counts, creatorCounts, creatorTag, cursorOf, decadeTag, excludeFacetTags, facetTag, list, listTag, markTags, pageCount, pageCursor, pageOf, radicalTag, searchProblem, searchTotal, yearRangeOf } from '$lib/server/entries'
 import { env } from '$lib/server/guard'
 import { tileGlyphs } from '$lib/server/glyphs'
-import { expandQueryVariants, isVariantExpandableQuery } from '$lib/server/variants'
+import { expandQueryVariants, isVariantExpandableQuery, VARIANT_SEARCH_MAX } from '$lib/server/variants'
 import { parseRecordCode, recordCode } from '$lib/code'
 import { orderOf, pageSizeOf, seedOf } from '$lib/order'
 import { BROWSE_PREFS_COOKIE, cleanExcludeTags, parseBrowsePrefs, parseYearBound } from '$lib/browse-prefs'
@@ -95,8 +95,9 @@ export const load: PageServerLoad = async (event) => {
   if (named) redirect(303, `/${event.params.locale}/${recordCode(named.id)}`)
   // A whole description, or a query of parts alone, is also searched under the other spellings the browser found for it: ?also=, at most a few.
   const also = searchError ? [] : alsoSearch(query, searchParams.getAll('also'))
-  const expanded = !searchError && !exact && isVariantExpandableQuery(query)
-    ? await expandQueryVariants(query, { assets: event.platform?.env?.ASSETS, fetch: event.fetch, origin: event.url.origin }, db)
+  const variantLimit = Math.max(0, VARIANT_SEARCH_MAX - also.length)
+  const expanded = !searchError && !exact && variantLimit > 0 && isVariantExpandableQuery(query)
+    ? await expandQueryVariants(query, { assets: event.platform?.env?.ASSETS, fetch: event.fetch, origin: event.url.origin }, db, variantLimit)
     : { variants: [], derived: [], direct: [] }
   const variants = expanded.variants
   const derived = expanded.derived
