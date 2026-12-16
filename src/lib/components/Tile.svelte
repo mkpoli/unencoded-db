@@ -4,15 +4,22 @@
   import { href, media, t, yearName } from '$lib/t'
   import { recordCode } from '$lib/code'
   import type { Tile } from '$lib/server/entries'
+  import type { TileCut } from '$lib/server/tile-cuts'
   import type { SightingType } from '$lib/scripts'
   import { MARKED } from '$lib/registries'
 
   // `to` is where the tile leads when that is not the record's page.
-  let { tile, glyph = null, to = null, highlighted = false }: { tile: Tile; glyph?: string | null; to?: string | null; highlighted?: boolean } = $props()
+  let { tile, glyph = null, cuts = undefined, to = null, highlighted = false }: { tile: Tile; glyph?: string | null; cuts?: readonly TileCut[]; to?: string | null; highlighted?: boolean } = $props()
   const label = (type: SightingType) => t(`evidence.type.${type}`)
   const shown = $derived(tile.types.slice(0, 1))
   const hidden = $derived(tile.types.length - shown.length)
   const works = $derived(MARKED.filter(registry => tile.marks.includes(registry.id)))
+  const hasGlyphPlate = $derived(Boolean(tile.ids || tile.glyph))
+  const bottomCuts = $derived.by((): readonly TileCut[] => {
+    if (cuts?.length) return hasGlyphPlate || cuts.length > 1 ? cuts : []
+    if (hasGlyphPlate && tile.cover_key) return [{ key: `${tile.id}:cover`, srcKey: tile.cover_key, crop: null }]
+    return []
+  })
 </script>
 
 <a class="tile" class:returned={highlighted} data-entry={tile.id} href={to ?? href(`/${recordCode(tile.id)}`)}>
@@ -37,6 +44,31 @@
     {#if tile.firstYear}<svelte:element this={Number(tile.firstYear) > 0 ? 'time' : 'span'} datetime={Number(tile.firstYear) > 0 ? tile.firstYear : undefined} title={t(tile.firstYearKind === 'original' ? 'field.originalDate' : 'field.reportDate')}>{yearName(Number(tile.firstYear))}</svelte:element><span aria-hidden="true">·</span>{/if}
     <span class="sightings">{t(tile.sightings === 1 ? 'browse.sighting' : 'browse.sightings', { n: tile.sightings })}</span>
   </span>
+  {#if bottomCuts.length}
+    <span class="cuts" aria-hidden="true">
+      {#each bottomCuts as cut (cut.key)}
+        <span class="cut">
+          {#if cut.crop}
+            <span class="crop-frame" class:wide={cut.crop.w >= cut.crop.h} style:aspect-ratio="{cut.crop.w} / {cut.crop.h}">
+              <img
+                class="crop-img"
+                src={media(cut.srcKey)}
+                alt=""
+                loading="lazy"
+                decoding="async"
+                style:width="{(cut.crop.imageW / cut.crop.w) * 100}%"
+                style:height="{(cut.crop.imageH / cut.crop.h) * 100}%"
+                style:left="{-(cut.crop.x / cut.crop.w) * 100}%"
+                style:top="{-(cut.crop.y / cut.crop.h) * 100}%"
+              />
+            </span>
+          {:else}
+            <img src={media(cut.srcKey)} alt="" loading="lazy" decoding="async" />
+          {/if}
+        </span>
+      {/each}
+    </span>
+  {/if}
 </a>
 
 <style>
@@ -56,6 +88,12 @@
   .meta { display: flex; align-items: baseline; gap: 5px; min-width: 0; min-height: 18px; font-size: 12px; color: var(--muted) }
   .meta time { flex: none; font-variant-numeric: tabular-nums }
   .sightings { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+  .cuts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; margin-top: auto; padding-top: 4px }
+  .cut { display: grid; place-items: center; aspect-ratio: 1; overflow: hidden; border: 1px solid var(--line); border-radius: 4px; background: var(--surface-tile) }
+  .crop-frame { position: relative; display: block; overflow: hidden }
+  .crop-frame.wide { width: 100%; height: auto }
+  .crop-frame:not(.wide) { height: 100%; width: auto }
+  .crop-img { position: absolute; max-width: none; max-height: none; display: block }
   /* Tiles below 96px show the glyph alone; the lines under it stay readable to assistive technology. */
   :global(:root:is([data-tile-size="48"], [data-tile-size="64"], [data-tile-size="80"])) :is(.tile > :not(.plate), .blank) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
   :global(:root:is([data-tile-size="48"], [data-tile-size="64"], [data-tile-size="80"])) .plate { margin-bottom: 0 }
