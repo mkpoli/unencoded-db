@@ -2546,7 +2546,8 @@ function listPlan({ filter, block, facet, excludeTags, creator, radical, decade,
   const { structures, words } = readQuery(query ?? '')
   // A whole description is found under its other spellings too, each one structure of its own.
   const others = alsoSearchIds(query ?? '', also).flatMap(ids => { const keys = structurePattern(ids); return keys?.length === 1 ? keys : [] })
-  const held = structures.flatMap(keys => keys.map(key => [...new Set([key, ...(keys.length === 1 ? others : [])])].map(row => `p:${row}`)))
+  const extraIdsVariants = structures.length === 1 && !words.length && variants?.length ? variantRows(variants) : []
+  const held = structures.flatMap((keys, sIdx) => keys.map((key, kIdx) => [...new Set([`p:${key}`, ...(keys.length === 1 ? others.map(row => `p:${row}`) : []), ...(sIdx === 0 && kIdx === 0 && keys.length === 1 ? extraIdsVariants : [])])]))
   const baseKey = unicodeBlock ?? (base !== 'all' ? base : null)
   const keys = [...(own ? [own] : []), ...(maker ? [maker] : []), ...(filed ? [filed] : []), ...(period ? [period] : []), ...marks, ...(baseKey ? [baseKey] : [])]
   // A spelling that is one character, the one the parts make, is found wherever a record names it: as a
