@@ -160,12 +160,26 @@ const canonicalTree = (tree: Tree): string =>
       : tree.op + tree.parts.map(canonicalTree).join('')
 const canonicalAbstract = (ids: string) => {
   const struct = idsAtLevel(ids, 'structure')
+  if (!struct.includes('⿻')) return struct
   const tree = treeOf(struct)
   return tree ? canonicalTree(tree) : struct
 }
 
 /** A description read once, for comparing with many. */
-export type Prepared = { text: string; normal: string; abstract: string; abstractExpanded: string; grouped: string; shape: string; leaves: string[]; keys: string[]; counts: Map<string, number>; placeholder: boolean }
+export type Prepared = { text: string; normal: string; grouped: string; shape: string; leaves: string[]; keys: string[]; counts: Map<string, number>; placeholder: boolean; _pre?: string; _post?: string }
+
+const preAbstract = (p: Prepared) => (p._pre ??= canonicalAbstract(p.text))
+const postAbstract = (p: Prepared) => (p._post ??= p.normal === p.text ? preAbstract(p) : canonicalAbstract(p.normal))
+const sameIdcOrder = (a: string, b: string) => {
+  let i = 0, j = 0
+  while (true) {
+    while (i < a.length && (a.charCodeAt(i) < 0x2FF0 || a.charCodeAt(i) > 0x2FFF) && a.charCodeAt(i) !== 0x31EF) i++
+    while (j < b.length && (b.charCodeAt(j) < 0x2FF0 || b.charCodeAt(j) > 0x2FFF) && b.charCodeAt(j) !== 0x31EF) j++
+    if (i === a.length || j === b.length) return i === a.length && j === b.length
+    if (a.charCodeAt(i) !== b.charCodeAt(j)) return false
+    i++; j++
+  }
+}
 
 export function prepare(ids: string, data: Data): Prepared | null {
   const tree = expand(ids, data)
@@ -173,8 +187,7 @@ export function prepare(ids: string, data: Data): Prepared | null {
   const leaves = leavesOf(tree), keys = leaves.map(groupKey)
   const counts = new Map<string, number>()
   for (const key of keys) counts.set(key, (counts.get(key) ?? 0) + 1)
-  const text = plain(ids), normal = write(tree)
-  return { text, normal, abstract: canonicalAbstract(text), abstractExpanded: canonicalAbstract(normal), grouped: write(tree, groupKey), shape: write(tree, () => '*'), leaves, keys, counts, placeholder: leaves.some(isPlaceholder) }
+  return { text: plain(ids), normal: write(tree), grouped: write(tree, groupKey), shape: write(tree, () => '*'), leaves, keys, counts, placeholder: leaves.some(isPlaceholder) }
 }
 
 const sameCounts = (a: string[], b: string[]) => { const left = [...a].sort(), right = [...b].sort(); return left.length === right.length && left.every((leaf, i) => leaf === right[i]) }
@@ -214,7 +227,8 @@ function tierOne(q: Prepared, c: Prepared | null, text: string, data: Data): Hit
   const open = !q.placeholder
   if (open && q.text === text) return { tier: 'same', score: 1 }
   if (!c) return null
-  if (open && (q.normal === c.normal || q.grouped === c.grouped || q.abstract === c.abstract || q.abstractExpanded === c.abstractExpanded)) return { tier: 'probable', score: 1 }
+  if (open && (q.normal === c.normal || q.grouped === c.grouped)) return { tier: 'probable', score: 1 }
+  if (open && ((sameIdcOrder(q.text, c.text) && preAbstract(q) === preAbstract(c)) || (q.shape === c.shape && postAbstract(q) === postAbstract(c)))) return { tier: 'probable', score: 1 }
   if (sameCounts(q.leaves, c.leaves)) return { tier: 'similar', score: REARRANGED }
   if (sameRemainderStrokes(q, c, data)) return { tier: 'similar', score: STROKE_SPLIT }
   const structured = q.shape !== '*' && q.shape === c.shape
