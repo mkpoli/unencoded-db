@@ -1,4 +1,4 @@
-import { readClaims } from '../src/lib/claims'
+import type { Claim } from '../src/lib/claims'
 import { ftsDocument, type SightingFields, type Via, type Cite } from '../src/lib/server/entries'
 import { executeD1, importD1 } from './d1'
 
@@ -97,11 +97,26 @@ for (const row of commentRows) {
   commentsByEntry.set(row.entry_id, list)
 }
 
+const parseJson = (raw: string | null): Record<string, unknown> | null => {
+  if (!raw) return null
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : null
+  } catch { return null }
+}
+
 const statements: string[] = [
   'DELETE FROM entry_fts WHERE rowid NOT IN (SELECT id FROM entries WHERE merged_into IS NULL AND hidden_at IS NULL);',
 ]
 for (const entry of entries) {
-  const claims = readClaims(claimsByEntry.get(entry.id) ?? [])
+  const claims: Claim[] = (claimsByEntry.get(entry.id) ?? []).map(row => ({
+    key: row.key,
+    kind: row.kind as Claim['kind'],
+    value: row.value,
+    data: parseJson(row.data),
+    sightings: [],
+    under: [],
+  }))
   const doc = ftsDocument(entry, claims, sightingsByEntry.get(entry.id) ?? [], commentsByEntry.get(entry.id) ?? [])
   statements.push(
     `DELETE FROM entry_fts WHERE rowid = ${entry.id};`,
