@@ -152,4 +152,6 @@ test('abstract-structure spellings surface positional, IVS, and BMP-tail duplica
   expect((await ask(event, q('⿱竹允'))).map(record => record.id)).toContain(20)
   expect((await ask(event, q('⿰龺一'))).map(record => record.id)).toContain(21)
   expect((await ask(event, q('⿰水⿱艸木'))).map(record => record.id)).toContain(22)
+  // Unchanged abstract parts must not displace IWDS mates at the SPELLINGS_MAX cap.
+  expect(spellings('⿰王明', ['日', '冂', '二'])).toEqual(expect.arrayContaining(['p:壬', 'p:曰']))
 })
