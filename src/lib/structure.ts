@@ -47,12 +47,36 @@ export const partsOf = (ids: string) => [...new Set([...ids].filter(char => !/[\
 export const partRowsOf = (ids: string) => [...new Set([...partsOf(ids), ...structureKeys(ids)])].map(key => `p:${key}`)
 
 const HAS_OPEN = /[？⬚＋]/u
-/** The abstract-structure row (`p:s:<structure>`) for a complete description without open slots, folding positional and UCV L1 forms. */
-export function abstractStructureRow(ids: string): string | null {
+/** The abstract-structure string(s) for a complete description without open slots (both orders for a top-level binary overlay `⿻`). */
+export function abstractStructures(ids: string): string[] {
   const structure = idsAtLevel(ids, 'structure')
-  if (HAS_OPEN.test(structure)) return null
+  if (HAS_OPEN.test(structure)) return []
   const tree = treeOf(structure)
-  return tree && typeof tree !== 'string' ? `p:s:${write(tree)}` : null
+  if (!tree || typeof tree === 'string') return []
+  if (tree.op === '⿻' && tree.parts.length === 2) {
+    const [a, b] = tree.parts.map(part => write(part))
+    return [...new Set([`⿻${a}${b}`, `⿻${b}${a}`])]
+  }
+  return [write(tree)]
+}
+
+/**
+ * The abstract-structure row(s) (`p:s:<structure>`) filed for a description when its abstract structure
+ * differs from its own normalized spelling, so exact matches never store a duplicate row.
+ */
+export function abstractStructureRows(ids: string): string[] {
+  const own = treeOf(ids)
+  const ownSet = new Set<string>()
+  if (own && typeof own !== 'string') {
+    if (own.op === '⿻' && own.parts.length === 2) {
+      const [a, b] = own.parts.map(part => write(part))
+      ownSet.add(`⿻${a}${b}`)
+      ownSet.add(`⿻${b}${a}`)
+    } else {
+      ownSet.add(write(own))
+    }
+  }
+  return abstractStructures(ids).filter(structure => !ownSet.has(structure)).map(structure => `p:s:${structure}`)
 }
 
 type Pattern = null | string | { op: string; parts: Pattern[] }

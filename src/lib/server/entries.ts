@@ -27,7 +27,7 @@ import { WHO, WHO_COLUMNS } from './people'
 import type { Tag } from '$lib/tags'
 import { BRANCH_MIN, fileRecord, KANGXI, parsePath, pathsOf, radicalEquivalent } from '$lib/radicals'
 import { groupMates } from '$lib/similar'
-import { abstractStructureRow, partRowsOf, partsOf, structurePattern } from '$lib/structure'
+import { abstractStructureRows, abstractStructures, partRowsOf, partsOf, structurePattern } from '$lib/structure'
 import { codedRecord, recordCode } from '$lib/code'
 import type { RelationKind } from '$lib/related'
 import { PART_RUN_MAX, PART_SPELLINGS_MAX } from '$lib/ids-variants'
@@ -510,10 +510,7 @@ function wordTags(entry: TagInput, claims: readonly Claim[], sightings: Sighting
 export { partsOf }
 // A record is found by the parts, the structures, and the abstract structure (`p:s:`) of each description it states (`p:`), read by key like a word and kept the same way.
 function partTags(claims: readonly Claim[]) {
-  return [...new Set(claims.filter(claim => claim.kind === 'ids').flatMap(claim => {
-    const abstract = abstractStructureRow(claim.value)
-    return abstract ? [...partRowsOf(claim.value), abstract] : partRowsOf(claim.value)
-  }))]
+  return [...new Set(claims.filter(claim => claim.kind === 'ids').flatMap(claim => [...partRowsOf(claim.value), ...abstractStructureRows(claim.value)]))]
 }
 
 // The year a list is read by: a record's first year as a number, which keeps no leading zero.
@@ -2550,9 +2547,16 @@ function listPlan({ filter, block, facet, excludeTags, creator, radical, decade,
   // A whole description is found under its other spellings too, each one structure of its own.
   const others = alsoSearchIds(query ?? '', also).flatMap(ids => { const keys = structurePattern(ids); return keys?.length === 1 ? keys : [] })
   const held = structures.flatMap(keys => keys.map(key => {
+    const spellings = keys.length === 1 ? [key, ...others] : [key]
     // Explicit variation-selector queries stay exact; plain/structure queries also match abstract structure.
-    const abstract = keys.length === 1 && idsAtLevel(key, 'plain') === key ? abstractStructureRow(key) : null
-    return [...new Set([...[key, ...(keys.length === 1 ? others : [])].map(row => `p:${row}`), ...(abstract ? [abstract] : [])])]
+    const abstractTags = keys.length === 1
+      ? spellings.flatMap(spelling => {
+          if (idsAtLevel(spelling, 'plain') !== spelling) return []
+          const [primary] = abstractStructures(spelling)
+          return primary ? [...(primary !== spelling ? [`p:${primary}`] : []), `p:s:${primary}`] : []
+        })
+      : []
+    return [...new Set([...spellings.map(row => `p:${row}`), ...abstractTags])]
   }))
   const baseKey = unicodeBlock ?? (base !== 'all' ? base : null)
   const keys = [...(own ? [own] : []), ...(maker ? [maker] : []), ...(filed ? [filed] : []), ...(period ? [period] : []), ...marks, ...(baseKey ? [baseKey] : [])]

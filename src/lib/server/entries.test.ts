@@ -352,18 +352,32 @@ describe('search', () => {
     expect((await list(db, { query: '亻 艹' }))!.tiles).toEqual([])
   })
 
-  test('finds whole descriptions across positional, variation-selector, and BMP-tail forms via abstract structure', async () => {
+  test('finds whole descriptions across positional, variation-selector, BMP-tail, overlay, and alternate-spelling forms via abstract structure', async () => {
     const bamboo = await createEntry(db, described('⿱𥫗允'), seen(), [], who)
     const waterGrass = await createEntry(db, described('⿰氵⿱艹\uFE00木'), seen(), [], who)
     const bmpTail = await createEntry(db, described('⿰𠦝一'), seen(), [], who)
     const fullBamboo = await createEntry(db, described('⿱竹⿰竹竹'), seen(), [], who)
+    const overlay = await createEntry(db, described('⿻戸木'), seen(), [], who)
+    const altVariant = await createEntry(db, described('⿱艹\uFE00⿰日寺'), seen(), [], who)
     expect((await list(db, { query: '⿱竹允' }))!.tiles.map(tile => tile.id)).toEqual([bamboo])
     expect((await list(db, { query: 'UD竹允' }))!.tiles.map(tile => tile.id)).toEqual([bamboo])
     expect((await list(db, { query: '⿰水⿱艸木' }))!.tiles.map(tile => tile.id)).toEqual([waterGrass])
     expect((await list(db, { query: '⿰龺一' }))!.tiles.map(tile => tile.id)).toEqual([bmpTail])
+    expect((await list(db, { query: '⿻木戶' }))!.tiles.map(tile => tile.id)).toEqual([overlay])
+    expect((await list(db, { query: '⿱艹時', also: ['⿱艹⿰日寺'] }))!.tiles.map(tile => tile.id)).toEqual([altVariant])
     expect((await searchTotal(db, { query: '⿱竹允' }))?.n).toBe(1)
     // Single-part search stays verbatim on stored parts, so 竹 finds only full-form 竹.
     expect((await list(db, { query: '竹' }))!.tiles.map(tile => tile.id)).toEqual([fullBamboo])
+  })
+
+  test('abstract-structure search does not double-count exact matches against the searchTotal cap', async () => {
+    const n = 900
+    raw.prepare(`WITH RECURSIVE seq(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM seq WHERE x < ?)
+      INSERT INTO entries(id, ids, created_by, created_at, updated_at) SELECT x, '⿰木木', ?, '2026', '2026' FROM seq`).run(n, who.actor)
+    raw.exec("INSERT INTO entry_tags(tag, entry_id) SELECT 'all', id FROM entries")
+    raw.exec("INSERT INTO entry_tags(tag, entry_id) SELECT 'p:⿰木木', id FROM entries")
+    raw.prepare("INSERT OR REPLACE INTO tag_counts(tag, n) VALUES ('all', ?)").run(n)
+    expect(await searchTotal(db, { query: '⿰木木' })).toEqual({ n, floor: false, pool: n })
   })
 
   test('rare and absent terms scan bounded candidate ranges and continue without skipping', async () => {

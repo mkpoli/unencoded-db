@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { abstractStructureRow, isOperator, partRowsOf } from '$lib/structure'
+import { abstractStructureRows, isOperator, partRowsOf } from '$lib/structure'
 import { newClaim, readClaims, type Claim } from '$lib/claims'
 import { addSighting, claimedBy, createEntry, editEntry, editSighting, exportPage, getEntry, getSighting, history, list, mediaVisible, mergeEntry, readSightingFields, redactRevision, restoreSighting, revertEntry, setHidden, sourcePage, unmergeEntry, type EntryFields, type SightingFields, type StoredImage, type Via } from './entries'
 import { readFileSync } from 'node:fs'
@@ -513,11 +513,12 @@ describe('part rows', () => {
   test('a record has one part row per distinct part of each of its descriptions, kept current on every write', async () => {
     const { db, raw } = open()
     const id = await createEntry(db, fields([claim('ids', '⿰⺅⿱木木'), claim('ids', '⿰⼈水')]), seen({ report_date: '1930' }), [], who)
-    const rows = [...new Set([...partRowsOf('⿰⺅⿱木木'), ...partRowsOf('⿰⼈水'), abstractStructureRow('⿰⺅⿱木木')!, abstractStructureRow('⿰⼈水')!])].sort()
-    expect(rows).toEqual(expect.arrayContaining(['p:人', 'p:亻', 'p:木', 'p:水', 'p:⿰', 'p:⿱', 'p:⿱木木', 'p:⿰亻？', 'p:⿰？水', 'p:s:⿰人⿱木木', 'p:s:⿰人水']))
+    const rows = [...new Set([...partRowsOf('⿰⺅⿱木木'), ...partRowsOf('⿰⼈水'), ...abstractStructureRows('⿰⺅⿱木木'), ...abstractStructureRows('⿰⼈水')])].sort()
+    expect(rows).toEqual(expect.arrayContaining(['p:人', 'p:亻', 'p:木', 'p:水', 'p:⿰', 'p:⿱', 'p:⿱木木', 'p:⿰亻？', 'p:⿰？水', 'p:s:⿰人⿱木木']))
+    expect(rows).not.toContain('p:s:⿰人水')
     expect(parts(raw)).toEqual(rows.map(tag => ({ entry_id: id, tag, sightings: 0, year: null })))
     await editEntry(db, id, 1, fields([claim('ids', '⿰火土')]), who, null)
-    expect(parts(raw).map(row => row.tag)).toEqual([...partRowsOf('⿰火土'), abstractStructureRow('⿰火土')!].sort())
+    expect(parts(raw).map(row => row.tag)).toEqual([...partRowsOf('⿰火土'), ...abstractStructureRows('⿰火土')].sort())
     await setHidden(db, { entry: id }, true, who, null)
     expect(parts(raw)).toEqual([])
     expect((raw.query("SELECT tag FROM tag_counts WHERE tag GLOB 'p:*'").all())).toEqual([])
