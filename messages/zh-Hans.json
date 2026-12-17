@@ -60,6 +60,7 @@
   "browse.noSearchTerms": "请输入要搜索的词或字符。",
   "browse.queryTooLong": "搜索内容不能超过200个字符。",
   "browse.all": "全部",
+  "browse.addTag": "添加标签…",
   "browse.excludeTag": "排除标签",
   "browse.excludeNone": "无",
   "browse.containsScript": "含有附属文字",

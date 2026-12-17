@@ -60,6 +60,7 @@
   "browse.noSearchTerms": "検索する語または文字を入力してください。",
   "browse.queryTooLong": "検索語は200文字以内で入力してください。",
   "browse.all": "すべて",
+  "browse.addTag": "タグを追加…",
   "browse.excludeTag": "除外タグ",
   "browse.excludeNone": "なし",
   "browse.containsScript": "付属文字を含む",

@@ -4,6 +4,8 @@ import { NEEDS, STATUSES } from './scripts'
 import { isPlannedBlock, isUnicodeBlock } from './unicode-blocks'
 import { cleanExcludeTags, parseYearBound } from './browse-prefs'
 
+export const TAGS_FILTER_MAX = 5
+
 export interface BrowseState {
   query?: string | null
   also?: readonly string[]
@@ -11,8 +13,8 @@ export interface BrowseState {
   filter?: string | null
   block?: string | null
   collection?: string | null
-  contains?: string | null
-  tag?: string | null
+  contains?: string | readonly string[] | null
+  tag?: string | readonly string[] | null
   excludeTags?: readonly string[]
   creator?: string | null
   radical?: string | null
@@ -41,6 +43,21 @@ function uniqueNonEmpty(values?: readonly string[]): string[] {
   return result
 }
 
+function uniqueFacets(value?: string | readonly string[] | null): string[] {
+  if (!value) return []
+  const list = typeof value === 'string' ? [value] : value
+  const seen = new Set<string>()
+  const result: string[] = []
+  for (const raw of list) {
+    const item = raw.normalize('NFC').trim()
+    if (!item || seen.has(item)) continue
+    seen.add(item)
+    result.push(item)
+    if (result.length >= TAGS_FILTER_MAX) break
+  }
+  return result
+}
+
 /**
  * Builds canonical browse query parameters, omitting empty values, default sort/page/per,
  * stale `also` without `q`, stale `seed` outside `sort=random`, and `page` when `after` is set.
@@ -58,11 +75,21 @@ export function browseSearchParams(state: BrowseState): URLSearchParams {
   const block = state.block?.trim() ?? ''
   if (block && (isPlannedBlock(block) ? !filter : (STATUSES as readonly string[]).includes(filter) && isUnicodeBlock(block))) params.set('block', block)
   const collection = state.collection?.trim() ?? ''
-  const contains = state.contains?.trim() ?? ''
-  const tag = state.tag?.trim() ?? ''
-  if (collection) params.set('collection', collection)
-  else if (contains) params.set('contains', contains)
-  else if (tag) params.set('tag', tag)
+  let remainingFacets = TAGS_FILTER_MAX
+  if (collection) {
+    params.set('collection', collection)
+    remainingFacets--
+  }
+  for (const item of uniqueFacets(state.contains)) {
+    if (remainingFacets <= 0) break
+    params.append('contains', item)
+    remainingFacets--
+  }
+  for (const item of uniqueFacets(state.tag)) {
+    if (remainingFacets <= 0) break
+    params.append('tag', item)
+    remainingFacets--
+  }
   for (const excluded of cleanExcludeTags(state.excludeTags)) params.append('not', excluded)
   const creator = state.creator?.trim() ?? ''
   if (creator) params.set('creator', creator)
@@ -113,7 +140,13 @@ export function cleanBrowseSearch(search: string | URLSearchParams): string {
   const pageRaw = input.get('page')?.trim() ?? ''
   const page = /^[1-9]\d*$/.test(pageRaw) ? Number(pageRaw) : null
   const legacyScript = input.get('script')?.trim() ?? ''
-  const rawTag = input.get('tag') ?? input.get('genre') ?? (legacyScript && legacyScript !== 'other' ? legacyScript : null)
+  const rawTags = input.has('tag')
+    ? input.getAll('tag')
+    : input.has('genre')
+      ? input.getAll('genre')
+      : legacyScript && legacyScript !== 'other'
+        ? [legacyScript]
+        : []
   const params = browseSearchParams({
     query: input.get('q'),
     also: input.getAll('also'),
@@ -121,8 +154,8 @@ export function cleanBrowseSearch(search: string | URLSearchParams): string {
     filter: input.get('filter'),
     block: input.get('block'),
     collection: input.get('collection'),
-    contains: input.get('contains')?.normalize('NFC') ?? null,
-    tag: rawTag?.normalize('NFC') ?? null,
+    contains: input.getAll('contains'),
+    tag: rawTags,
     excludeTags: input.getAll('not'),
     creator: input.get('creator')?.normalize('NFC') ?? null,
     radical: input.get('radical')?.normalize('NFC') ?? null,

@@ -2455,7 +2455,7 @@ export async function mediaVisible(db: D1Database, key: string) {
     UNION ALL SELECT 1 FROM sighting_via_media x INDEXED BY sighting_via_media_by_image ${live} AND x.image_key = ?1 UNION ALL SELECT 1 FROM sighting_via_media x INDEXED BY sighting_via_media_by_thumb ${live} AND x.thumb_key = ?1 LIMIT 1`).bind(key).first())
 }
 
-export type Listing = { filter?: string | null; block?: string | null; facet?: string | null; hashTags?: readonly string[]; matchedTags?: readonly string[]; excludeTags?: readonly string[]; creator?: string | null; radical?: string | null; decade?: string | null; yearFrom?: number | null; yearTo?: number | null; within?: readonly string[]; without?: readonly string[]; query?: string | null; also?: readonly string[]; variants?: readonly string[]; order?: Order; seed?: number | null; after?: string | null; limit?: number }
+export type Listing = { filter?: string | null; block?: string | null; facet?: string | null; facets?: readonly string[]; hashTags?: readonly string[]; matchedTags?: readonly string[]; excludeTags?: readonly string[]; creator?: string | null; radical?: string | null; decade?: string | null; yearFrom?: number | null; yearTo?: number | null; within?: readonly string[]; without?: readonly string[]; query?: string | null; also?: readonly string[]; variants?: readonly string[]; order?: Order; seed?: number | null; after?: string | null; limit?: number }
 // The candidates one read of a search tests: more than the largest page, so one read can fill a page.
 export const SEARCH_WINDOW = 288
 
@@ -2630,6 +2630,20 @@ export function alsoSearchParts(query: string, values: readonly string[] = []) {
 /** The other spellings a search is made under: of a whole description, or of a query that is parts alone. */
 export const alsoSearch = (query: string, values: readonly string[] = []) => exactSearchIds(query) ? alsoSearchIds(query, values) : alsoSearchParts(query, values)
 
+// Required facet keys (`c:`, `t:`, `cs:`), or null when any key is malformed or too many are given.
+export const FACETS_MAX = 5
+export function requiredFacetTags(facets: readonly string[] = []) {
+  if (facets.length > FACETS_MAX) return null
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const raw of facets) {
+    const key = facetTag(raw)
+    if (!key) return null
+    if (!seen.has(key)) { seen.add(key); out.push(key) }
+  }
+  return out
+}
+
 // Tags excluded from a listing (`t:`), or null when any name is malformed or too many are given.
 export function excludeFacetTags(tags: readonly string[] = []) {
   if (tags.length > 10) return null
@@ -2658,9 +2672,9 @@ type SearchClause = { tags?: readonly string[]; fts?: string }
 // The keys every row of a listing holds and the clauses it is searched for. `spelt` are alternative spellings
 // (other part spellings, or full-text matching for multi-part queries) any of which satisfies the search.
 // Null names a listing that is not one.
-function listPlan({ filter, block, facet, hashTags, matchedTags, excludeTags, creator, radical, decade, yearFrom, yearTo, within, without, query, also, variants }: Listing) {
-  const base = listTag(filter), unicodeBlock = blockTag(filter, block), own = facetTag(facet), requiredTags = excludeFacetTags(hashTags), matchedTagKeys = excludeFacetTags(matchedTags), exclude = excludeFacetTags(excludeTags), years = yearRangeOf(yearFrom, yearTo), maker = creatorTag(creator), filed = radicalTag(radical), period = decadeTag(decade), marks = markTags(within, without)
-  if (!base || unicodeBlock === undefined || own === undefined || !requiredTags || !matchedTagKeys || !exclude || !years || maker === undefined || filed === undefined || period === undefined || !marks) return null
+function listPlan({ filter, block, facet, facets, hashTags, matchedTags, excludeTags, creator, radical, decade, yearFrom, yearTo, within, without, query, also, variants }: Listing) {
+  const base = listTag(filter), unicodeBlock = blockTag(filter, block), own = facetTag(facet), extraFacets = requiredFacetTags(facets), requiredTags = excludeFacetTags(hashTags), matchedTagKeys = excludeFacetTags(matchedTags), exclude = excludeFacetTags(excludeTags), years = yearRangeOf(yearFrom, yearTo), maker = creatorTag(creator), filed = radicalTag(radical), period = decadeTag(decade), marks = markTags(within, without)
+  if (!base || unicodeBlock === undefined || own === undefined || !extraFacets || !requiredTags || !matchedTagKeys || !exclude || !years || maker === undefined || filed === undefined || period === undefined || !marks) return null
   if (searchProblem(query ?? '')) return null
   const { structures, words, text, fts, quoted } = readQuery(query ?? '')
   // A whole description is found under its other spellings too, each one structure of its own.
@@ -2679,7 +2693,7 @@ function listPlan({ filter, block, facet, hashTags, matchedTags, excludeTags, cr
     return variantFts ? { tags, fts: variantFts } : { tags }
   }))
   const baseKey = unicodeBlock ?? (base !== 'all' ? base : null)
-  const keys = [...new Set([...(own ? [own] : []), ...requiredTags, ...(maker ? [maker] : []), ...(filed ? [filed] : []), ...(period ? [period] : []), ...marks, ...(baseKey ? [baseKey] : [])])]
+  const keys = [...new Set([...(own ? [own] : []), ...extraFacets, ...requiredTags, ...(maker ? [maker] : []), ...(filed ? [filed] : []), ...(period ? [period] : []), ...marks, ...(baseKey ? [baseKey] : [])])]
 
   const spelt: SearchClause[][] = []
   const textClauses: SearchClause[] = []

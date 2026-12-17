@@ -1,6 +1,6 @@
 import { taxonomy } from '$lib/server/tags'
 import { error, redirect } from '@sveltejs/kit'
-import { alsoSearch, blockTag, counts, creatorCounts, creatorTag, cursorOf, decadeTag, excludeFacetTags, facetTag, list, listTag, markTags, pageCount, pageCursor, pageOf, radicalTag, searchProblem, searchTotal, yearRangeOf } from '$lib/server/entries'
+import { alsoSearch, blockTag, counts, creatorCounts, creatorTag, cursorOf, decadeTag, excludeFacetTags, list, listTag, markTags, pageCount, pageCursor, pageOf, radicalTag, requiredFacetTags, searchProblem, searchTotal, yearRangeOf } from '$lib/server/entries'
 import { env } from '$lib/server/guard'
 import { tileGlyphs } from '$lib/server/glyphs'
 import { tileCuts } from '$lib/server/tile-cuts'
@@ -11,7 +11,7 @@ import { BROWSE_PREFS_COOKIE, cleanExcludeTags, parseBrowsePrefs, parseYearBound
 import { exactTagMatches, extractHashTags } from '$lib/tag-search'
 import type { PageServerLoad } from './$types'
 
-const FILTER_PARAMS = ['q', 'filter', 'block', 'collection', 'tag', 'genre', 'script', 'creator', 'radical', 'decade', 'in', 'out', 'not', 'from', 'to', 'after', 'page'] as const
+const FILTER_PARAMS = ['q', 'filter', 'block', 'collection', 'contains', 'tag', 'genre', 'script', 'creator', 'radical', 'decade', 'in', 'out', 'not', 'from', 'to', 'after', 'page'] as const
 
 export const load: PageServerLoad = async (event) => {
   const { searchParams } = event.url
@@ -43,11 +43,16 @@ export const load: PageServerLoad = async (event) => {
   }
   const filter = searchParams.get('filter') || null
   const block = searchParams.get('block') || null
-  // A collection, component sub-script, or tag narrows the list: ?collection=, ?contains=, ?tag= (or legacy ?genre=).
-  const genre = searchParams.get('genre'), collection = searchParams.get('collection'), rawContains = searchParams.get('contains'), rawTag = searchParams.get('tag')
-  const requestedContains = rawContains?.normalize('NFC').trim() || null
-  const requestedTag = (rawTag ?? genre)?.normalize('NFC') ?? null
-  const rawFacet = collection ? `c:${collection}` : requestedContains ? `cs:${requestedContains}` : requestedTag ? `t:${requestedTag}` : null
+  // Collections, component sub-scripts, and tags narrow the list: ?collection=, ?contains= (repeatable), ?tag= (repeatable, or legacy ?genre=).
+  const collection = searchParams.get('collection')?.normalize('NFC').trim() || null
+  const submittedTags = (searchParams.has('tag') ? searchParams.getAll('tag') : searchParams.getAll('genre')).map(v => v.normalize('NFC').trim()).filter(Boolean)
+  const rawContains = [...new Set([...searchParams.getAll('contains').map(v => v.normalize('NFC').trim()).filter(Boolean), ...submittedTags.filter(v => v.startsWith('cs:')).map(v => v.slice(3)).filter(Boolean)])]
+  const rawTags = [...new Set(submittedTags.filter(v => !v.startsWith('cs:')))]
+  const rawFacets = [
+    ...(collection ? [`c:${collection}`] : []),
+    ...rawContains.map(v => `cs:${v}`),
+    ...rawTags.map(v => `t:${v}`),
+  ]
   // A maker keeps the list to the records that name them as the one who made the character: ?creator=陸貫一.
   const requestedCreator = searchParams.get('creator')?.normalize('NFC').trim() || null
   // A radical keeps the list to the records filed under its path: ?radical=儿兄克.
@@ -79,7 +84,7 @@ export const load: PageServerLoad = async (event) => {
     dealt.searchParams.set('seed', String(crypto.getRandomValues(new Uint32Array(1))[0]))
     redirect(302, `${dealt.pathname}${dealt.search}`)
   }
-  if (!listTag(filter) || blockTag(filter, block) === undefined || facetTag(rawFacet) === undefined || !excludeFacetTags(rawExcluded) || rawFrom === undefined || rawTo === undefined || !yearRangeOf(rawFrom, rawTo) || creatorTag(requestedCreator) === undefined || radicalTag(radical) === undefined || decadeTag(decade) === undefined || !markTags(within, without)) error(404)
+  if (!listTag(filter) || blockTag(filter, block) === undefined || !requiredFacetTags(rawFacets) || !excludeFacetTags(rawExcluded) || rawFrom === undefined || rawTo === undefined || !yearRangeOf(rawFrom, rawTo) || creatorTag(requestedCreator) === undefined || radicalTag(radical) === undefined || decadeTag(decade) === undefined || !markTags(within, without)) error(404)
   const searchError = searchProblem(query)
   // A record's code typed whole, R+0022 or 天天玄玄, opens the record it names.
   const coded = placed === null && number === 1 ? parseRecordCode(query) : null
@@ -92,19 +97,26 @@ export const load: PageServerLoad = async (event) => {
     coded ? db.prepare('SELECT COALESCE(m.id, e.id) AS id FROM entries e LEFT JOIN entries m ON m.id = e.merged_into WHERE e.id = ? AND e.hidden_at IS NULL AND (e.merged_into IS NULL OR m.hidden_at IS NULL)').bind(coded).first<{ id: number }>() : null,
   ])
   const resolveTag = (value: string) => tags.find(item => item.name === value || item.label === value || item.aliases.includes(value))?.name ?? value
-  const contains = requestedContains ? resolveTag(requestedContains) : null
-  const tag = requestedTag ? resolveTag(requestedTag) : null
-  // Redirect ?tag=<script> to ?contains=<script> when the script only appears as embedded component sub-scripts.
-  if (!collection && !contains && tag && (tags.find(item => item.name === tag)?.n ?? 0) === 0 && (totals[`cs:${tag}`] ?? 0) > 0) {
+  const contains = [...new Set(rawContains.map(resolveTag))]
+  const selectedTags = [...new Set(rawTags.map(resolveTag))]
+  // Redirect ?tag=<script> to ?contains=<script> when a script only appears as embedded component sub-scripts.
+  const movedToContains = selectedTags.filter(name => (tags.find(item => item.name === name)?.n ?? 0) === 0 && (totals[`cs:${name}`] ?? 0) > 0)
+  if (movedToContains.length) {
     const next = new URL(event.url)
     next.searchParams.delete('tag')
     next.searchParams.delete('genre')
-    next.searchParams.set('contains', tag)
+    next.searchParams.delete('contains')
+    for (const item of [...new Set([...contains, ...movedToContains])]) next.searchParams.append('contains', item)
+    for (const item of selectedTags.filter(name => !movedToContains.includes(name))) next.searchParams.append('tag', item)
     redirect(302, `${next.pathname}${next.search}`)
   }
   const excludeTags = cleanExcludeTags(rawExcluded.map(resolveTag))
   const yearFrom = rawFrom, yearTo = rawTo
-  const facet = collection ? `c:${collection}` : contains ? `cs:${contains}` : tag ? `t:${tag}` : null
+  const facets = [
+    ...(collection ? [`c:${collection}`] : []),
+    ...contains.map(v => `cs:${v}`),
+    ...selectedTags.map(v => `t:${v}`),
+  ]
   if (named) redirect(303, `/${event.params.locale}/${recordCode(named.id)}`)
   // `#tag` tokens filter by tag directly; plain queries matching a tag's name/label/alias also find records under that tag.
   const { tags: hashTags, rest: searchQuery } = searchError ? { tags: [] as string[], rest: query } : extractHashTags(query, tags)
@@ -120,7 +132,7 @@ export const load: PageServerLoad = async (event) => {
   const variantItems = expanded.variantItems
   const derived = expanded.derived
   const searchVariants = [...variants, ...derived.map(item => item.ids)]
-  const unplaced = { filter, block, facet, hashTags, matchedTags, excludeTags, creator, radical, decade, yearFrom, yearTo, within, without, query: searchQuery, also, variants: searchVariants, order, seed, limit: per }
+  const unplaced = { filter, block, facets, hashTags, matchedTags, excludeTags, creator, radical, decade, yearFrom, yearTo, within, without, query: searchQuery, also, variants: searchVariants, order, seed, limit: per }
   // The pages are counted where the list is opened, not on the reads that add to it.
   // On page 1 (or cursor reads), there is no page cursor to look up first, so list/count/total run in one wave.
   let start: string | null | undefined = null
@@ -156,5 +168,5 @@ export const load: PageServerLoad = async (event) => {
     tileGlyphs(event.platform, event.url.origin, page?.tiles ?? [], event.locals.glyphStyle),
     tileCuts(db, page?.tiles ?? []),
   ])
-  return { ...(page ?? { tiles: [], next: null, partial: false, read: 0 }), counts: totals, tags, groups, total, pages, per, records: counted?.records ?? null, recordsFloor: counted?.floor ?? false, number, glyphs, cuts, filter, block, collection, contains, tag, excludeTags, creator, creators, radical: radical?.normalize('NFC') ?? null, decade, yearFrom, yearTo, within, without, query, also, variants, variantItems, derived, exact, searchError: effectiveSearchError, order, seed, continued: after !== null && query.length > 0 }
+  return { ...(page ?? { tiles: [], next: null, partial: false, read: 0 }), counts: totals, tags, groups, total, pages, per, records: counted?.records ?? null, recordsFloor: counted?.floor ?? false, number, glyphs, cuts, filter, block, collection, contains, selectedTags, excludeTags, creator, creators, radical: radical?.normalize('NFC') ?? null, decade, yearFrom, yearTo, within, without, query, also, variants, variantItems, derived, exact, searchError: effectiveSearchError, order, seed, continued: after !== null && query.length > 0 }
 }

@@ -60,6 +60,7 @@
   "browse.noSearchTerms": "검색할 단어나 문자를 입력하세요.",
   "browse.queryTooLong": "검색어는 200자 이내로 입력하세요.",
   "browse.all": "전체",
+  "browse.addTag": "태그 추가…",
   "browse.excludeTag": "제외 태그",
   "browse.excludeNone": "없음",
   "browse.containsScript": "부속 문자 포함",
