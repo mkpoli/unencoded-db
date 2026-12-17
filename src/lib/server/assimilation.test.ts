@@ -43,7 +43,9 @@ describe('cross-script assimilation search in RCC', () => {
     expect(assimilationStructures('⿹了丶')).toEqual(['⿹3丶'])
     expect(assimilationStructures('⿰彳卫')).toEqual(['⿰彳ヱ'])
     expect(assimilationStructures('⿰卜云')).toEqual(['⿰ト云'])
-    expect(assimilationStructures('⿰木口')).toEqual([])
+    expect(assimilationStructures('⿰舟カ')).toEqual(['⿰舟力'])
+    expect(assimilationStructures('⿰木口')).toEqual(['⿰木ロ'])
+    expect(assimilationStructures('⿰木火')).toEqual([])
   })
 
   test('candidate spellings include assimilated structures and parts for duplicate lookup', () => {

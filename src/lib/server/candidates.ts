@@ -21,8 +21,8 @@ export type Candidate = { id: number; ids: string | null; layout: string | null;
 
 /**
  * The part and abstract-structure rows to read: each distinct part of the query as written, its abstract
- * whole structure (`p:` and `p:s:`), folded base parts (`p:` when changed), IWDS mates, and remaining
- * abstract part rows (`p:s:`), up to `SPELLINGS_MAX`.
+ * whole structure (`p:` and `p:s:`), folded base parts (`p:` when changed), IWDS mates, cross-script
+ * assimilation structures/parts, and remaining abstract part rows (`p:s:`), up to `SPELLINGS_MAX`.
  */
 export function spellings(ids: string, expansion: readonly string[] = []) {
   const own = [...new Set([...partsOf(ids), ...expansion.map(radicalEquivalent)])]
@@ -33,7 +33,7 @@ export function spellings(ids: string, expansion: readonly string[] = []) {
   const foldedBases = own.flatMap(part => { const base = abstractPart(part); return base !== part ? [`p:${base}`] : [] })
   const mates = own.flatMap(groupMates).map(part => `p:${part}`)
   const abstractParts = own.map(part => `p:s:${abstractPart(part)}`)
-  return [...new Set([...own.map(part => `p:${part}`), ...assimilatedWhole, ...assimilatedParts, ...whole, ...foldedBases, ...mates, ...abstractParts])].slice(0, SPELLINGS_MAX)
+  return [...new Set([...own.map(part => `p:${part}`), ...whole, ...foldedBases, ...mates, ...assimilatedWhole, ...assimilatedParts, ...abstractParts])].slice(0, SPELLINGS_MAX)
 }
 
 export const spellingStatement = (db: D1Database, tag: string) =>
