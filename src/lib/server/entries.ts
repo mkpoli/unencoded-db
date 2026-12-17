@@ -26,8 +26,9 @@ import { FILE_ROWS, ensureTags, filedUnder } from './tags'
 import { WHO, WHO_COLUMNS } from './people'
 import type { Tag } from '$lib/tags'
 import { BRANCH_MIN, fileRecord, KANGXI, parsePath, pathsOf, radicalEquivalent } from '$lib/radicals'
+import { assimilationEquivalents } from 'han-compose/assimilation-forms'
 import { groupMates } from '$lib/similar'
-import { abstractPart, abstractStructureRows, isOperator, partRowsOf, partsOf, structurePattern } from '$lib/structure'
+import { abstractPart, abstractStructureRows, assimilationStructures, isOperator, partRowsOf, partsOf, structurePattern } from '$lib/structure'
 import { codedRecord, recordCode } from '$lib/code'
 import type { RelationKind } from '$lib/related'
 import { PART_RUN_MAX, PART_SPELLINGS_MAX } from '$lib/ids-variants'
@@ -2535,7 +2536,7 @@ const partRows = (part: string) => {
   const rows = [`p:${own}`]
   if (struct !== own) rows.push(`p:${struct}`)
   rows.push(`p:s:${struct}`)
-  for (const mate of groupMates(own)) {
+  for (const mate of [...assimilationEquivalents(own), ...groupMates(own)]) {
     if (rows.length > MATES_MAX) break
     const row = `p:${radicalEquivalent(mate)}`
     if (!rows.includes(row)) rows.push(row)
@@ -2671,7 +2672,7 @@ function listPlan({ filter, block, facet, hashTags, matchedTags, excludeTags, cr
   }
   const extraIdsVariants = structures.length === 1 && !fts && variants?.length ? variantRows(variants) : { rows: [], chars: [] }
   const held: SearchClause[] = structures.flatMap((keys, sIdx) => keys.map((key, kIdx) => {
-    const spellings = keys.length === 1 ? [key, ...others] : [key]
+    const spellings = keys.length === 1 ? [key, ...assimilationStructures(key), ...others] : [key, ...assimilationStructures(key)]
     const primary = sIdx === 0 && kIdx === 0 && keys.length === 1
     const tags = [...new Set([...spellings.map(row => `p:${row}`), ...spellings.flatMap(abstractOf), ...(primary ? extraIdsVariants.rows : [])])]
     const variantFts = primary && extraIdsVariants.chars.length ? ftsOrTerms(extraIdsVariants.chars) : null

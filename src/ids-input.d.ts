@@ -150,6 +150,10 @@ declare module 'han-compose/variants' {
   export function variationSequences(base: string): Promise<Map<string, string[]>>
 }
 
+declare module 'han-compose/assimilation-forms' {
+  export function assimilationEquivalents(text: string): readonly string[]
+}
+
 declare module 'han-compose/tree' {
   export function isShuishu(text: string | null): boolean
 }
