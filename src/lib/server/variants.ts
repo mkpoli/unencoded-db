@@ -11,6 +11,7 @@ import { isIdeograph } from '$lib/ideographs'
 
 export type VariantAssets = { fetch(input: RequestInfo | URL): Promise<Response> }
 export type VariantContext = { assets?: VariantAssets; fetch?: typeof fetch; origin?: string }
+export type ExpandedVariant = { form: string; sources: string[]; note?: string; hop: 1 | 2 }
 
 /** Maximum expanded variant forms merged into a search (bounded for D1 bind limits). */
 export const VARIANT_SEARCH_MAX = 18
@@ -223,13 +224,13 @@ export async function expandQueryVariants(
   context: VariantContext,
   db?: D1Database,
   limit = VARIANT_SEARCH_MAX,
-): Promise<{ variants: string[]; derived: DerivedVariant[]; direct: VariantLink[] }> {
+): Promise<{ variants: string[]; variantItems: ExpandedVariant[]; derived: DerivedVariant[]; direct: VariantLink[] }> {
   const trimmed = query.trim()
-  if (!trimmed) return { variants: [], derived: [], direct: [] }
+  if (!trimmed) return { variants: [], variantItems: [], derived: [], direct: [] }
   const isSingle = [...trimmed].length === 1
   const form = isSingle ? trimmed : cleanIds(trimmed)
   if (isSingle ? !isIdeograph(form) : (!isIdsSequence(form) || !isDescription(form))) {
-    return { variants: [], derived: [], direct: [] }
+    return { variants: [], variantItems: [], derived: [], direct: [] }
   }
   const store = createVariantStore(
     block => readShardText(`/variants/${block}.tsv`, context),
@@ -241,13 +242,23 @@ export async function expandQueryVariants(
     db ? dbRelationVariants(db, form, !isSingle) : Promise.resolve([]),
     isSingle ? Promise.resolve(null) : loadDeriveRules(context),
   ])
+  const directByTarget = new Map<string, VariantLink>()
+  for (const link of lookup.links) {
+    if (!directByTarget.has(link.target)) directByTarget.set(link.target, link)
+  }
+  const dbSet = new Set(fromDb)
   const seen = new Set<string>([form])
   const variants: string[] = []
+  const variantItems: ExpandedVariant[] = []
   // Prioritize live D1 relation claims (guaranteed to exist in this DB) before static han-variants expansion.
   for (const item of [...fromDb, ...expanded]) {
     if (seen.has(item)) continue
     seen.add(item)
     variants.push(item)
+    const link = directByTarget.get(item)
+    const sources = [...new Set([...(dbSet.has(item) ? ['rcc'] : []), ...(link?.sources ?? [])])]
+    const hop: 1 | 2 = dbSet.has(item) || link ? 1 : 2
+    variantItems.push({ form: item, sources, note: link?.note || undefined, hop })
     if (variants.length >= limit) break
   }
   const derived: DerivedVariant[] = []
@@ -260,7 +271,7 @@ export async function expandQueryVariants(
       if (derived.length >= remaining) break
     }
   }
-  return { variants, derived, direct: lookup.links }
+  return { variants, variantItems, derived, direct: lookup.links }
 }
 
 /** Clears the in-isolate shard and derivation rule caches (for tests). */

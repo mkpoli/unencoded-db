@@ -15,6 +15,7 @@
   import { cleanIds } from '$lib/ids'
   import { idsMessages } from '$lib/ids-messages'
   import { equivalentSpellings, isParts, partSpellings } from '$lib/ids-variants'
+  import { variantSourceBadge, variantSourceTitle } from '$lib/variant-sources'
   import { isDescription } from 'ids-input'
   import ChatLinks from '$lib/components/ChatLinks.svelte'
   import GlyphStyleTabs from '$lib/components/GlyphStyleTabs.svelte'
@@ -613,12 +614,20 @@
     {#if data.variants.length || data.derived.length || (data.exact && ([...data.query].length === 1 || isDescription(cleanIds(data.query))))}
       <div class="variant-bar">
         {#if data.variants.length || data.derived.length}
-          {#if data.variants.length}
+          {#if data.variantItems.length}
             <details class="found also">
-              <summary>{t('browse.variantsIncluded', { n: data.variants.length })}</summary>
+              <summary>{t('browse.variantsIncluded', { n: data.variantItems.length })}</summary>
               <ul>
-                {#each data.variants as variant}
-                  <li><a class="variant-chip" lang="zh" href={browseHref(href(), { ...currentState, query: variant, also: [], exact: true, page: null, after: null })}>{variant}</a></li>
+                {#each data.variantItems as item}
+                  {@const badge = variantSourceBadge(item.sources, item.hop)}
+                  <li>
+                    <a
+                      class="variant-chip"
+                      lang="zh"
+                      title={variantSourceTitle(item.sources, item.note, item.hop) || undefined}
+                      href={browseHref(href(), { ...currentState, query: item.form, also: [], exact: true, page: null, after: null })}
+                    >{item.form}{#if badge}<span class="variant-src" class:hop2={item.hop === 2}>{badge}</span>{/if}</a>
+                  </li>
                 {/each}
               </ul>
             </details>
@@ -734,9 +743,11 @@
   .also summary { cursor:pointer; color:var(--muted) }
   .also ul { display:flex; flex-wrap:wrap; gap:4px 12px; margin:6px 0 0; padding:0; list-style:none; overflow-wrap:anywhere }
   .variant-bar { display:flex; flex-wrap:wrap; align-items:baseline; gap:6px 14px }
-  .variant-chip { display:inline-flex; align-items:center; padding:1px 7px; border:1px solid var(--line); border-radius:6px; background:var(--surface); color:var(--ink); text-decoration:none; font-size:15px }
+  .variant-chip { display:inline-flex; align-items:center; gap:5px; padding:1px 7px; border:1px solid var(--line); border-radius:6px; background:var(--surface); color:var(--ink); text-decoration:none; font-size:15px }
   .variant-chip.derived { border-style:dashed }
   .variant-chip:hover { border-color:var(--line-strong) }
+  .variant-src { font-size:10px; line-height:1.2; padding:1px 4px; border-radius:4px; background:var(--surface-2, rgba(127,127,127,.14)); color:var(--muted); font-family:var(--ui-font, system-ui, sans-serif); letter-spacing:.01em }
+  .variant-src.hop2 { opacity:.75 }
   .exact-toggle { font-size:13px; white-space:nowrap }
   .ahead { display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px }
   @media (max-width: 38rem) {

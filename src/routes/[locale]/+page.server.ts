@@ -104,8 +104,9 @@ export const load: PageServerLoad = async (event) => {
   const variantLimit = Math.max(0, VARIANT_SEARCH_MAX - also.length)
   const expanded = !effectiveSearchError && !exact && variantLimit > 0 && isVariantExpandableQuery(searchQuery)
     ? await expandQueryVariants(searchQuery, { assets: event.platform?.env?.ASSETS, fetch: event.fetch, origin: event.url.origin }, db, variantLimit)
-    : { variants: [], derived: [], direct: [] }
+    : { variants: [], variantItems: [], derived: [], direct: [] }
   const variants = expanded.variants
+  const variantItems = expanded.variantItems
   const derived = expanded.derived
   const searchVariants = [...variants, ...derived.map(item => item.ids)]
   const unplaced = { filter, block, facet, hashTags, matchedTags, excludeTags, creator, radical, decade, yearFrom, yearTo, within, without, query: searchQuery, also, variants: searchVariants, order, seed, limit: per }
@@ -144,5 +145,5 @@ export const load: PageServerLoad = async (event) => {
     tileGlyphs(event.platform, event.url.origin, page?.tiles ?? [], event.locals.glyphStyle),
     tileCuts(db, page?.tiles ?? []),
   ])
-  return { ...(page ?? { tiles: [], next: null, partial: false, read: 0 }), counts: totals, tags, groups, total, pages, per, records: counted?.records ?? null, recordsFloor: counted?.floor ?? false, number, glyphs, cuts, filter, block, collection, tag, excludeTags, creator, creators, radical: radical?.normalize('NFC') ?? null, decade, yearFrom, yearTo, within, without, query, also, variants, derived, exact, searchError: effectiveSearchError, order, seed, continued: after !== null && query.length > 0 }
+  return { ...(page ?? { tiles: [], next: null, partial: false, read: 0 }), counts: totals, tags, groups, total, pages, per, records: counted?.records ?? null, recordsFloor: counted?.floor ?? false, number, glyphs, cuts, filter, block, collection, tag, excludeTags, creator, creators, radical: radical?.normalize('NFC') ?? null, decade, yearFrom, yearTo, within, without, query, also, variants, variantItems, derived, exact, searchError: effectiveSearchError, order, seed, continued: after !== null && query.length > 0 }
 }
