@@ -535,6 +535,7 @@
   </form>
 {/snippet}
 <Seo />
+<svelte:head><noscript><style>.filter-drawer[hidden]{display:flex!important}</style></noscript></svelte:head>
 <div class="page stack">
   <div class="heading">
     <div class="stack intro"><h1>{t('nav.browse')}</h1><p class="muted">{t('browse.intro')}</p><p class="chats"><ChatLinks /></p></div>
@@ -575,13 +576,14 @@
           {#each tagSections as section (section.type)}{#each section.shelves as shelf (shelf.group?.id ?? 0)}{@const visible = shelf.tags.filter(item => item.n > 0 && !selectedTags.includes(item.name))}{#if visible.length}<optgroup label={shelf.group ? `${t(`tagType.${section.type}`)} › ${shelf.group.label}` : t(`tagType.${section.type}`)}>{#each visible as item (item.name)}<option value={item.name} title={shownNote(item, locale()) || undefined}>{tagIndent(item.name)}{item.label} ({item.n})</option>{/each}</optgroup>{/if}{/each}{/each}
         </select>
       {/if}
-      <button class="button filters-toggle" class:has-active={extraFilterCount > 0} type="button" aria-expanded={filtersOpen} aria-controls="more-filters" onclick={() => filtersOpen = !filtersOpen}>
+      <button class="button filters-toggle" class:has-active={extraFilterCount > 0} type="button" aria-expanded={filtersOpen} aria-controls="more-filters" disabled={!mounted} onclick={() => filtersOpen = !filtersOpen}>
         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14M6 10h8M8.5 15h3" /></svg>
         <span>{t('browse.moreFilters')}</span>
         {#if extraFilterCount > 0}<span class="filter-badge">{extraFilterCount}</span>{/if}
         <span class="chevron" aria-hidden="true">⌄</span>
       </button>
       <button class="button submit-btn" type="submit" aria-busy={filtering || undefined}>{t('browse.filter')}</button>
+      {#if hasFilters && !hasActiveChips}<a class="text-link clear-filters" href={clearedFilters} onclick={() => saveBrowsePrefs([], null, null)}>{t('sources.clear')}</a>{/if}
     </div>
     <div id="more-filters" class="filter-drawer" hidden={!filtersOpen}>
       <div class="filter-grid">
@@ -806,7 +808,7 @@
   .filters-toggle svg { inline-size:15px; block-size:15px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round }
   .tools-toggle[aria-expanded="true"], .filters-toggle[aria-expanded="true"], .filters-toggle.has-active { border-color:var(--accent); color:var(--accent) }
   .tools-toggle[aria-expanded="true"] .chevron, .filters-toggle[aria-expanded="true"] .chevron { rotate:180deg }
-  .filter-badge { display:inline-flex; align-items:center; justify-content:center; min-inline-size:18px; block-size:18px; padding-inline:5px; border-radius:999px; background:var(--accent); color:#fff; font-size:11px; font-weight:600; line-height:1; font-variant-numeric:tabular-nums }
+  .filter-badge { display:inline-flex; align-items:center; justify-content:center; min-inline-size:18px; block-size:18px; padding-inline:5px; border-radius:999px; background:var(--accent-solid); color:var(--on-color); font-size:11px; font-weight:600; line-height:1; font-variant-numeric:tabular-nums }
   .filter-drawer { display:flex; flex-direction:column; gap:14px; margin-top:10px; padding-top:12px; border-top:1px solid var(--line) }
   .filter-drawer[hidden] { display:none }
   .filter-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:10px 12px; align-items:end }
