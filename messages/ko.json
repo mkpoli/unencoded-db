@@ -576,6 +576,7 @@
   "browse.alsoSearched": "다른 표기 {n}개도 검색",
   "browse.variantsIncluded": "이체자 {n}개 포함",
   "browse.derivedVariantsIncluded": "구조 도출 이체 {n}개 포함",
+  "browse.variantTwoHop": "2단계 연관 이체자",
   "browse.exactOnly": "정확히 일치만",
   "browse.includeVariants": "이체자 포함",
   "browse.pageLeft": "{n}페이지 남음",

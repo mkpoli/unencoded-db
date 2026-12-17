@@ -72,9 +72,9 @@ const seen = (place: string): SightingFields => ({
 })
 
 describe('server variant expansion and search', () => {
-  test('expands 叔 to include 𠦑 and other attested variants from sharded blocks', async () => {
+  test('expands 叔 to include 𠦑 and other attested variants with source provenance from sharded blocks', async () => {
     clearVariantsCache()
-    const { variants, direct } = await expandQueryVariants('叔', localContext)
+    const { variants, variantItems, direct } = await expandQueryVariants('叔', localContext)
     expect(variants).toContain('𠦑')
     expect(variants).toContain('尗')
     expect(variants).toContain('𡬟')
@@ -82,6 +82,17 @@ describe('server variant expansion and search', () => {
     expect(variants).toContain('𡭫')
     expect(variants.length).toBeLessThanOrEqual(VARIANTS_MAX)
     expect(direct.some(l => l.target === '𠦑' && l.widens)).toBe(true)
+    const item = variantItems.find(v => v.form === '𠦑')
+    expect(item?.hop).toBe(1)
+    expect(item?.sources).toContain('moedict-variants')
+    expect(item?.sources).toContain('cbeta')
+    expect(item?.note).toContain('A00474-002')
+
+    // Non-widening direct borrowing (七 -> 桼) reached via 2-hop widening (七 -> 漆 -> 桼) stays hop 2
+    const qi = await expandQueryVariants('七', localContext)
+    const qi2 = qi.variantItems.find(v => v.form === '桼')
+    expect(qi2?.hop).toBe(2)
+    expect(qi2?.sources).toEqual([])
   })
 
   test('searching 叔 with variants finds records for 𠦑 and unencoded IDS variants, while exact mode restricts to 叔', async () => {
