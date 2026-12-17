@@ -57,17 +57,32 @@ test('browseSearchParams omits empty and default values and preserves active fil
   expect(cleanBrowseSearch('?not=%E6%93%AC%E9%80%A0%E5%AD%97&from=1600&to=1949')).toBe('?not=%E6%93%AC%E9%80%A0%E5%AD%97&from=1600&to=1949')
 })
 
-test('browseSearchParams prefers collection over tag and after over page', () => {
+test('browseSearchParams combines collection, contains, and multiple tags while preferring after over page', () => {
   const params = browseSearchParams({
     collection: 'irg',
-    tag: 'hakka',
+    contains: ['latin', 'latin', 'kana'],
+    tag: ['hakka', 'hakka', '混種字'],
     page: 2,
     after: '10.20',
   })
   expect(params.get('collection')).toBe('irg')
-  expect(params.has('tag')).toBe(false)
+  expect(params.getAll('contains')).toEqual(['latin', 'kana'])
+  expect(params.getAll('tag')).toEqual(['hakka', '混種字'])
   expect(params.get('after')).toBe('10.20')
   expect(params.has('page')).toBe(false)
+})
+
+test('cleanBrowseSearch preserves multiple tags and contains filters and caps combined facets', () => {
+  expect(cleanBrowseSearch('?tag=hakka&tag=%E6%B7%B7%E7%A8%AE%E5%AD%97&contains=latin&contains=kana'))
+    .toBe('?contains=latin&contains=kana&tag=hakka&tag=%E6%B7%B7%E7%A8%AE%E5%AD%97')
+  const capped = browseSearchParams({
+    collection: 'irg',
+    contains: ['a', 'b', 'c', 'd', 'e'],
+    tag: ['t1', 't2', 't3', 't4', 't5', 't6'],
+  })
+  expect(capped.get('collection')).toBe('irg')
+  expect(capped.getAll('contains')).toEqual(['a', 'b', 'c', 'd', 'e'])
+  expect(capped.getAll('tag')).toEqual(['t1', 't2', 't3', 't4'])
 })
 
 test('browseHref returns bare locale path when no params remain', () => {

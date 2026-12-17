@@ -60,6 +60,7 @@
   "browse.noSearchTerms": "Nhập từ hoặc ký tự cần tìm.",
   "browse.queryTooLong": "Nội dung tìm kiếm không được quá 200 ký tự.",
   "browse.all": "Tất cả",
+  "browse.addTag": "Thêm thẻ…",
   "browse.excludeTag": "Loại trừ thẻ",
   "browse.excludeNone": "Không",
   "browse.containsScript": "Chứa văn tự phụ",

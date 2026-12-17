@@ -60,6 +60,7 @@
   "browse.noSearchTerms": "請輸入要搜尋的詞或字元。",
   "browse.queryTooLong": "搜尋內容不能超過200個字元。",
   "browse.all": "全部",
+  "browse.addTag": "新增標籤…",
   "browse.excludeTag": "排除標籤",
   "browse.excludeNone": "無",
   "browse.containsScript": "含有附屬文字",

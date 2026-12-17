@@ -24,17 +24,18 @@
   import { decadeName, href, locale, t, yearsName } from '$lib/t'
   import { TILE_SIZE_COOKIE, TILE_SIZES, pageColumns, tileSizeOf } from '$lib/tile-size'
   import { LIST_VIEW_COOKIE, LIST_VIEWS, listViewOf, type ListView } from '$lib/list-view'
-  import { browseHref, browseSearchParams, mergeFilter, toggleMark, type BrowseState } from '$lib/browse-params'
+  import { TAGS_FILTER_MAX, browseHref, browseSearchParams, mergeFilter, toggleMark, type BrowseState } from '$lib/browse-params'
   import { BROWSE_PREFS_COOKIE, EXCLUDE_TAGS_MAX, formatBrowsePrefs, parseYearBound } from '$lib/browse-prefs'
   import { consumeReturningEntry, rememberBrowse } from '$lib/browse-return.svelte'
   import { parseRecordCode } from '$lib/code'
   import type { Snapshot } from './$types'
   let { data } = $props()
   const tagSections = $derived(arrangeTags(localized(data.tags, locale()), localized(data.groups, locale())))
-  const containsScripts = $derived(localized(data.tags, locale()).filter(item => (data.counts?.[`cs:${item.name}`] ?? 0) > 0 || item.name === data.contains))
+  const containsScripts = $derived(localized(data.tags, locale()).filter(item => (data.counts?.[`cs:${item.name}`] ?? 0) > 0 && !data.contains.includes(item.name)))
   // A tag under another is indented under it in the menu.
   const tagIndent = $derived.by(() => { const depths = tagDepths(data.tags, tagParents(data.tags)); return (name: string) => '\u3000'.repeat(depths.get(name) ?? 0) })
   const tagLabels = $derived(new Map(localized(data.tags, locale()).map(item => [item.name, item.label])))
+  const activeTagCount = $derived((data.collection ? 1 : 0) + data.contains.length + data.selectedTags.length)
   const currentState = $derived<BrowseState>({
     query: data.query,
     also: data.also,
@@ -43,7 +44,7 @@
     block: data.block,
     collection: data.collection,
     contains: data.contains,
-    tag: data.tag,
+    tag: data.selectedTags,
     excludeTags: data.excludeTags,
     creator: data.creator,
     radical: data.radical,
@@ -130,15 +131,37 @@
   let queryInput = $state<HTMLInputElement>()
   let query = $state(untrack(() => data.query ?? ''))
   let need = $state(untrack(() => NEEDS.includes(data.filter as never) ? (data.filter ?? '') : ''))
-  let tag = $state(untrack(() => data.contains ? `cs:${data.contains}` : (data.tag ?? '')))
+  let tagPick = $state('')
   let creator = $state(untrack(() => data.creator ?? ''))
   let decade = $state(untrack(() => data.decade ?? ''))
   let yearFrom = $state(untrack(() => data.yearFrom === null ? '' : String(data.yearFrom)))
   let yearTo = $state(untrack(() => data.yearTo === null ? '' : String(data.yearTo)))
   let excludePick = $state('')
   const searchInvalid = $derived(Boolean(data.searchError && query.trim() === data.query))
-  const hasFilters = $derived(Boolean(data.query || data.filter || data.block || data.collection || data.contains || data.tag || data.excludeTags.length || data.creator || data.radical || data.decade || data.yearFrom !== null || data.yearTo !== null || data.within.length || data.without.length))
+  const hasFilters = $derived(Boolean(data.query || data.filter || data.block || data.collection || data.contains.length || data.selectedTags.length || data.excludeTags.length || data.creator || data.radical || data.decade || data.yearFrom !== null || data.yearTo !== null || data.within.length || data.without.length))
   const clearedFilters = $derived(browseHref(href(), { order: data.order, seed: data.seed, per: data.per }))
+  function addTagFilter() {
+    const picked = tagPick.trim()
+    tagPick = ''
+    if (!picked || activeTagCount >= TAGS_FILTER_MAX) return
+    if (picked.startsWith('cs:')) {
+      const script = picked.slice(3)
+      if (!script || data.contains.includes(script)) return
+      void applyFilters({ noScroll: true, keepFocus: true }, { contains: [...data.contains, script] })
+      return
+    }
+    if (data.selectedTags.includes(picked)) return
+    void applyFilters({ noScroll: true, keepFocus: true }, { tag: [...data.selectedTags, picked] })
+  }
+  function removeTagFilter(name: string) {
+    void applyFilters({ noScroll: true }, { tag: data.selectedTags.filter(item => item !== name) })
+  }
+  function removeContainsFilter(script: string) {
+    void applyFilters({ noScroll: true }, { contains: data.contains.filter(item => item !== script) })
+  }
+  function removeCollection() {
+    void applyFilters({ noScroll: true }, { collection: null })
+  }
   function saveBrowsePrefs(excludeTags: readonly string[], from: number | null, to: number | null) {
     if (!browser) return
     const encoded = formatBrowsePrefs({ excludeTags, yearFrom: from, yearTo: to })
@@ -162,7 +185,6 @@
   function syncControls() {
     query = data.query ?? ''
     need = NEEDS.includes(data.filter as never) ? (data.filter ?? '') : ''
-    tag = data.contains ? `cs:${data.contains}` : (data.tag ?? '')
     creator = data.creator ?? ''
     decade = data.decade ?? ''
     yearFrom = data.yearFrom === null ? '' : String(data.yearFrom)
@@ -323,9 +345,9 @@
       exact: overrides.exact ?? (trimmed === data.query ? data.exact : false),
       filter: mergeFilter(need, data.filter),
       block: data.block,
-      collection: pinned?.name === 'collection' ? pinned.value : null,
-      contains: pinned ? null : tag.startsWith('cs:') ? tag.slice(3) : null,
-      tag: pinned?.name === 'tag' ? pinned.value : pinned ? null : tag.startsWith('cs:') ? null : tag,
+      collection: data.collection,
+      contains: data.contains,
+      tag: data.selectedTags,
       excludeTags: nextExcluded,
       creator,
       radical: data.radical,
@@ -355,7 +377,6 @@
   }
   const controlsDirty = () =>
     need !== (NEEDS.includes(data.filter as never) ? (data.filter ?? '') : '') ||
-    (!pinned && tag !== (data.contains ? `cs:${data.contains}` : (data.tag ?? ''))) ||
     creator !== (data.creator ?? '') ||
     decade !== (data.decade ?? '') ||
     yearFrom !== (data.yearFrom === null ? '' : String(data.yearFrom)) ||
@@ -371,8 +392,11 @@
   }
   function pickTag(name: string) {
     query = ''
-    tag = name
-    void applyFilters({ noScroll: true, keepFocus: true }, { query: '', also: [], tag: name, contains: null, collection: null })
+    if (data.selectedTags.includes(name) || activeTagCount >= TAGS_FILTER_MAX) {
+      void applyFilters({ noScroll: true, keepFocus: true }, { query: '', also: [] })
+      return
+    }
+    void applyFilters({ noScroll: true, keepFocus: true }, { query: '', also: [], tag: [...data.selectedTags, name] })
   }
   // The tools a description is typed with open under the box. They are fetched when first opened, and what
   // is taken from them goes where the caret is in the box.
@@ -443,9 +467,6 @@
   })
   // The makers records name, those named most first. The chosen one stays an option when the list leaves it out.
   const makers = $derived(data.creator && !data.creators.some(item => item.name === data.creator) ? [{ name: data.creator, n: null }, ...data.creators] : data.creators)
-  const knownTag = $derived(data.tag ? data.tags.find(item => item.name === data.tag) ?? null : null)
-  // A collection or an unlisted tag is chosen by following a link, and stays until it is cleared.
-  const pinned = $derived(data.collection ? { name: 'collection', value: data.collection, label: COLLECTIONS.find(item => item.slug === data.collection)?.label ?? data.collection } : data.tag && !knownTag ? { name: 'tag', value: data.tag, label: `#${data.tag}` } : null)
   const withFilter = (filter: string) => browseHref(href(), { ...currentState, filter: filter || null, block: null, page: null, after: null })
   const withBlock = (block: string | null) => browseHref(href(), { ...currentState, block, page: null, after: null })
   // A planned block is a list of its own: choosing it clears the status, and choosing it again clears it.
@@ -453,7 +474,6 @@
   // A work's two chips: one keeps the list to the records in it, the other to the ones not in it. A chip
   // that is on turns itself off, and turning one on turns the other off.
   const withMark = (id: string, name: 'in' | 'out') => browseHref(href(), { ...currentState, ...toggleMark(data.within, data.without, id, name), page: null, after: null })
-  const unpinned = $derived(browseHref(href(), { ...currentState, collection: null, contains: null, tag: null, page: null, after: null }))
   const unfiled = $derived(browseHref(href(), { ...currentState, radical: null, page: null, after: null }))
 </script>
 
@@ -515,13 +535,11 @@
       </div>
     </div>
     <div class="field"><label for="filter">{t('browse.needs')}</label><select class="input" class:active={Boolean(need)} id="filter" name="filter" bind:value={need} onchange={() => applyFilters({ noScroll: true, keepFocus: true })}><option value="">{t('browse.all')}</option>{#each NEEDS as item}<option value={item}>{t(`needs.${item}`)} ({count(`n:${item}`)})</option>{/each}</select></div>
-    {#if pinned}
-      <div class="field"><span class="label">{t(pinned.name === 'tag' ? 'field.tags' : 'field.collection')}</span><input type="hidden" name={pinned.name} value={pinned.value} /><a class="pinned" href={unpinned} aria-label="{pinned.label} ×">{pinned.label} <span aria-hidden="true">×</span></a></div>
-    {:else}
-      <div class="field"><label for="tag">{t('field.tags')}</label><select class="input" class:active={Boolean(tag)} id="tag" name="tag" bind:value={tag} onchange={() => applyFilters({ noScroll: true, keepFocus: true })}>
-        <option value="">{t('browse.all')}</option>
+    {#if activeTagCount < TAGS_FILTER_MAX}
+      <div class="field"><label for="tag">{t('field.tags')}</label><select class="input" class:active={activeTagCount > 0} id="tag" bind:value={tagPick} onchange={addTagFilter}>
+        <option value="">{activeTagCount > 0 ? t('browse.addTag') : t('browse.all')}</option>
         {#if containsScripts.length}<optgroup label={t('browse.containsScript')}>{#each containsScripts as item (item.name)}<option value={`cs:${item.name}`} title={shownNote(item, locale()) || undefined}>{t('browse.containsChip', { script: item.label })} ({count(`cs:${item.name}`)})</option>{/each}</optgroup>{/if}
-        {#each tagSections as section (section.type)}{#each section.shelves as shelf (shelf.group?.id ?? 0)}{@const visible = shelf.tags.filter(item => item.n > 0 || item.name === data.tag)}{#if visible.length}<optgroup label={shelf.group ? `${t(`tagType.${section.type}`)} › ${shelf.group.label}` : t(`tagType.${section.type}`)}>{#each visible as item (item.name)}<option value={item.name} title={shownNote(item, locale()) || undefined}>{tagIndent(item.name)}{item.label} ({item.n})</option>{/each}</optgroup>{/if}{/each}{/each}
+        {#each tagSections as section (section.type)}{#each section.shelves as shelf (shelf.group?.id ?? 0)}{@const visible = shelf.tags.filter(item => item.n > 0 && !data.selectedTags.includes(item.name))}{#if visible.length}<optgroup label={shelf.group ? `${t(`tagType.${section.type}`)} › ${shelf.group.label}` : t(`tagType.${section.type}`)}>{#each visible as item (item.name)}<option value={item.name} title={shownNote(item, locale()) || undefined}>{tagIndent(item.name)}{item.label} ({item.n})</option>{/each}</optgroup>{/if}{/each}{/each}
       </select></div>
     {/if}
     {#if makers.length}
@@ -545,6 +563,9 @@
     {#if data.order !== ORDER}<input type="hidden" name="sort" value={data.order} />{/if}
     {#if data.seed !== null}<input type="hidden" name="seed" value={data.seed} />{/if}
     {#if data.per !== PAGE}<input type="hidden" name="per" value={data.per} />{/if}
+    {#if data.collection}<input type="hidden" name="collection" value={data.collection} />{/if}
+    {#each data.contains as item}<input type="hidden" name="contains" value={item} />{/each}
+    {#each data.selectedTags as item}<input type="hidden" name="tag" value={item} />{/each}
     {#each data.excludeTags as item}<input type="hidden" name="not" value={item} />{/each}
     {#each data.within as id}<input type="hidden" name="in" value={id} />{/each}{#each data.without as id}<input type="hidden" name="out" value={id} />{/each}
     <div class="filter-actions">
@@ -552,11 +573,23 @@
       {#if hasFilters}<a class="text-link clear-filters" href={clearedFilters} onclick={() => saveBrowsePrefs([], null, null)}>{t('sources.clear')}</a>{/if}
     </div>
   </form>
-  {#if data.excludeTags.length}
-    <div class="exclusions" role="group" aria-label={t('browse.excludeTag')}>
+  {#if activeTagCount > 0 || data.excludeTags.length > 0}
+    <div class="active-tags" role="group" aria-label={t('field.tags')}>
+      {#if data.collection}
+        {@const label = COLLECTIONS.find(item => item.slug === data.collection)?.label ?? data.collection}
+        <button type="button" class="chip on" aria-label="{t('field.collection')} {label} ×" onclick={removeCollection}>{label} <span aria-hidden="true">×</span></button>
+      {/if}
+      {#each data.contains as script (script)}
+        {@const label = t('browse.containsChip', { script: tagLabels.get(script) ?? script })}
+        <button type="button" class="chip on" aria-label="{t('browse.containsScript')} {label} ×" onclick={() => removeContainsFilter(script)}>{label} <span aria-hidden="true">×</span></button>
+      {/each}
+      {#each data.selectedTags as item (item)}
+        {@const label = tagLabels.get(item) ?? `#${item}`}
+        <button type="button" class="chip on" aria-label="{t('field.tags')} {label} ×" onclick={() => removeTagFilter(item)}>{label} <span aria-hidden="true">×</span></button>
+      {/each}
       {#each data.excludeTags as item (item)}
         {@const label = tagLabels.get(item) ?? item}
-        <button type="button" class="chip on" aria-label="{t('browse.excludeTag')} {label} ×" onclick={() => removeExcludedTag(item)}>− {label} <span aria-hidden="true">×</span></button>
+        <button type="button" class="chip on exclude" aria-label="{t('browse.excludeTag')} {label} ×" onclick={() => removeExcludedTag(item)}>− {label} <span aria-hidden="true">×</span></button>
       {/each}
     </div>
   {/if}
@@ -695,8 +728,10 @@
   .filters .field { flex:1 1 140px } .filters .search { flex:2 1 220px } .filters .radical { flex:0 1 120px } .filters .decade { flex:1 1 140px } .filters .years { flex:1 1 150px }
   .year-inputs { display:flex; align-items:center; gap:6px }
   .year-inputs .input { min-inline-size:0; width:100%; text-align:center; font-variant-numeric:tabular-nums }
-  .exclusions { display:flex; flex-wrap:wrap; gap:6px }
-  .exclusions button.chip { font:inherit; cursor:pointer }
+  .active-tags { display:flex; flex-wrap:wrap; gap:6px }
+  .active-tags button.chip { font:inherit; cursor:pointer }
+  .active-tags button.chip.exclude { border-style:dashed; color:var(--muted) }
+  .active-tags button.chip.exclude:hover { color:var(--ink) }
   .search:has([aria-invalid="true"]) > label { color:var(--wrong) }
   .search-row { display:flex; align-items:center; gap:6px }
   .search-box { position:relative; display:flex; align-items:center; flex:1 1 auto; min-inline-size:0 }

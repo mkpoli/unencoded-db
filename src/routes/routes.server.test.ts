@@ -12,7 +12,7 @@ import { load as sourcesLoad } from './[locale]/sources/+page.server'
 import { load as categoriesLoad } from './[locale]/categories/+page.server'
 import { load as tagsLoad } from './[locale]/tags/+page.server'
 import * as tagsApi from './api/tags/+server'
-import { tagList } from '$lib/server/tags'
+import { createTag, tagList } from '$lib/server/tags'
 import { load as radicalsLoad } from './[locale]/radicals/+page.server'
 import { load as chronologyLoad } from './[locale]/chronology/+page.server'
 import { load as mapLoad } from './[locale]/map/+page.server'
@@ -218,11 +218,11 @@ test('browse narrows by tag (including implied tags and legacy ?genre=), collect
   const create = { request: { formData: async () => form }, url: new URL('https://example.test/en'), params: { locale: 'en' }, locals: {}, platform: { env: { DB: db, MEDIA: {} } }, cookies: { set() {} }, getClientAddress: () => '127.0.0.1' } as any
   await expect(createActions.default(create)).rejects.toMatchObject({ status: 303 })
   const event = (query: string) => ({ url: new URL(`https://example.test/en?${query}`), locals: { glyphStyle: 'sans' }, platform: { env: { DB: db } } }) as any
-  expect(await browseLoad(event('tag=hakka'))).toMatchObject({ tag: 'hakka', tiles: [{ id: 1 }] })
-  expect(await browseLoad(event('genre=hakka'))).toMatchObject({ tag: 'hakka', tiles: [{ id: 1 }] })
-  expect(await browseLoad(event('genre=dialect'))).toMatchObject({ tag: 'dialect', tiles: [{ id: 1 }] })
-  expect(await browseLoad(event(`tag=${encodeURIComponent('越南')}`))).toMatchObject({ tag: '越南', tiles: [{ id: 1 }] })
-  expect(await browseLoad(event('tag=IRG'))).toMatchObject({ tag: 'IRG', tiles: [{ id: 1 }] })
+  expect(await browseLoad(event('tag=hakka'))).toMatchObject({ selectedTags: ['hakka'], tiles: [{ id: 1 }] })
+  expect(await browseLoad(event('genre=hakka'))).toMatchObject({ selectedTags: ['hakka'], tiles: [{ id: 1 }] })
+  expect(await browseLoad(event('genre=dialect'))).toMatchObject({ selectedTags: ['dialect'], tiles: [{ id: 1 }] })
+  expect(await browseLoad(event(`tag=${encodeURIComponent('越南')}`))).toMatchObject({ selectedTags: ['越南'], tiles: [{ id: 1 }] })
+  expect(await browseLoad(event('tag=IRG'))).toMatchObject({ selectedTags: ['IRG'], tiles: [{ id: 1 }] })
   expect(await browseLoad(event('tag=music'))).toMatchObject({ tiles: [] })
   await expect(browseLoad(event('tag=a%7Cb'))).rejects.toMatchObject({ status: 404 })
   await expect(browseLoad(event('genre=a%7Cb'))).rejects.toMatchObject({ status: 404 })
@@ -314,7 +314,7 @@ test('the tags endpoint creates, renames, moves, implies, unimplies, deletes and
   // Merging leaves the merged name as an alias that browsing still finds; an alias is given and taken off.
   expect(await answer({ action: 'merge', name: '神社用字', into: '寺院用字', rev: await rev('神社用字'), intoRev: await rev('寺院用字') })).toMatchObject({ status: 200, body: { ok: true } })
   expect(((await tagsLoad({ platform } as any)) as any).tags).toContainEqual(expect.objectContaining({ name: '寺院用字', aliases: ['神社用字'] }))
-  expect(await browseLoad({ url: new URL(`https://example.test/en?tag=${encodeURIComponent('神社用字')}`), locals: { glyphStyle: 'sans' }, platform } as any)).toMatchObject({ tag: '寺院用字' })
+  expect(await browseLoad({ url: new URL(`https://example.test/en?tag=${encodeURIComponent('神社用字')}`), locals: { glyphStyle: 'sans' }, platform } as any)).toMatchObject({ selectedTags: ['寺院用字'] })
   expect(await answer({ action: 'merge', name: '寺院用字', into: '神社用字' })).toMatchObject({ status: 400, body: { error: 'target' } })
   expect(await answer({ action: 'alias', name: '寺院用字', alias: '神社用字' })).toMatchObject({ status: 409, body: { error: 'aliased' } })
   expect(await answer({ action: 'alias', name: '寺院用字', alias: '寺用字' })).toMatchObject({ status: 200, body: { ok: true } })
@@ -441,6 +441,52 @@ test('browse excludes tags (including implied tags), filters by year range, and 
   expect(saved).toMatchObject({ status: 302, location: '/en?not=%E6%93%AC%E9%80%A0%E5%AD%97&to=1949' })
   const explicit = await browseLoad(event('tag=擬造字', 'not=%E6%93%AC%E9%80%A0%E5%AD%97')) as any
   expect(explicit.tiles.map((t: any) => t.id)).toEqual([2])
+})
+
+test('browse intersects multiple ?tag= and ?contains= filters, redirects script-only tags, and rejects >10 facets', async () => {
+  const { db, raw } = openTestDb()
+  raw.exec("INSERT INTO people(id, name, created_at) VALUES('p1', 'collector', '2026-11-28')")
+  const who = { actor: 'p1', ip: null }
+  const seen = (place: string) => ({ place, url: `https://example.test/${encodeURIComponent(place)}`, title: null, author: null, publisher: null, report_date: null, container: null, source_kind: null, publication_kind: null, volume: null, number: null, vias: [], closeness: null, original_date: null, page: null, contexts: null, style: null, types: null, quotes: null, note: null })
+  await createTag(db, await tagList(db), { name: 'latin', type: 'script' }, who)
+
+  await createEntry(db, { description: null, radical: null, strokes: null, claims: [newClaim('tag', '俗字'), newClaim('tag', '臺灣')] }, seen('Both tags'), [], who)
+  await createEntry(db, { description: null, radical: null, strokes: null, claims: [newClaim('tag', '俗字')] }, seen('Only folk'), [], who)
+  await createEntry(db, {
+    description: null, radical: null, strokes: null,
+    claims: [
+      newClaim('ids', '⿰木A'),
+      newClaim('tag', '臺灣'),
+      newClaim('composition', '⿰木A', { parts: ['木', 'A'], roles: ['semantic', 'phonetic'], scripts: ['', 'latin'], formation: null }),
+    ],
+  }, seen('Hybrid Taiwan'), [], who)
+
+  const event = (query: string) => ({
+    url: new URL(`https://example.test/en${query ? `?${query}` : ''}`),
+    locals: { glyphStyle: 'sans' },
+    cookies: { get: () => undefined },
+    platform: { env: { DB: db } },
+  }) as any
+
+  // Multi-tag intersection narrows to records holding every requested tag.
+  const both = await browseLoad(event('tag=俗字&tag=臺灣')) as any
+  expect(both.selectedTags).toEqual(['俗字', '臺灣'])
+  expect(both.tiles.map((t: any) => t.id)).toEqual([1])
+  expect(both.total).toMatchObject({ n: 1, floor: false })
+
+  // Combining ?tag= and ?contains= intersects primary tags with embedded component sub-scripts.
+  const hybridTw = await browseLoad(event('tag=臺灣&contains=latin')) as any
+  expect(hybridTw.selectedTags).toEqual(['臺灣'])
+  expect(hybridTw.contains).toEqual(['latin'])
+  expect(hybridTw.tiles.map((t: any) => t.id)).toEqual([3])
+
+  // A script-only tag alongside another tag redirects cleanly to ?contains=<script>&tag=<other>.
+  const moved = await Promise.resolve(browseLoad(event('tag=臺灣&tag=latin'))).catch((thrown: any) => thrown)
+  expect(moved).toMatchObject({ status: 302, location: '/en?contains=latin&tag=%E8%87%BA%E7%81%A3' })
+
+  // More than 10 combined facets returns 404.
+  const tooMany = Array.from({ length: 11 }, (_, i) => `tag=t${i}`).join('&')
+  await expect(browseLoad(event(tooMany))).rejects.toMatchObject({ status: 404 })
 })
 
 test('a record without IDS stores and serves a validated hand-drawn glyph on browse tiles', async () => {
