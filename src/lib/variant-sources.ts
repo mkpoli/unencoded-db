@@ -26,6 +26,9 @@ export const VARIANT_SOURCE_META: Record<string, { short: string; label: string 
   mcpdict: { short: '音典', label: '漢字音典 (MCPDict)' },
   hdic: { short: '古辭書', label: '古辭書（宋本玉篇・新撰字鏡・新修玉篇）' },
   'kip-sutian': { short: '台語', label: '教育部《臺灣台語常用詞辭典》異用字' },
+  'classical-dicts': { short: '字書', label: '古典字書・韻書釋義（康熙・洪武・廣韻・說文等）' },
+  'ids-input': { short: 'IDS', label: 'IDS Input（IRG撤回字構字式）' },
+  'glyph-atlas': { short: 'GA', label: 'Glyph Atlas 審訂字形組' },
 }
 
 const PRIORITY = [
@@ -43,7 +46,10 @@ const PRIORITY = [
   'hng-basic-data',
   'chd',
   'hdic',
+  'classical-dicts',
   'mcpdict',
+  'glyph-atlas',
+  'ids-input',
   'tongyong-guifan',
   'xinhua12',
   'kip-sutian',
