@@ -244,7 +244,7 @@ export async function expandQueryVariants(
   ])
   const directByTarget = new Map<string, VariantLink>()
   for (const link of lookup.links) {
-    if (!directByTarget.has(link.target)) directByTarget.set(link.target, link)
+    if (link.widens && !directByTarget.has(link.target)) directByTarget.set(link.target, link)
   }
   const dbSet = new Set(fromDb)
   const seen = new Set<string>([form])

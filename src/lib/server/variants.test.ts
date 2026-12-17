@@ -87,6 +87,12 @@ describe('server variant expansion and search', () => {
     expect(item?.sources).toContain('moedict-variants')
     expect(item?.sources).toContain('cbeta')
     expect(item?.note).toContain('A00474-002')
+
+    // Non-widening direct borrowing (七 -> 桼) reached via 2-hop widening (七 -> 漆 -> 桼) stays hop 2
+    const qi = await expandQueryVariants('七', localContext)
+    const qi2 = qi.variantItems.find(v => v.form === '桼')
+    expect(qi2?.hop).toBe(2)
+    expect(qi2?.sources).toEqual([])
   })
 
   test('searching 叔 with variants finds records for 𠦑 and unencoded IDS variants, while exact mode restricts to 叔', async () => {

@@ -576,6 +576,7 @@
   "browse.alsoSearched": "同時搜尋了{n}種其他寫法",
   "browse.variantsIncluded": "含{n}個異體字",
   "browse.derivedVariantsIncluded": "含{n}個結構推導異寫",
+  "browse.variantTwoHop": "二階關聯異體",
   "browse.exactOnly": "僅精確符合",
   "browse.includeVariants": "包含異體字",
   "browse.pageLeft": "還有{n}頁",

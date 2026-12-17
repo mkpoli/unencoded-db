@@ -56,8 +56,13 @@ export function variantSourceBadge(sources: readonly string[], hop: 1 | 2): stri
   return sources.length > 1 ? `${short}+${sources.length - 1}` : short
 }
 
-export function variantSourceTitle(sources: readonly string[], note: string | undefined, hop: 1 | 2): string {
-  if (!sources.length) return hop === 2 ? '2-hop variant' : ''
+export function variantSourceTitle(
+  sources: readonly string[],
+  note: string | undefined,
+  hop: 1 | 2,
+  twoHopLabel = '2-hop variant',
+): string {
+  if (!sources.length) return hop === 2 ? twoHopLabel : ''
   const names = sources.map(id => VARIANT_SOURCE_META[id]?.label ?? id).join(' · ')
   return note ? `${names} (${note})` : names
 }

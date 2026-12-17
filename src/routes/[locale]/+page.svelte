@@ -624,7 +624,7 @@
                     <a
                       class="variant-chip"
                       lang="zh"
-                      title={variantSourceTitle(item.sources, item.note, item.hop) || undefined}
+                      title={variantSourceTitle(item.sources, item.note, item.hop, t('browse.variantTwoHop')) || undefined}
                       href={browseHref(href(), { ...currentState, query: item.form, also: [], exact: true, page: null, after: null })}
                     >{item.form}{#if badge}<span class="variant-src" class:hop2={item.hop === 2}>{badge}</span>{/if}</a>
                   </li>
@@ -746,8 +746,8 @@
   .variant-chip { display:inline-flex; align-items:center; gap:5px; padding:1px 7px; border:1px solid var(--line); border-radius:6px; background:var(--surface); color:var(--ink); text-decoration:none; font-size:15px }
   .variant-chip.derived { border-style:dashed }
   .variant-chip:hover { border-color:var(--line-strong) }
-  .variant-src { font-size:10px; line-height:1.2; padding:1px 4px; border-radius:4px; background:var(--surface-2, rgba(127,127,127,.14)); color:var(--muted); font-family:var(--ui-font, system-ui, sans-serif); letter-spacing:.01em }
-  .variant-src.hop2 { opacity:.75 }
+  .variant-src { font-size:10px; line-height:1.2; padding:1px 4px; border-radius:4px; background:var(--surface-badge); color:var(--muted); font-family:var(--ui-font, system-ui, sans-serif); letter-spacing:.01em }
+  .variant-src.hop2 { border:1px dashed var(--line); background:transparent }
   .exact-toggle { font-size:13px; white-space:nowrap }
   .ahead { display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px }
   @media (max-width: 38rem) {
