@@ -474,11 +474,15 @@ test('browse intersects multiple ?tag= and ?contains= filters, redirects script-
   expect(both.tiles.map((t: any) => t.id)).toEqual([1])
   expect(both.total).toMatchObject({ n: 1, floor: false })
 
-  // Combining ?tag= and ?contains= intersects primary tags with embedded component sub-scripts.
+  // Combining ?tag= and ?contains= (or native GET ?tag=cs:<script>) intersects primary tags with embedded component sub-scripts.
   const hybridTw = await browseLoad(event('tag=臺灣&contains=latin')) as any
   expect(hybridTw.selectedTags).toEqual(['臺灣'])
   expect(hybridTw.contains).toEqual(['latin'])
   expect(hybridTw.tiles.map((t: any) => t.id)).toEqual([3])
+  const nativeContains = await browseLoad(event('tag=臺灣&tag=cs:latin&tag=')) as any
+  expect(nativeContains.selectedTags).toEqual(['臺灣'])
+  expect(nativeContains.contains).toEqual(['latin'])
+  expect(nativeContains.tiles.map((t: any) => t.id)).toEqual([3])
 
   // A script-only tag alongside another tag redirects cleanly to ?contains=<script>&tag=<other>.
   const moved = await Promise.resolve(browseLoad(event('tag=臺灣&tag=latin'))).catch((thrown: any) => thrown)

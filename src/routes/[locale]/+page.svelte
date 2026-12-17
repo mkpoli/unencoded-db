@@ -191,9 +191,7 @@
     saveBrowsePrefs(next, parseYearBound(yearFrom) ?? null, parseYearBound(yearTo) ?? null)
     void applyFilters({ noScroll: true, keepFocus: true }, { excludeTags: next })
   }
-  function removeExcludedTag(event: MouseEvent, name: string) {
-    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
-    event.preventDefault()
+  function removeExcludedTag(name: string) {
     const next = data.excludeTags.filter(item => item !== name)
     saveBrowsePrefs(next, parseYearBound(yearFrom) ?? null, parseYearBound(yearTo) ?? null)
     void applyFilters({ noScroll: true }, { excludeTags: next })
@@ -553,7 +551,7 @@
     </div>
     <div class="field"><label for="filter">{t('browse.needs')}</label><select class="input" class:active={Boolean(need)} id="filter" name="filter" bind:value={need} onchange={() => applyFilters({ noScroll: true, keepFocus: true })}><option value="">{t('browse.all')}</option>{#each NEEDS as item}<option value={item}>{t(`needs.${item}`)} ({count(`n:${item}`)})</option>{/each}</select></div>
     {#if activeTagCount < TAGS_FILTER_MAX}
-      <div class="field"><label for="tag">{t('field.tags')}</label><select class="input" class:active={activeTagCount > 0} id="tag" bind:value={tagPick} onchange={addTagFilter}>
+      <div class="field"><label for="tag">{t('field.tags')}</label><select class="input" class:active={activeTagCount > 0} id="tag" name="tag" bind:value={tagPick} onchange={addTagFilter}>
         <option value="">{activeTagCount > 0 ? t('browse.addTag') : t('browse.all')}</option>
         {#if containsScripts.length}<optgroup label={t('browse.containsScript')}>{#each containsScripts as item (item.name)}<option value={`cs:${item.name}`} title={shownNote(item, locale()) || undefined}>{t('browse.containsChip', { script: item.label })} ({count(`cs:${item.name}`)})</option>{/each}</optgroup>{/if}
         {#each tagSections as section (section.type)}{#each section.shelves as shelf (shelf.group?.id ?? 0)}{@const visible = shelf.tags.filter(item => item.n > 0 && !selectedTags.includes(item.name))}{#if visible.length}<optgroup label={shelf.group ? `${t(`tagType.${section.type}`)} › ${shelf.group.label}` : t(`tagType.${section.type}`)}>{#each visible as item (item.name)}<option value={item.name} title={shownNote(item, locale()) || undefined}>{tagIndent(item.name)}{item.label} ({item.n})</option>{/each}</optgroup>{/if}{/each}{/each}
@@ -606,7 +604,7 @@
       {/each}
       {#each data.excludeTags as item (item)}
         {@const label = tagLabels.get(item) ?? item}
-        <a class="chip on exclude" href={browseHref(href(), { ...currentState, excludeTags: data.excludeTags.filter(t => t !== item), page: null, after: null })} aria-label="{t('browse.excludeTag')} {label} ×" onclick={event => removeExcludedTag(event, item)}>− {label} <span aria-hidden="true">×</span></a>
+        <button type="button" class="chip on exclude" aria-label="{t('browse.excludeTag')} {label} ×" onclick={() => removeExcludedTag(item)}>− {label} <span aria-hidden="true">×</span></button>
       {/each}
     </div>
   {/if}
@@ -746,6 +744,7 @@
   .year-inputs { display:flex; align-items:center; gap:6px }
   .year-inputs .input { min-inline-size:0; width:100%; text-align:center; font-variant-numeric:tabular-nums }
   .active-tags { display:flex; flex-wrap:wrap; gap:6px }
+  .active-tags button.chip { font:inherit; cursor:pointer }
   .active-tags .chip.exclude { border-style:dashed; color:var(--muted) }
   .active-tags .chip.exclude:hover { color:var(--ink) }
   .search:has([aria-invalid="true"]) > label { color:var(--wrong) }
