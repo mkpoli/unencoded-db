@@ -471,7 +471,7 @@
       <p class="chips">
         {#each directTags as value (value)}
           {@const info = tagsByName.get(value)}
-          <a class="tag-chip" data-tag-type={info?.type ?? 'general'} href={browseHref(href(), { tag: value })}>
+          <a class="tag-chip" data-tag-type={info?.type ?? 'general'} href={href(`/tag/${encodeURIComponent(value)}`)}>
             {labels.get(value) ?? info?.label ?? value}
           </a>
         {/each}
@@ -482,7 +482,7 @@
             class="tag-chip implied"
             data-tag-type={info?.type ?? 'general'}
             title={t('tags.carriedBy', { via: viaNames })}
-            href={browseHref(href(), { tag: implied.name })}
+            href={href(`/tag/${encodeURIComponent(implied.name)}`)}
           >
             {labels.get(implied.name) ?? info?.label ?? implied.name}
           </a>

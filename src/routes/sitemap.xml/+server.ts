@@ -16,8 +16,12 @@ export const GET: RequestHandler = async event => {
     )
     UNION ALL
     SELECT 'parts', 0 WHERE EXISTS (SELECT 1 FROM part_counts LIMIT 1)
+    UNION ALL
+    SELECT 'tags', 0 WHERE EXISTS (
+      SELECT 1 FROM tag_counts WHERE ((tag >= 't:' AND tag < 't;') OR (tag >= 'cs:' AND tag < 'cs;')) AND n > 0 LIMIT 1
+    )
     ORDER BY kind, part
-  `).all<{ kind: 'entries' | 'sources' | 'copies' | 'parts'; part: number }>()
+  `).all<{ kind: 'entries' | 'sources' | 'copies' | 'parts' | 'tags'; part: number }>()
   const parts = [
     'site',
     ...results.map(({ kind, part }) =>
