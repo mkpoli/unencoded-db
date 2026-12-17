@@ -23,6 +23,9 @@ export const VARIANT_SOURCE_META: Record<string, { short: string; label: string 
   'moe-pua': { short: 'PUA', label: 'MOE PUA' },
   chd: { short: 'CHD', label: '電腦漢字字典（疑難字考釋・俗字叢考・大正大藏經等）' },
   xinhua12: { short: '新華', label: '《新華字典》第12版' },
+  mcpdict: { short: '音典', label: '漢字音典 (MCPDict)' },
+  hdic: { short: '古辭書', label: '古辭書（宋本玉篇・新撰字鏡・新修玉篇）' },
+  'kip-sutian': { short: '台語', label: '教育部《臺灣台語常用詞辭典》異用字' },
 }
 
 const PRIORITY = [
@@ -39,8 +42,11 @@ const PRIORITY = [
   'opencc',
   'hng-basic-data',
   'chd',
+  'hdic',
+  'mcpdict',
   'tongyong-guifan',
   'xinhua12',
+  'kip-sutian',
   'joyokanjihyo',
   'nyukanseiji',
   'wikidata',
