@@ -10,6 +10,7 @@
 
   // `to` is where the tile leads when that is not the record's page.
   let { tile, glyph = null, cuts = undefined, to = null, highlighted = false }: { tile: Tile; glyph?: string | null; cuts?: TileCutsPage; to?: string | null; highlighted?: boolean } = $props()
+  const popoverId = $props.id()
   const label = (type: SightingType) => t(`evidence.type.${type}`)
   const shown = $derived(tile.types.slice(0, 1))
   const hidden = $derived(tile.types.length - shown.length)
@@ -20,7 +21,6 @@
   let extra = $state<TileCut[]>([])
   let cursor = $state<string | null>(null)
   let moreAvailable = $state<boolean | null>(null)
-  let collapsed = $state(false)
   let loadingMore = $state(false)
 
   $effect(() => {
@@ -28,7 +28,6 @@
     extra = []
     cursor = null
     moreAvailable = null
-    collapsed = false
     loadingMore = false
   })
 
@@ -38,16 +37,10 @@
     return []
   })
   const allCuts = $derived(extra.length ? [...initialCuts, ...extra] : initialCuts)
-  const visibleCuts = $derived(collapsed ? initialCuts : allCuts)
   const hasMoreRemote = $derived(moreAvailable ?? Boolean(cuts?.hasMore))
-  const canShowMore = $derived(collapsed ? extra.length > 0 || hasMoreRemote : hasMoreRemote)
-  const isExpanded = $derived(!collapsed && extra.length > 0)
+  const hasTrigger = $derived(Boolean(cuts?.hasMore) || extra.length > 0)
 
   async function loadMoreCuts() {
-    if (collapsed && extra.length > 0) {
-      collapsed = false
-      return
-    }
     if (loadingMore || !hasMoreRemote) return
     const entryId = tile.id
     const after = cursor ?? cuts?.nextAfter ?? '0'
@@ -68,7 +61,33 @@
       if (tile.id === entryId) loadingMore = false
     }
   }
+
+  function handleTriggerClick() {
+    if (extra.length === 0 && hasMoreRemote) void loadMoreCuts()
+  }
 </script>
+
+{#snippet cutCell(cut: TileCut)}
+  <span class="cut">
+    {#if cut.crop}
+      <span class="crop-frame" class:wide={cut.crop.w >= cut.crop.h} style:aspect-ratio="{cut.crop.w} / {cut.crop.h}">
+        <img
+          class="crop-img"
+          src={media(cut.srcKey)}
+          alt=""
+          loading="lazy"
+          decoding="async"
+          style:width="{(cut.crop.imageW / cut.crop.w) * 100}%"
+          style:height="{(cut.crop.imageH / cut.crop.h) * 100}%"
+          style:left="{-(cut.crop.x / cut.crop.w) * 100}%"
+          style:top="{-(cut.crop.y / cut.crop.h) * 100}%"
+        />
+      </span>
+    {:else}
+      <img src={media(cut.srcKey)} alt="" loading="lazy" decoding="async" />
+    {/if}
+  </span>
+{/snippet}
 
 <div class="tile" class:returned={highlighted} data-entry={tile.id}>
   <a class="tile-link" href={destination}>
@@ -94,45 +113,49 @@
       <span class="sightings">{t(tile.sightings === 1 ? 'browse.sighting' : 'browse.sightings', { n: tile.sightings })}</span>
     </span>
   </a>
-  {#if visibleCuts.length}
+  {#if initialCuts.length}
     <div class="cuts-wrap">
       <a class="cuts" href={destination} tabindex="-1" aria-hidden="true">
-        {#each visibleCuts as cut (cut.key)}
-          <span class="cut">
-            {#if cut.crop}
-              <span class="crop-frame" class:wide={cut.crop.w >= cut.crop.h} style:aspect-ratio="{cut.crop.w} / {cut.crop.h}">
-                <img
-                  class="crop-img"
-                  src={media(cut.srcKey)}
-                  alt=""
-                  loading="lazy"
-                  decoding="async"
-                  style:width="{(cut.crop.imageW / cut.crop.w) * 100}%"
-                  style:height="{(cut.crop.imageH / cut.crop.h) * 100}%"
-                  style:left="{-(cut.crop.x / cut.crop.w) * 100}%"
-                  style:top="{-(cut.crop.y / cut.crop.h) * 100}%"
-                />
-              </span>
-            {:else}
-              <img src={media(cut.srcKey)} alt="" loading="lazy" decoding="async" />
-            {/if}
-          </span>
+        {#each initialCuts as cut (cut.key)}
+          {@render cutCell(cut)}
         {/each}
       </a>
-      {#if canShowMore || isExpanded}
-        <div class="cuts-actions">
-          {#if canShowMore}
-            <button type="button" class="cuts-more" disabled={loadingMore} aria-busy={loadingMore} onclick={loadMoreCuts}>
-              {loadingMore ? '…' : t('browse.showMoreCuts')}
-            </button>
-          {/if}
-          {#if isExpanded}
-            <button type="button" class="cuts-more" onclick={() => collapsed = true}>
-              {t('entry.evidenceCutsLess')}
-            </button>
-          {/if}
-        </div>
-      {/if}
+      <div class="cuts-actions">
+        {#if hasTrigger}
+          <button
+            type="button"
+            class="cuts-more"
+            popovertarget={popoverId}
+            onclick={handleTriggerClick}
+          >
+            {t('browse.showMoreCuts')}
+          </button>
+          <div id={popoverId} popover="auto" class="cuts-popover">
+            <div class="popover-head">
+              <a class="popover-title" href={destination}>{tile.ids || recordCode(tile.id)}</a>
+              <button
+                type="button"
+                class="popover-close"
+                popovertarget={popoverId}
+                popovertargetaction="hide"
+                aria-label={t('spelling.close')}
+              >×</button>
+            </div>
+            <a class="popover-cuts" href={destination}>
+              {#each allCuts as cut (cut.key)}
+                {@render cutCell(cut)}
+              {/each}
+            </a>
+            {#if hasMoreRemote}
+              <div class="popover-foot">
+                <button type="button" class="cuts-more" disabled={loadingMore} aria-busy={loadingMore} onclick={loadMoreCuts}>
+                  {loadingMore ? '…' : t('browse.showMoreCuts')}
+                </button>
+              </div>
+            {/if}
+          </div>
+        {/if}
+      </div>
     </div>
   {/if}
 </div>
@@ -155,18 +178,46 @@
   .meta { display: flex; align-items: baseline; gap: 5px; min-width: 0; min-height: 18px; font-size: 12px; color: var(--muted) }
   .meta time { flex: none; font-variant-numeric: tabular-nums }
   .sightings { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
-  .cuts-wrap { display: flex; flex-direction: column; gap: 4px; padding-top: 4px }
+  .cuts-wrap { display: flex; flex-direction: column; gap: 4px; margin-top: auto; padding-top: 6px }
   .cuts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px }
   .cut { display: grid; place-items: center; aspect-ratio: 1; overflow: hidden; border: 1px solid var(--line); border-radius: 4px; background: var(--surface-tile) }
   .crop-frame { position: relative; display: block; overflow: hidden }
   .crop-frame.wide { width: 100%; height: auto }
   .crop-frame:not(.wide) { height: 100%; width: auto }
   .crop-img { position: absolute; max-width: none; max-height: none; display: block }
-  .cuts-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px }
+  .cuts-actions { display: flex; align-items: center; min-block-size: 16px }
   .cuts-more { padding: 0; border: 0; background: none; font: inherit; font-size: 11px; line-height: 1.3; color: var(--muted); cursor: pointer }
   .cuts-more:hover:not(:disabled) { color: var(--accent) }
   .cuts-more:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; border-radius: 3px }
   .cuts-more:disabled { opacity: .6; cursor: default }
+  .cuts-popover {
+    width: min(268px, calc(100vw - 24px));
+    max-block-size: min(360px, 60dvh);
+    padding: 10px;
+    border: 1px solid var(--line-strong);
+    border-radius: 10px;
+    background: var(--surface);
+    color: var(--ink);
+    box-shadow: 0 12px 32px var(--shadow, rgb(0 0 0 / .22));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .cuts-popover:popover-open { display: flex; flex-direction: column; gap: 8px }
+  @supports (position-area: block-end) {
+    .cuts-popover {
+      inset: auto;
+      margin: 6px 0 0;
+      position-area: block-end span-inline-end;
+      position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+    }
+  }
+  .popover-head { display: flex; align-items: center; justify-content: space-between; gap: 8px }
+  .popover-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; color: var(--ink); text-decoration: none }
+  .popover-title:hover { color: var(--accent) }
+  .popover-close { display: inline-flex; align-items: center; justify-content: center; inline-size: 24px; block-size: 24px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--muted); font-size: 16px; line-height: 1; cursor: pointer }
+  .popover-close:hover { color: var(--ink); background: var(--surface-sunken) }
+  .popover-cuts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; text-decoration: none }
+  .popover-foot { display: flex; justify-content: center; padding-top: 2px }
   /* Tiles below 96px show the glyph alone; the lines under it stay readable to assistive technology, while the cuts strip and its buttons leave the tab order. */
   :global(:root:is([data-tile-size="48"], [data-tile-size="64"], [data-tile-size="80"])) :is(.tile-link > :not(.plate), .blank) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
   :global(:root:is([data-tile-size="48"], [data-tile-size="64"], [data-tile-size="80"])) .cuts-wrap { display: none }
