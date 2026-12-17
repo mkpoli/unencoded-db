@@ -31,6 +31,7 @@
   import type { Snapshot } from './$types'
   let { data } = $props()
   const tagSections = $derived(arrangeTags(localized(data.tags, locale()), localized(data.groups, locale())))
+  const containsScripts = $derived(localized(data.tags, locale()).filter(item => (data.counts?.[`cs:${item.name}`] ?? 0) > 0 || item.name === data.contains))
   // A tag under another is indented under it in the menu.
   const tagIndent = $derived.by(() => { const depths = tagDepths(data.tags, tagParents(data.tags)); return (name: string) => '\u3000'.repeat(depths.get(name) ?? 0) })
   const tagLabels = $derived(new Map(localized(data.tags, locale()).map(item => [item.name, item.label])))
@@ -41,6 +42,7 @@
     filter: data.filter,
     block: data.block,
     collection: data.collection,
+    contains: data.contains,
     tag: data.tag,
     excludeTags: data.excludeTags,
     creator: data.creator,
@@ -128,14 +130,14 @@
   let queryInput = $state<HTMLInputElement>()
   let query = $state(untrack(() => data.query ?? ''))
   let need = $state(untrack(() => NEEDS.includes(data.filter as never) ? (data.filter ?? '') : ''))
-  let tag = $state(untrack(() => data.tag ?? ''))
+  let tag = $state(untrack(() => data.contains ? `cs:${data.contains}` : (data.tag ?? '')))
   let creator = $state(untrack(() => data.creator ?? ''))
   let decade = $state(untrack(() => data.decade ?? ''))
   let yearFrom = $state(untrack(() => data.yearFrom === null ? '' : String(data.yearFrom)))
   let yearTo = $state(untrack(() => data.yearTo === null ? '' : String(data.yearTo)))
   let excludePick = $state('')
   const searchInvalid = $derived(Boolean(data.searchError && query.trim() === data.query))
-  const hasFilters = $derived(Boolean(data.query || data.filter || data.block || data.collection || data.tag || data.excludeTags.length || data.creator || data.radical || data.decade || data.yearFrom !== null || data.yearTo !== null || data.within.length || data.without.length))
+  const hasFilters = $derived(Boolean(data.query || data.filter || data.block || data.collection || data.contains || data.tag || data.excludeTags.length || data.creator || data.radical || data.decade || data.yearFrom !== null || data.yearTo !== null || data.within.length || data.without.length))
   const clearedFilters = $derived(browseHref(href(), { order: data.order, seed: data.seed, per: data.per }))
   function saveBrowsePrefs(excludeTags: readonly string[], from: number | null, to: number | null) {
     if (!browser) return
@@ -160,7 +162,7 @@
   function syncControls() {
     query = data.query ?? ''
     need = NEEDS.includes(data.filter as never) ? (data.filter ?? '') : ''
-    tag = data.tag ?? ''
+    tag = data.contains ? `cs:${data.contains}` : (data.tag ?? '')
     creator = data.creator ?? ''
     decade = data.decade ?? ''
     yearFrom = data.yearFrom === null ? '' : String(data.yearFrom)
@@ -322,7 +324,8 @@
       filter: mergeFilter(need, data.filter),
       block: data.block,
       collection: pinned?.name === 'collection' ? pinned.value : null,
-      tag: pinned?.name === 'tag' ? pinned.value : pinned ? null : tag,
+      contains: pinned ? null : tag.startsWith('cs:') ? tag.slice(3) : null,
+      tag: pinned?.name === 'tag' ? pinned.value : pinned ? null : tag.startsWith('cs:') ? null : tag,
       excludeTags: nextExcluded,
       creator,
       radical: data.radical,
@@ -352,7 +355,7 @@
   }
   const controlsDirty = () =>
     need !== (NEEDS.includes(data.filter as never) ? (data.filter ?? '') : '') ||
-    (!pinned && tag !== (data.tag ?? '')) ||
+    (!pinned && tag !== (data.contains ? `cs:${data.contains}` : (data.tag ?? ''))) ||
     creator !== (data.creator ?? '') ||
     decade !== (data.decade ?? '') ||
     yearFrom !== (data.yearFrom === null ? '' : String(data.yearFrom)) ||
@@ -369,7 +372,7 @@
   function pickTag(name: string) {
     query = ''
     tag = name
-    void applyFilters({ noScroll: true, keepFocus: true }, { query: '', also: [], tag: name, collection: null })
+    void applyFilters({ noScroll: true, keepFocus: true }, { query: '', also: [], tag: name, contains: null, collection: null })
   }
   // The tools a description is typed with open under the box. They are fetched when first opened, and what
   // is taken from them goes where the caret is in the box.
@@ -450,7 +453,7 @@
   // A work's two chips: one keeps the list to the records in it, the other to the ones not in it. A chip
   // that is on turns itself off, and turning one on turns the other off.
   const withMark = (id: string, name: 'in' | 'out') => browseHref(href(), { ...currentState, ...toggleMark(data.within, data.without, id, name), page: null, after: null })
-  const unpinned = $derived(browseHref(href(), { ...currentState, collection: null, tag: null, page: null, after: null }))
+  const unpinned = $derived(browseHref(href(), { ...currentState, collection: null, contains: null, tag: null, page: null, after: null }))
   const unfiled = $derived(browseHref(href(), { ...currentState, radical: null, page: null, after: null }))
 </script>
 
@@ -517,7 +520,8 @@
     {:else}
       <div class="field"><label for="tag">{t('field.tags')}</label><select class="input" class:active={Boolean(tag)} id="tag" name="tag" bind:value={tag} onchange={() => applyFilters({ noScroll: true, keepFocus: true })}>
         <option value="">{t('browse.all')}</option>
-        {#each tagSections as section (section.type)}{#each section.shelves as shelf (shelf.group?.id ?? 0)}<optgroup label={shelf.group ? `${t(`tagType.${section.type}`)} › ${shelf.group.label}` : t(`tagType.${section.type}`)}>{#each shelf.tags as item (item.name)}<option value={item.name} title={shownNote(item, locale()) || undefined}>{tagIndent(item.name)}{item.label} ({item.n})</option>{/each}</optgroup>{/each}{/each}
+        {#if containsScripts.length}<optgroup label={t('browse.containsScript')}>{#each containsScripts as item (item.name)}<option value={`cs:${item.name}`} title={shownNote(item, locale()) || undefined}>{t('browse.containsChip', { script: item.label })} ({count(`cs:${item.name}`)})</option>{/each}</optgroup>{/if}
+        {#each tagSections as section (section.type)}{#each section.shelves as shelf (shelf.group?.id ?? 0)}{@const visible = shelf.tags.filter(item => item.n > 0 || item.name === data.tag)}{#if visible.length}<optgroup label={shelf.group ? `${t(`tagType.${section.type}`)} › ${shelf.group.label}` : t(`tagType.${section.type}`)}>{#each visible as item (item.name)}<option value={item.name} title={shownNote(item, locale()) || undefined}>{tagIndent(item.name)}{item.label} ({item.n})</option>{/each}</optgroup>{/if}{/each}{/each}
       </select></div>
     {/if}
     {#if makers.length}

@@ -230,23 +230,17 @@ const MOVED = `WITH RECURSIVE down(name) AS (
   WHERE cl.kind = 'tag' AND cl.value IN (SELECT name FROM down UNION ALL SELECT a.alias FROM down CROSS JOIN tag_aliases a ON a.tag = down.name)
     AND e.merged_into IS NULL AND e.hidden_at IS NULL
   UNION ALL
-  SELECT pr.entry_id FROM entry_part_roles pr JOIN entries e ON e.id = pr.entry_id
-  WHERE pr.script != '' AND pr.script IN (SELECT name FROM down UNION ALL SELECT a.alias FROM down CROSS JOIN tag_aliases a ON a.tag = down.name)
-    AND e.merged_into IS NULL AND e.hidden_at IS NULL
-  UNION ALL
   SELECT et.entry_id FROM entry_tags et
   WHERE et.tag = 't:${HYBRID_TAG}' AND '${HYBRID_TAG}' IN (SELECT name FROM down)
 )`
 /**
- * A record's tag rows, as `up(entry_id, name)`: each tag its claims name, each component sub-script
- * (plus `混種字` whenever any component carries a sub-script), an alias standing for its tag, and
- * every tag transitively implied by them, read from `tags`, `tag_aliases`, `tag_implications`, and
- * `entry_part_roles` as the batch that writes them runs.
+ * A record's tag rows, as `up(entry_id, name)`: each tag its claims name, `混種字` whenever a
+ * component carries a sub-script differing from the record's own direct script tag, an alias
+ * standing for its tag, and every tag transitively implied by them.
  */
 export const filedUnder = (records: string) => `up(entry_id, name) AS (
   SELECT cl.entry_id, COALESCE((SELECT a.tag FROM tag_aliases a WHERE a.alias = cl.value), cl.value) FROM claims cl WHERE +cl.kind = 'tag' AND cl.entry_id ${records}
-  UNION ALL SELECT pr.entry_id, COALESCE((SELECT a.tag FROM tag_aliases a WHERE a.alias = pr.script), pr.script) FROM entry_part_roles pr WHERE pr.script != '' AND pr.entry_id ${records}
-  UNION ALL SELECT pr.entry_id, '${HYBRID_TAG}' FROM entry_part_roles pr WHERE pr.script != '' AND pr.entry_id ${records}
+  UNION ALL SELECT pr.entry_id, '${HYBRID_TAG}' FROM entry_part_roles pr WHERE pr.script != '' AND pr.entry_id ${records} AND EXISTS (SELECT 1 FROM claims c2 JOIN tags tg ON tg.name = c2.value WHERE c2.entry_id = pr.entry_id AND +c2.kind = 'tag' AND tg.type = 'script' AND c2.value != pr.script)
   UNION SELECT up.entry_id, i.implies FROM up JOIN tag_implications i ON i.tag = up.name
 )`
 /** Writes a record's tag rows from `up`, each with the record's sightings and year. */

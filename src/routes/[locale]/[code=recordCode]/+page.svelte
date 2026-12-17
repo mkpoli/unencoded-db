@@ -221,13 +221,12 @@
   const localizedTags = $derived(localized(data.tags, locale()))
   const labels = $derived(tagLabels(localizedTags))
   const scriptOptions = $derived(localizedTags.filter(tag => tag.type === 'script' && tag.name !== 'han').map(tag => ({ name: tag.name, label: tag.label })))
+  const partScripts = $derived([...new Set((analysis?.parts ?? []).map(part => part.script ?? '').filter(Boolean))])
+  const directScriptTags = $derived(new Set(valuesOf(claims, 'tag').filter(name => tagsByName.get(name)?.type === 'script')))
   const compositionImplied = $derived.by(() => {
-    const parts = analysis?.parts.filter(part => part.script) ?? []
-    if (!parts.length) return []
     const out: { name: string; via: string }[] = []
-    for (const part of parts) {
-      out.push({ name: part.script!, via: part.part })
-      out.push({ name: HYBRID_TAG, via: part.script! })
+    for (const script of partScripts) {
+      if ([...directScriptTags].some(own => own !== script)) out.push({ name: HYBRID_TAG, via: script })
     }
     return out
   })
@@ -486,6 +485,15 @@
             href={browseHref(href(), { tag: implied.name })}
           >
             {labels.get(implied.name) ?? info?.label ?? implied.name}
+          </a>
+        {/each}
+        {#each partScripts as script (script)}
+          <a
+            class="tag-chip implied"
+            data-tag-type="script"
+            href={browseHref(href(), { contains: script })}
+          >
+            {t('browse.containsChip', { script: labels.get(script) ?? script })}
           </a>
         {/each}
         {#each collections as collection (collection.slug)}<a class="chip-link" href={browseHref(href(), { collection: collection.slug })}>{collection.label}</a>{/each}

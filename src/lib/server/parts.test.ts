@@ -333,13 +333,15 @@ describe('part functions', () => {
     ]), seen(), [], who)
 
     const tagsOf = (entryId: number) =>
-      (raw.query("SELECT tag FROM entry_tags WHERE entry_id = ? AND tag LIKE 't:%' ORDER BY tag").all(entryId) as { tag: string }[]).map(r => r.tag)
-    const countOf = (tag: string) =>
-      (raw.query('SELECT n FROM tag_counts WHERE tag = ?').get(`t:${tag}`) as { n: number } | null)?.n ?? 0
+      (raw.query("SELECT tag FROM entry_tags WHERE entry_id = ? AND (tag LIKE 't:%' OR tag LIKE 'cs:%') ORDER BY tag").all(entryId) as { tag: string }[]).map(r => r.tag)
+    const countOf = (key: string) =>
+      (raw.query('SELECT n FROM tag_counts WHERE tag = ?').get(key) as { n: number } | null)?.n ?? 0
 
-    expect(tagsOf(id)).toEqual(['t:han', `t:${HYBRID_TAG}`, 't:蘇州碼子'])
-    expect(countOf(HYBRID_TAG)).toBe(1)
-    expect(countOf('蘇州碼子')).toBe(1)
+    // Component script files under `cs:蘇州碼子` + `t:混種字`, keeping `t:蘇州碼子` pure for primary script.
+    expect(tagsOf(id)).toEqual(['cs:蘇州碼子', 't:han', `t:${HYBRID_TAG}`])
+    expect(countOf(`t:${HYBRID_TAG}`)).toBe(1)
+    expect(countOf('cs:蘇州碼子')).toBe(1)
+    expect(countOf('t:蘇州碼子')).toBe(0)
 
     // Script-only component (`role: '', func: ''`) must NOT pollute part_function_counts with func=''.
     expect(raw.query("SELECT * FROM part_function_counts WHERE func = ''").all()).toEqual([])
@@ -349,7 +351,7 @@ describe('part functions', () => {
     const delRefused = await deleteTag(db, await tagList(db, true), { name: '蘇州碼子' }, who)
     expect(delRefused).toEqual({ ok: false, code: 'used' })
 
-    // No false positive: Katakana-shaped Han component without script annotation is NOT filed under kana or 混種字.
+    // No false positive: Katakana-shaped Han component without script annotation is NOT filed under cs:kana or 混種字.
     const plainId = await createEntry(db, fields([
       newClaim('ids', '⿰木ト'),
       newClaim('tag', 'han'),
@@ -357,24 +359,40 @@ describe('part functions', () => {
     ]), seen(), [], who)
     expect(tagsOf(plainId)).toEqual(['t:han'])
 
-    // No false negative: Kanji-styled component explicitly marked `script: kana` IS filed under kana and 混種字.
+    // No false positive: component script matching the record's sole script does NOT fire 混種字.
+    const sameScriptId = await createEntry(db, fields([
+      newClaim('ids', '⿰木日'),
+      newClaim('tag', 'han'),
+      newClaim('composition', '⿰木日', { parts: ['木', '日'], roles: ['semantic', 'phonetic'], scripts: ['', 'han'], formation: null }),
+    ]), seen(), [], who)
+    expect(tagsOf(sameScriptId)).toEqual(['cs:han', 't:han'])
+
+    // No region implication leak: a `nom` component on a `han` record does NOT file it under `t:越南` or `t:nom`.
+    const nomPartId = await createEntry(db, fields([
+      newClaim('ids', '⿰木𡨸'),
+      newClaim('tag', 'han'),
+      newClaim('composition', '⿰木𡨸', { parts: ['木', '𡨸'], roles: ['semantic', 'phonetic'], scripts: ['', 'nom'], formation: null }),
+    ]), seen(), [], who)
+    expect(tagsOf(nomPartId)).toEqual(['cs:nom', 't:han', `t:${HYBRID_TAG}`])
+
+    // No false negative: Kanji-styled component explicitly marked `script: kana` IS filed under cs:kana and 混種字.
     const kanjiKanaId = await createEntry(db, fields([
       newClaim('ids', '⿰舟力'),
       newClaim('tag', 'han'),
       newClaim('composition', '⿰舟力', { parts: ['舟', '力'], roles: ['semantic', 'phonetic'], scripts: ['', 'kana'], formation: null }),
     ]), seen(), [], who)
-    expect(tagsOf(kanjiKanaId)).toEqual(['t:han', 't:kana', `t:${HYBRID_TAG}`])
-    expect(countOf(HYBRID_TAG)).toBe(2)
+    expect(tagsOf(kanjiKanaId)).toEqual(['cs:kana', 't:han', `t:${HYBRID_TAG}`])
+    expect(countOf(`t:${HYBRID_TAG}`)).toBe(3)
 
-    // Clearing the component script removes 蘇州碼子 and decrements 混種字.
+    // Clearing the component script removes cs:蘇州碼子 and decrements 混種字.
     await editEntry(db, id, 1, fields([
       newClaim('ids', '⿸十〦'),
       newClaim('tag', 'han'),
       newClaim('composition', '⿸十〦', { parts: ['十', '〦'], roles: ['semantic', 'symbol'], formation: null }),
     ]), who, null)
     expect(tagsOf(id)).toEqual(['t:han'])
-    expect(countOf('蘇州碼子')).toBe(0)
-    expect(countOf(HYBRID_TAG)).toBe(1)
+    expect(countOf('cs:蘇州碼子')).toBe(0)
+    expect(countOf(`t:${HYBRID_TAG}`)).toBe(2)
 
     // Client-side implicationClosure expands component-derived extra tags + downstream implications.
     const closure = implicationClosure(
