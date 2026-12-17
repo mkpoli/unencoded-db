@@ -46,7 +46,7 @@ describe('cross-script assimilation search in RCC', () => {
     expect(assimilationStructures('⿰彳卫')).toEqual(['⿰ㄔ卫', '⿰彳ヱ'])
     expect(assimilationStructures('⿰卜云')).toEqual(['⿰ト云'])
     expect(assimilationStructures('⿰舟カ')).toEqual(['⿰舟力'])
-    expect(assimilationStructures('⿰木口')).toEqual(['⿰木ロ'])
+    expect(assimilationStructures('⿰木口')).toEqual(['⿰木ロ', '⿰木ㅁ', '⿰木ᄆ', '⿰木ᆷ'])
     expect(assimilationStructures('⿰木火')).toEqual([])
   })
 
