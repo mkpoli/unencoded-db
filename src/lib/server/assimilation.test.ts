@@ -38,8 +38,10 @@ const image: StoredImage = { image_key: 'a.webp', image_type: 'image/webp', imag
 
 describe('cross-script assimilation search in RCC', () => {
   test('assimilationStructures generates bounded cross-script structure keys', () => {
-    expect(assimilationStructures('⿵門T')).toEqual(['⿵門丅', '⿵門丁'])
-    expect(assimilationStructures('⿵門丅')).toEqual(['⿵門T', '⿵門丁'])
+    expect(assimilationStructures('⿵門T')).toEqual(['⿵門丅', '⿵門丁', '⿵門ㄒ'])
+    expect(assimilationStructures('⿵門丅')).toEqual(['⿵門T', '⿵門丁', '⿵門ㄒ'])
+    expect(assimilationStructures('⿵門ㄒ')).toEqual(['⿵門T', '⿵門丅', '⿵門丁'])
+    expect(assimilationStructures('⿰木ㄎ')).toEqual(['⿰木丂'])
     expect(assimilationStructures('⿹了丶')).toEqual(['⿹3丶'])
     expect(assimilationStructures('⿰彳卫')).toEqual(['⿰彳ヱ'])
     expect(assimilationStructures('⿰卜云')).toEqual(['⿰ト云'])
