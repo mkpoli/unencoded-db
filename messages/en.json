@@ -62,6 +62,8 @@
   "browse.all": "All",
   "browse.excludeTag": "Exclude tag",
   "browse.excludeNone": "None",
+  "browse.containsScript": "Contains sub-script",
+  "browse.containsChip": "Contains {script}",
   "browse.yearRange": "Years",
   "browse.yearFrom": "From",
   "browse.yearTo": "To",

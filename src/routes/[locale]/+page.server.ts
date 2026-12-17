@@ -43,10 +43,11 @@ export const load: PageServerLoad = async (event) => {
   }
   const filter = searchParams.get('filter') || null
   const block = searchParams.get('block') || null
-  // A collection or a tag narrows the list: ?collection=, ?tag= (or legacy ?genre=).
-  const genre = searchParams.get('genre'), collection = searchParams.get('collection'), rawTag = searchParams.get('tag')
+  // A collection, component sub-script, or tag narrows the list: ?collection=, ?contains=, ?tag= (or legacy ?genre=).
+  const genre = searchParams.get('genre'), collection = searchParams.get('collection'), rawContains = searchParams.get('contains'), rawTag = searchParams.get('tag')
+  const requestedContains = rawContains?.normalize('NFC').trim() || null
   const requestedTag = (rawTag ?? genre)?.normalize('NFC') ?? null
-  const rawFacet = collection ? `c:${collection}` : requestedTag ? `t:${requestedTag}` : null
+  const rawFacet = collection ? `c:${collection}` : requestedContains ? `cs:${requestedContains}` : requestedTag ? `t:${requestedTag}` : null
   // A maker keeps the list to the records that name them as the one who made the character: ?creator=陸貫一.
   const requestedCreator = searchParams.get('creator')?.normalize('NFC').trim() || null
   // A radical keeps the list to the records filed under its path: ?radical=儿兄克.
@@ -90,10 +91,20 @@ export const load: PageServerLoad = async (event) => {
     counts(db),
     coded ? db.prepare('SELECT COALESCE(m.id, e.id) AS id FROM entries e LEFT JOIN entries m ON m.id = e.merged_into WHERE e.id = ? AND e.hidden_at IS NULL AND (e.merged_into IS NULL OR m.hidden_at IS NULL)').bind(coded).first<{ id: number }>() : null,
   ])
-  const tag = requestedTag ? (tags.find(item => item.name === requestedTag || item.label === requestedTag || item.aliases.includes(requestedTag))?.name ?? requestedTag) : null
-  const excludeTags = cleanExcludeTags(rawExcluded.map(raw => tags.find(item => item.name === raw || item.label === raw || item.aliases.includes(raw))?.name ?? raw))
+  const resolveTag = (value: string) => tags.find(item => item.name === value || item.label === value || item.aliases.includes(value))?.name ?? value
+  const contains = requestedContains ? resolveTag(requestedContains) : null
+  const tag = requestedTag ? resolveTag(requestedTag) : null
+  // Redirect ?tag=<script> to ?contains=<script> when the script only appears as embedded component sub-scripts.
+  if (!collection && !contains && tag && (tags.find(item => item.name === tag)?.n ?? 0) === 0 && (totals[`cs:${tag}`] ?? 0) > 0) {
+    const next = new URL(event.url)
+    next.searchParams.delete('tag')
+    next.searchParams.delete('genre')
+    next.searchParams.set('contains', tag)
+    redirect(302, `${next.pathname}${next.search}`)
+  }
+  const excludeTags = cleanExcludeTags(rawExcluded.map(resolveTag))
   const yearFrom = rawFrom, yearTo = rawTo
-  const facet = collection ? `c:${collection}` : tag ? `t:${tag}` : null
+  const facet = collection ? `c:${collection}` : contains ? `cs:${contains}` : tag ? `t:${tag}` : null
   if (named) redirect(303, `/${event.params.locale}/${recordCode(named.id)}`)
   // `#tag` tokens filter by tag directly; plain queries matching a tag's name/label/alias also find records under that tag.
   const { tags: hashTags, rest: searchQuery } = searchError ? { tags: [] as string[], rest: query } : extractHashTags(query, tags)
@@ -145,5 +156,5 @@ export const load: PageServerLoad = async (event) => {
     tileGlyphs(event.platform, event.url.origin, page?.tiles ?? [], event.locals.glyphStyle),
     tileCuts(db, page?.tiles ?? []),
   ])
-  return { ...(page ?? { tiles: [], next: null, partial: false, read: 0 }), counts: totals, tags, groups, total, pages, per, records: counted?.records ?? null, recordsFloor: counted?.floor ?? false, number, glyphs, cuts, filter, block, collection, tag, excludeTags, creator, creators, radical: radical?.normalize('NFC') ?? null, decade, yearFrom, yearTo, within, without, query, also, variants, variantItems, derived, exact, searchError: effectiveSearchError, order, seed, continued: after !== null && query.length > 0 }
+  return { ...(page ?? { tiles: [], next: null, partial: false, read: 0 }), counts: totals, tags, groups, total, pages, per, records: counted?.records ?? null, recordsFloor: counted?.floor ?? false, number, glyphs, cuts, filter, block, collection, contains, tag, excludeTags, creator, creators, radical: radical?.normalize('NFC') ?? null, decade, yearFrom, yearTo, within, without, query, also, variants, variantItems, derived, exact, searchError: effectiveSearchError, order, seed, continued: after !== null && query.length > 0 }
 }

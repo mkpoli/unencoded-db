@@ -488,7 +488,9 @@ export function facetTags(entry: Pick<Entry, 'status' | 'ids' | 'cover_key' | 'r
   const blocks = statusUnicodeBlocks(entry.status, claims).map(block => `u:${entry.status}:${block}`)
   // A record with no status that is an active WS2024 candidate is listed under the planned Extension K.
   if (plannedForExtK(entry.status, claims)) blocks.push(EXT_K_TAG)
-  return ['all', ...filters, ...own, ...marks, ...filed, ...decade, ...blocks]
+  // Component sub-scripts are indexed under `cs:<script>` apart from the record's own `t:<script>` tag.
+  const partScripts = partScriptsOf(entry.ids, compositionOf(claims)).map(script => `cs:${script}`)
+  return ['all', ...filters, ...own, ...marks, ...filed, ...decade, ...blocks, ...partScripts]
 }
 
 const WORD_KINDS = ['ids', 'reading', 'meaning', 'encoding', 'document', 'relation', 'ivd', 'tag', 'creator']
@@ -664,7 +666,7 @@ function tagRows(db: D1Database, owner: number | string) {
   return [
     db.prepare(`UPDATE tag_counts SET n = n - 1 WHERE tag IN (SELECT tag FROM entry_tags WHERE entry_id = ${sql} AND ${TAG_ROWS})`).bind(...values),
     db.prepare(`DELETE FROM entry_tags WHERE entry_id = ${sql} AND ${TAG_ROWS}`).bind(...values),
-    db.prepare(`WITH RECURSIVE ${filedUnder(`= ${sql}`)} ${FILE_ROWS} WHERE e.merged_into IS NULL AND e.hidden_at IS NULL`).bind(...values, ...values, ...values),
+    db.prepare(`WITH RECURSIVE ${filedUnder(`= ${sql}`)} ${FILE_ROWS} WHERE e.merged_into IS NULL AND e.hidden_at IS NULL`).bind(...values, ...values),
     db.prepare(`INSERT INTO tag_counts(tag, n) SELECT tag, 1 FROM entry_tags WHERE entry_id = ${sql} AND ${TAG_ROWS} ON CONFLICT(tag) DO UPDATE SET n = n + 1`).bind(...values),
   ]
 }
@@ -2472,10 +2474,10 @@ export function blockTag(filter?: string | null, block?: string | null) {
   return `u:${filter}:${block}`
 }
 
-// A collection (`c:`) or a tag (`t:`), as the key it is listed under.
+// A collection (`c:`), a tag (`t:`), or a component sub-script (`cs:`), as the key it is listed under.
 export function facetTag(facet?: string | null) {
   if (!facet) return null
-  const match = /^([ct]):([^|\s]{1,40})$/u.exec(facet.normalize('NFC'))
+  const match = /^(cs|[ct]):([^|\s]{1,40})$/u.exec(facet.normalize('NFC'))
   return match ? `${match[1]}:${match[2]}` : undefined
 }
 

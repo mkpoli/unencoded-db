@@ -62,6 +62,8 @@
   "browse.all": "Tất cả",
   "browse.excludeTag": "Loại trừ thẻ",
   "browse.excludeNone": "Không",
+  "browse.containsScript": "Chứa văn tự phụ",
+  "browse.containsChip": "Chứa {script}",
   "browse.yearRange": "Khoảng năm",
   "browse.yearFrom": "Từ",
   "browse.yearTo": "Đến",

@@ -11,6 +11,7 @@ export interface BrowseState {
   filter?: string | null
   block?: string | null
   collection?: string | null
+  contains?: string | null
   tag?: string | null
   excludeTags?: readonly string[]
   creator?: string | null
@@ -57,8 +58,10 @@ export function browseSearchParams(state: BrowseState): URLSearchParams {
   const block = state.block?.trim() ?? ''
   if (block && (isPlannedBlock(block) ? !filter : (STATUSES as readonly string[]).includes(filter) && isUnicodeBlock(block))) params.set('block', block)
   const collection = state.collection?.trim() ?? ''
+  const contains = state.contains?.trim() ?? ''
   const tag = state.tag?.trim() ?? ''
   if (collection) params.set('collection', collection)
+  else if (contains) params.set('contains', contains)
   else if (tag) params.set('tag', tag)
   for (const excluded of cleanExcludeTags(state.excludeTags)) params.append('not', excluded)
   const creator = state.creator?.trim() ?? ''
@@ -118,6 +121,7 @@ export function cleanBrowseSearch(search: string | URLSearchParams): string {
     filter: input.get('filter'),
     block: input.get('block'),
     collection: input.get('collection'),
+    contains: input.get('contains')?.normalize('NFC') ?? null,
     tag: rawTag?.normalize('NFC') ?? null,
     excludeTags: input.getAll('not'),
     creator: input.get('creator')?.normalize('NFC') ?? null,

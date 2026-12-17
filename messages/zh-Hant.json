@@ -62,6 +62,8 @@
   "browse.all": "全部",
   "browse.excludeTag": "排除標籤",
   "browse.excludeNone": "無",
+  "browse.containsScript": "含有附屬文字",
+  "browse.containsChip": "含{script}",
   "browse.yearRange": "年代範圍",
   "browse.yearFrom": "起",
   "browse.yearTo": "至",

@@ -62,6 +62,8 @@
   "browse.all": "すべて",
   "browse.excludeTag": "除外タグ",
   "browse.excludeNone": "なし",
+  "browse.containsScript": "付属文字を含む",
+  "browse.containsChip": "{script}を含む",
   "browse.yearRange": "年代",
   "browse.yearFrom": "から",
   "browse.yearTo": "まで",
