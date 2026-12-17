@@ -95,7 +95,7 @@
       <ul class="tiles">
         {#each data.entries as item (`${item.tile.id}:${item.role}:${item.func}`)}
           <li class="item">
-            <Tile tile={item.tile} glyph={data.glyphs[item.tile.id] ?? null} />
+            <Tile tile={item.tile} glyph={data.glyphs[item.tile.id] ?? null} cuts={data.cuts[item.tile.id]} />
             <div class="part-meta">
               {#if item.role}<span class="role-tag" data-role={roleTone(item.role) ?? undefined}>{roleLabel(at, item.role)}</span>{/if}
               {#if item.func}<span class="func-tag">{item.func}</span>{/if}
@@ -136,6 +136,7 @@
   .pill.active .cnt { color: inherit }
   .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--tile-size), 1fr)); gap: 18px 14px; margin: 0; padding: 0; list-style: none }
   .item { display: flex; flex-direction: column; gap: 5px; min-width: 0 }
+  .item > :global(.tile) { flex: 1 }
   .part-meta { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0 }
   .role-tag, .func-tag { max-width: 100%; padding: 1px 6px; border-radius: 4px; font-size: 11px; line-height: 1.5; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
   .role-tag { background: var(--role-bg, var(--surface-sunken)); color: var(--role-ink, var(--muted)) }

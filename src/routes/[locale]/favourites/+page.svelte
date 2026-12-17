@@ -3,15 +3,17 @@
   import Tile from '$lib/components/Tile.svelte'
   import { favouritesReady, isFavourite } from '$lib/favourites.svelte'
   import type { Tile as TileItem } from '$lib/server/entries'
+  import type { TileCutsPage } from '$lib/server/tile-cuts'
   import { t } from '$lib/t'
 
   let { data } = $props()
 
-  type Shown = { for: typeof data; items: TileItem[]; glyphs: Record<string, string | null>; total: number; next: number | null }
+  type Shown = { for: typeof data; items: TileItem[]; glyphs: Record<string, string | null>; cuts: Record<number, TileCutsPage>; total: number; next: number | null }
   const fresh = (from: typeof data): Shown => ({
     for: from,
     items: from.tiles,
     glyphs: from.glyphs ?? {},
+    cuts: from.cuts ?? {},
     total: from.total,
     next: from.next,
   })
@@ -32,13 +34,14 @@
     try {
       const response = await fetch('/api/favourites/entries?' + new URLSearchParams({ offset: String(base.next), limit: '60' }))
       if (!response.ok) throw new Error(response.statusText)
-      const page = await response.json() as { tiles: TileItem[]; glyphs?: Record<string, string | null>; total: number; next: number | null }
+      const page = await response.json() as { tiles: TileItem[]; glyphs?: Record<string, string | null>; cuts?: Record<number, TileCutsPage>; total: number; next: number | null }
       if (from !== data) return
       const seen = new Set(base.items.map(item => item.id))
       loaded = {
         for: from,
         items: [...base.items, ...page.tiles.filter(tile => !seen.has(tile.id))],
         glyphs: { ...base.glyphs, ...(page.glyphs ?? {}) },
+        cuts: { ...base.cuts, ...(page.cuts ?? {}) },
         total: page.total,
         next: page.next,
       }
@@ -71,7 +74,7 @@
   {:else}
     <div class="tiles" aria-label={t('favourites.title')}>
       {#each shown as tile (tile.id)}
-        <Tile {tile} glyph={shownState.glyphs[tile.id]} />
+        <Tile {tile} glyph={shownState.glyphs[tile.id]} cuts={shownState.cuts[tile.id]} />
       {/each}
     </div>
     {#if shownState.next !== null}

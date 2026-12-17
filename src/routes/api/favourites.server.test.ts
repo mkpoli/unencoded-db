@@ -42,9 +42,9 @@ test('reading favourites without a session starts no person and stores nothing',
   const entriesResponse = await getEntries(makeEvent('/api/favourites/entries'))
   expect(entriesResponse.status).toBe(200)
   expect(entriesResponse.headers.get('cache-control')).toBe('private, no-store')
-  expect(await entriesResponse.json()).toEqual({ tiles: [], glyphs: {}, total: 0, offset: 0, next: null })
+  expect(await entriesResponse.json()).toEqual({ tiles: [], glyphs: {}, cuts: {}, total: 0, offset: 0, next: null })
 
-  expect(await favouritesPageLoad(makeEvent('/en/favourites'))).toEqual({ tiles: [], glyphs: {}, total: 0, offset: 0, next: null })
+  expect(await favouritesPageLoad(makeEvent('/en/favourites'))).toEqual({ tiles: [], glyphs: {}, cuts: {}, total: 0, offset: 0, next: null })
   expect(jar.size).toBe(0)
   expect(raw.query('SELECT count(*) AS n FROM people').get()).toEqual({ n: 1 })
 })
