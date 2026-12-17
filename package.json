@@ -39,7 +39,7 @@
     "fflate": "^0.8.3",
     "fonteditor-core": "^2.6.3",
     "han-compose": "github:mkpoli/han-compose#3343441b5b752ff918624525eed8c60425da87ed",
-    "han-variants": "github:mkpoli/han-variants#fc12b795e85cd0a0290ab0f3be3f48dc88651354",
+    "han-variants": "github:mkpoli/han-variants#fe83a044f5d4357f5ac7ca11fb231cda56c3e755",
     "ids-input": "github:mkpoli/ids-input#2dd837133c0073b21cfc4351076781d90b75c2c6",
     "jose": "^6.2.15",
     "opentype.js": "1.3.4",
