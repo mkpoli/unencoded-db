@@ -98,6 +98,7 @@
   "browse.noImage": "画像なし",
   "browse.sightings": "証拠{n}件",
   "browse.sighting": "証拠{n}件",
+  "browse.showMoreCuts": "もっと見る",
   "status.variant": "収録済み文字の異体字",
   "status.unifiable": "既存字に統合可能",
   "status.homograph": "既存字と同形異字",
