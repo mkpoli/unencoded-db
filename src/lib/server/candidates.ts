@@ -1,10 +1,11 @@
 // Records that may describe the same character as a description being typed, found through the part rows of
 // `entry_tags`: a `p:<part>` row for each distinct part of each description a record states. The client tiers
 // what comes back.
+import { assimilationEquivalents } from 'han-compose/assimilation-forms'
 import { idsAtLevel, isDescription } from 'ids-input'
 import { groupMates } from '$lib/similar'
 import { radicalEquivalent } from '$lib/radicals'
-import { abstractPart } from '$lib/structure'
+import { abstractPart, assimilationStructures } from '$lib/structure'
 import { partsOf, sameIds } from './entries'
 
 export const CANDIDATES_MAX = 40
@@ -25,12 +26,14 @@ export type Candidate = { id: number; ids: string | null; layout: string | null;
  */
 export function spellings(ids: string, expansion: readonly string[] = []) {
   const own = [...new Set([...partsOf(ids), ...expansion.map(radicalEquivalent)])]
+  const assimilatedWhole = assimilationStructures(ids).map(key => `p:${key}`)
+  const assimilatedParts = own.flatMap(part => assimilationEquivalents(part).map(mate => `p:${radicalEquivalent(mate)}`))
   const structure = idsAtLevel(ids, 'structure')
   const whole = isDescription(structure) ? [`p:${structure}`, `p:s:${structure}`] : []
   const foldedBases = own.flatMap(part => { const base = abstractPart(part); return base !== part ? [`p:${base}`] : [] })
   const mates = own.flatMap(groupMates).map(part => `p:${part}`)
   const abstractParts = own.map(part => `p:s:${abstractPart(part)}`)
-  return [...new Set([...own.map(part => `p:${part}`), ...whole, ...foldedBases, ...mates, ...abstractParts])].slice(0, SPELLINGS_MAX)
+  return [...new Set([...own.map(part => `p:${part}`), ...assimilatedWhole, ...assimilatedParts, ...whole, ...foldedBases, ...mates, ...abstractParts])].slice(0, SPELLINGS_MAX)
 }
 
 export const spellingStatement = (db: D1Database, tag: string) =>

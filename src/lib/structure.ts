@@ -4,6 +4,7 @@
 // descriptions themselves. A structure typed to search with is read into the same keys.
 // Nothing here touches the network or the page, so it runs in the browser, on the server and in tests.
 import { idsAtLevel, isNode, parse, unalias, type IdsPart } from 'ids-input'
+import { assimilationEquivalents } from 'han-compose/assimilation-forms'
 import { radicalEquivalent } from './radicals'
 import { treeOf, write, type Tree } from './similar'
 
@@ -116,4 +117,28 @@ export function structurePattern(text: string): string[] | null {
   patternKeys(patternOf(read.tree), keys)
   const unique = [...new Set(keys)]
   return unique.length && unique.length <= PATTERN_KEYS_MAX ? unique : null
+}
+
+/**
+ * Cross-script assimilated structure keys for a search/candidate key (e.g. `⿵門丅` → `['⿵門T', '⿵門丁']`,
+ * `⿹3丶` → `['⿹了丶']`), capped at `max` to keep D1 bind counts bounded.
+ */
+export function assimilationStructures(key: string, max = 6): string[] {
+  const chars = [...key]
+  if (chars.length < 2) return []
+  const out: string[] = []
+  const seen = new Set([key])
+  for (let i = 0; i < chars.length; i++) {
+    const mates = assimilationEquivalents(chars[i])
+    if (!mates.length) continue
+    for (const mate of mates) {
+      const next = chars.slice(0, i).join('') + radicalEquivalent(mate) + chars.slice(i + 1).join('')
+      if (!seen.has(next)) {
+        seen.add(next)
+        out.push(next)
+        if (out.length >= max) return out
+      }
+    }
+  }
+  return out
 }
