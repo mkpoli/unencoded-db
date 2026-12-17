@@ -77,12 +77,12 @@ test('cleanBrowseSearch preserves multiple tags and contains filters and caps co
     .toBe('?contains=latin&contains=kana&tag=hakka&tag=%E6%B7%B7%E7%A8%AE%E5%AD%97')
   const capped = browseSearchParams({
     collection: 'irg',
-    contains: ['a', 'b', 'c', 'd', 'e'],
-    tag: ['t1', 't2', 't3', 't4', 't5', 't6'],
+    contains: ['a', 'b', 'c'],
+    tag: ['t1', 't2', 't3'],
   })
   expect(capped.get('collection')).toBe('irg')
-  expect(capped.getAll('contains')).toEqual(['a', 'b', 'c', 'd', 'e'])
-  expect(capped.getAll('tag')).toEqual(['t1', 't2', 't3', 't4'])
+  expect(capped.getAll('contains')).toEqual(['a', 'b', 'c'])
+  expect(capped.getAll('tag')).toEqual(['t1'])
 })
 
 test('browseHref returns bare locale path when no params remain', () => {

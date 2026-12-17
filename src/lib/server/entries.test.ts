@@ -2436,9 +2436,11 @@ test('parts typed with no structure find the records that spell them another way
   expect(await found({ query: '水', also: ['㇇𰛅'] })).toEqual([inside, strokes])
   expect(await found({ query: '㇇' })).toEqual([strokes])
   // The widest search stays under the number of values one statement may bind.
-  const widest = { filter: 'variant', facet: 't:hakka', radical: '口', decade: '1930', within: ['unicode', 'zitools', 'yedict', 'glyphwiki', 'mj'], without: ['unicode', 'zitools', 'yedict', 'glyphwiki', 'mj'], query: '㔾七丸儿兔', also: ['兹冃冊凷刀', '叉友另囘堇', '夂奂尒彐擧'] }
+  const widest = { filter: 'variant', facets: ['t:hakka', 't:俗字', 't:臺灣', 'cs:latin', 'cs:kana'], radical: '口', decade: '1930', within: ['unicode', 'zitools', 'yedict', 'glyphwiki', 'mj'], without: ['unicode', 'zitools', 'yedict', 'glyphwiki', 'mj'], query: '㔾七丸儿兔', also: ['兹冃冊凷刀', '叉友另囘堇', '夂奂尒彐擧'] }
+  const widestMixed = { facets: widest.facets, query: '⿲卜卜卜 ⿲卜卜卜 ⿲卜卜卜 ⿲卜卜卜 ⿲卜卜卜 木 口 水 火 人 test' }
   const bound = (statement: unknown) => (statement as { values: unknown[] }).values.length
   expect(bound(listStatement(db, widest))).toBeLessThanOrEqual(100)
+  expect(bound(listStatement(db, widestMixed))).toBeLessThanOrEqual(100)
   expect(bound(totalStatement(db, widest, { words: Array(16).fill('p:一') }))).toBeLessThanOrEqual(100)
 })
 

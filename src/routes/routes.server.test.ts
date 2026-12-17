@@ -484,8 +484,8 @@ test('browse intersects multiple ?tag= and ?contains= filters, redirects script-
   const moved = await Promise.resolve(browseLoad(event('tag=臺灣&tag=latin'))).catch((thrown: any) => thrown)
   expect(moved).toMatchObject({ status: 302, location: '/en?contains=latin&tag=%E8%87%BA%E7%81%A3' })
 
-  // More than 10 combined facets returns 404.
-  const tooMany = Array.from({ length: 11 }, (_, i) => `tag=t${i}`).join('&')
+  // More than 5 combined facets returns 404.
+  const tooMany = Array.from({ length: 6 }, (_, i) => `tag=t${i}`).join('&')
   await expect(browseLoad(event(tooMany))).rejects.toMatchObject({ status: 404 })
 })
 

@@ -2631,8 +2631,9 @@ export function alsoSearchParts(query: string, values: readonly string[] = []) {
 export const alsoSearch = (query: string, values: readonly string[] = []) => exactSearchIds(query) ? alsoSearchIds(query, values) : alsoSearchParts(query, values)
 
 // Required facet keys (`c:`, `t:`, `cs:`), or null when any key is malformed or too many are given.
+export const FACETS_MAX = 5
 export function requiredFacetTags(facets: readonly string[] = []) {
-  if (facets.length > 10) return null
+  if (facets.length > FACETS_MAX) return null
   const out: string[] = []
   const seen = new Set<string>()
   for (const raw of facets) {

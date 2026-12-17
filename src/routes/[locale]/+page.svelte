@@ -31,11 +31,14 @@
   import type { Snapshot } from './$types'
   let { data } = $props()
   const tagSections = $derived(arrangeTags(localized(data.tags, locale()), localized(data.groups, locale())))
-  const containsScripts = $derived(localized(data.tags, locale()).filter(item => (data.counts?.[`cs:${item.name}`] ?? 0) > 0 && !data.contains.includes(item.name)))
+  let selectedCollection = $state<string | null>(untrack(() => data.collection))
+  let selectedContains = $state<string[]>(untrack(() => data.contains))
+  let selectedTags = $state<string[]>(untrack(() => data.selectedTags))
+  const containsScripts = $derived(localized(data.tags, locale()).filter(item => (data.counts?.[`cs:${item.name}`] ?? 0) > 0 && !selectedContains.includes(item.name)))
   // A tag under another is indented under it in the menu.
   const tagIndent = $derived.by(() => { const depths = tagDepths(data.tags, tagParents(data.tags)); return (name: string) => '\u3000'.repeat(depths.get(name) ?? 0) })
   const tagLabels = $derived(new Map(localized(data.tags, locale()).map(item => [item.name, item.label])))
-  const activeTagCount = $derived((data.collection ? 1 : 0) + data.contains.length + data.selectedTags.length)
+  const activeTagCount = $derived((selectedCollection ? 1 : 0) + selectedContains.length + selectedTags.length)
   const currentState = $derived<BrowseState>({
     query: data.query,
     also: data.also,
@@ -146,20 +149,31 @@
     if (!picked || activeTagCount >= TAGS_FILTER_MAX) return
     if (picked.startsWith('cs:')) {
       const script = picked.slice(3)
-      if (!script || data.contains.includes(script)) return
-      void applyFilters({ noScroll: true, keepFocus: true }, { contains: [...data.contains, script] })
+      if (!script || selectedContains.includes(script)) return
+      selectedContains = [...selectedContains, script]
+      void applyFilters({ noScroll: true, keepFocus: true }, { contains: selectedContains })
       return
     }
-    if (data.selectedTags.includes(picked)) return
-    void applyFilters({ noScroll: true, keepFocus: true }, { tag: [...data.selectedTags, picked] })
+    if (selectedTags.includes(picked)) return
+    selectedTags = [...selectedTags, picked]
+    void applyFilters({ noScroll: true, keepFocus: true }, { tag: selectedTags })
   }
-  function removeTagFilter(name: string) {
-    void applyFilters({ noScroll: true }, { tag: data.selectedTags.filter(item => item !== name) })
+  function removeTagFilter(event: MouseEvent, name: string) {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+    event.preventDefault()
+    selectedTags = selectedTags.filter(item => item !== name)
+    void applyFilters({ noScroll: true }, { tag: selectedTags })
   }
-  function removeContainsFilter(script: string) {
-    void applyFilters({ noScroll: true }, { contains: data.contains.filter(item => item !== script) })
+  function removeContainsFilter(event: MouseEvent, script: string) {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+    event.preventDefault()
+    selectedContains = selectedContains.filter(item => item !== script)
+    void applyFilters({ noScroll: true }, { contains: selectedContains })
   }
-  function removeCollection() {
+  function removeCollection(event: MouseEvent) {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+    event.preventDefault()
+    selectedCollection = null
     void applyFilters({ noScroll: true }, { collection: null })
   }
   function saveBrowsePrefs(excludeTags: readonly string[], from: number | null, to: number | null) {
@@ -177,7 +191,9 @@
     saveBrowsePrefs(next, parseYearBound(yearFrom) ?? null, parseYearBound(yearTo) ?? null)
     void applyFilters({ noScroll: true, keepFocus: true }, { excludeTags: next })
   }
-  function removeExcludedTag(name: string) {
+  function removeExcludedTag(event: MouseEvent, name: string) {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+    event.preventDefault()
     const next = data.excludeTags.filter(item => item !== name)
     saveBrowsePrefs(next, parseYearBound(yearFrom) ?? null, parseYearBound(yearTo) ?? null)
     void applyFilters({ noScroll: true }, { excludeTags: next })
@@ -185,6 +201,9 @@
   function syncControls() {
     query = data.query ?? ''
     need = NEEDS.includes(data.filter as never) ? (data.filter ?? '') : ''
+    selectedCollection = data.collection
+    selectedContains = data.contains
+    selectedTags = data.selectedTags
     creator = data.creator ?? ''
     decade = data.decade ?? ''
     yearFrom = data.yearFrom === null ? '' : String(data.yearFrom)
@@ -345,9 +364,9 @@
       exact: overrides.exact ?? (trimmed === data.query ? data.exact : false),
       filter: mergeFilter(need, data.filter),
       block: data.block,
-      collection: data.collection,
-      contains: data.contains,
-      tag: data.selectedTags,
+      collection: selectedCollection,
+      contains: selectedContains,
+      tag: selectedTags,
       excludeTags: nextExcluded,
       creator,
       radical: data.radical,
@@ -391,12 +410,10 @@
     void applyFilters({ noScroll: true, keepFocus: true })
   }
   function pickTag(name: string) {
+    if (selectedTags.includes(name) || activeTagCount >= TAGS_FILTER_MAX) return
     query = ''
-    if (data.selectedTags.includes(name) || activeTagCount >= TAGS_FILTER_MAX) {
-      void applyFilters({ noScroll: true, keepFocus: true }, { query: '', also: [] })
-      return
-    }
-    void applyFilters({ noScroll: true, keepFocus: true }, { query: '', also: [], tag: [...data.selectedTags, name] })
+    selectedTags = [...selectedTags, name]
+    void applyFilters({ noScroll: true, keepFocus: true }, { query: '', also: [], tag: selectedTags })
   }
   // The tools a description is typed with open under the box. They are fetched when first opened, and what
   // is taken from them goes where the caret is in the box.
@@ -539,7 +556,7 @@
       <div class="field"><label for="tag">{t('field.tags')}</label><select class="input" class:active={activeTagCount > 0} id="tag" bind:value={tagPick} onchange={addTagFilter}>
         <option value="">{activeTagCount > 0 ? t('browse.addTag') : t('browse.all')}</option>
         {#if containsScripts.length}<optgroup label={t('browse.containsScript')}>{#each containsScripts as item (item.name)}<option value={`cs:${item.name}`} title={shownNote(item, locale()) || undefined}>{t('browse.containsChip', { script: item.label })} ({count(`cs:${item.name}`)})</option>{/each}</optgroup>{/if}
-        {#each tagSections as section (section.type)}{#each section.shelves as shelf (shelf.group?.id ?? 0)}{@const visible = shelf.tags.filter(item => item.n > 0 && !data.selectedTags.includes(item.name))}{#if visible.length}<optgroup label={shelf.group ? `${t(`tagType.${section.type}`)} › ${shelf.group.label}` : t(`tagType.${section.type}`)}>{#each visible as item (item.name)}<option value={item.name} title={shownNote(item, locale()) || undefined}>{tagIndent(item.name)}{item.label} ({item.n})</option>{/each}</optgroup>{/if}{/each}{/each}
+        {#each tagSections as section (section.type)}{#each section.shelves as shelf (shelf.group?.id ?? 0)}{@const visible = shelf.tags.filter(item => item.n > 0 && !selectedTags.includes(item.name))}{#if visible.length}<optgroup label={shelf.group ? `${t(`tagType.${section.type}`)} › ${shelf.group.label}` : t(`tagType.${section.type}`)}>{#each visible as item (item.name)}<option value={item.name} title={shownNote(item, locale()) || undefined}>{tagIndent(item.name)}{item.label} ({item.n})</option>{/each}</optgroup>{/if}{/each}{/each}
       </select></div>
     {/if}
     {#if makers.length}
@@ -575,28 +592,28 @@
   </form>
   {#if activeTagCount > 0 || data.excludeTags.length > 0}
     <div class="active-tags" role="group" aria-label={t('field.tags')}>
-      {#if data.collection}
-        {@const label = COLLECTIONS.find(item => item.slug === data.collection)?.label ?? data.collection}
-        <button type="button" class="chip on" aria-label="{t('field.collection')} {label} ×" onclick={removeCollection}>{label} <span aria-hidden="true">×</span></button>
+      {#if selectedCollection}
+        {@const label = COLLECTIONS.find(item => item.slug === selectedCollection)?.label ?? selectedCollection}
+        <a class="chip on" href={browseHref(href(), { ...currentState, collection: null, page: null, after: null })} aria-label="{t('field.collection')} {label} ×" onclick={removeCollection}>{label} <span aria-hidden="true">×</span></a>
       {/if}
-      {#each data.contains as script (script)}
+      {#each selectedContains as script (script)}
         {@const label = t('browse.containsChip', { script: tagLabels.get(script) ?? script })}
-        <button type="button" class="chip on" aria-label="{t('browse.containsScript')} {label} ×" onclick={() => removeContainsFilter(script)}>{label} <span aria-hidden="true">×</span></button>
+        <a class="chip on" href={browseHref(href(), { ...currentState, contains: selectedContains.filter(item => item !== script), page: null, after: null })} aria-label="{t('browse.containsScript')} {label} ×" onclick={event => removeContainsFilter(event, script)}>{label} <span aria-hidden="true">×</span></a>
       {/each}
-      {#each data.selectedTags as item (item)}
+      {#each selectedTags as item (item)}
         {@const label = tagLabels.get(item) ?? `#${item}`}
-        <button type="button" class="chip on" aria-label="{t('field.tags')} {label} ×" onclick={() => removeTagFilter(item)}>{label} <span aria-hidden="true">×</span></button>
+        <a class="chip on" href={browseHref(href(), { ...currentState, tag: selectedTags.filter(t => t !== item), page: null, after: null })} aria-label="{t('field.tags')} {label} ×" onclick={event => removeTagFilter(event, item)}>{label} <span aria-hidden="true">×</span></a>
       {/each}
       {#each data.excludeTags as item (item)}
         {@const label = tagLabels.get(item) ?? item}
-        <button type="button" class="chip on exclude" aria-label="{t('browse.excludeTag')} {label} ×" onclick={() => removeExcludedTag(item)}>− {label} <span aria-hidden="true">×</span></button>
+        <a class="chip on exclude" href={browseHref(href(), { ...currentState, excludeTags: data.excludeTags.filter(t => t !== item), page: null, after: null })} aria-label="{t('browse.excludeTag')} {label} ×" onclick={event => removeExcludedTag(event, item)}>− {label} <span aria-hidden="true">×</span></a>
       {/each}
     </div>
   {/if}
   <div id="search-tools" hidden={!tooling}>
     {#if tooling}{#if tools}<tools.Tools messages={tools.messages} locale={locale()} onpick={put} />{:else}<p class="muted">{t('field.idsLoading')}</p>{/if}{/if}
   </div>
-  {#if mounted && query.trim() !== data.query && !filtering}<SearchSuggestions {query} tags={data.tags} onsearch={searchFor} ontag={pickTag} />{/if}
+  {#if mounted && query.trim() !== data.query && !filtering}<SearchSuggestions {query} tags={data.tags} onsearch={searchFor} ontag={activeTagCount < TAGS_FILTER_MAX ? pickTag : undefined} />{/if}
   </search>
   <div class="filter-foot">
     <p class="hint" id="search-hint">{t('browse.idsHint')}</p>
@@ -729,9 +746,8 @@
   .year-inputs { display:flex; align-items:center; gap:6px }
   .year-inputs .input { min-inline-size:0; width:100%; text-align:center; font-variant-numeric:tabular-nums }
   .active-tags { display:flex; flex-wrap:wrap; gap:6px }
-  .active-tags button.chip { font:inherit; cursor:pointer }
-  .active-tags button.chip.exclude { border-style:dashed; color:var(--muted) }
-  .active-tags button.chip.exclude:hover { color:var(--ink) }
+  .active-tags .chip.exclude { border-style:dashed; color:var(--muted) }
+  .active-tags .chip.exclude:hover { color:var(--ink) }
   .search:has([aria-invalid="true"]) > label { color:var(--wrong) }
   .search-row { display:flex; align-items:center; gap:6px }
   .search-box { position:relative; display:flex; align-items:center; flex:1 1 auto; min-inline-size:0 }

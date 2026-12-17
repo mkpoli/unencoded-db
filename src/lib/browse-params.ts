@@ -4,7 +4,7 @@ import { NEEDS, STATUSES } from './scripts'
 import { isPlannedBlock, isUnicodeBlock } from './unicode-blocks'
 import { cleanExcludeTags, parseYearBound } from './browse-prefs'
 
-export const TAGS_FILTER_MAX = 10
+export const TAGS_FILTER_MAX = 5
 
 export interface BrowseState {
   query?: string | null

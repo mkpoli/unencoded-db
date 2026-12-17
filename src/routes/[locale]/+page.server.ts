@@ -46,7 +46,7 @@ export const load: PageServerLoad = async (event) => {
   // Collections, component sub-scripts, and tags narrow the list: ?collection=, ?contains= (repeatable), ?tag= (repeatable, or legacy ?genre=).
   const collection = searchParams.get('collection')?.normalize('NFC').trim() || null
   const rawContains = [...new Set(searchParams.getAll('contains').map(v => v.normalize('NFC').trim()).filter(Boolean))]
-  const rawTags = [...new Set([...searchParams.getAll('tag'), ...searchParams.getAll('genre')].map(v => v.normalize('NFC').trim()).filter(Boolean))]
+  const rawTags = [...new Set((searchParams.has('tag') ? searchParams.getAll('tag') : searchParams.getAll('genre')).map(v => v.normalize('NFC').trim()).filter(Boolean))]
   const rawFacets = [
     ...(collection ? [`c:${collection}`] : []),
     ...rawContains.map(v => `cs:${v}`),
