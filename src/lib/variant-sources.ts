@@ -21,6 +21,8 @@ export const VARIANT_SOURCE_META: Record<string, { short: string; label: string 
   doon: { short: '同音', label: '同音の漢字による書きかえ' },
   'cursive-glyphs': { short: '草書', label: 'Cursive Glyphs' },
   'moe-pua': { short: 'PUA', label: 'MOE PUA' },
+  chd: { short: 'CHD', label: '電腦漢字字典（疑難字考釋・俗字叢考・大正大藏經等）' },
+  xinhua12: { short: '新華', label: '《新華字典》第12版' },
 }
 
 const PRIORITY = [
@@ -36,7 +38,9 @@ const PRIORITY = [
   'yitizi',
   'opencc',
   'hng-basic-data',
+  'chd',
   'tongyong-guifan',
+  'xinhua12',
   'joyokanjihyo',
   'nyukanseiji',
   'wikidata',
