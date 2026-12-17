@@ -205,7 +205,7 @@
       void tick().then(() => {
         if (!alive || returnedEntry !== returned.id) return
         if (returned.scroll) {
-          grid?.querySelector<HTMLElement>(`a.tile[data-entry="${returned.id}"]`)?.scrollIntoView({ block: 'center', behavior: 'instant' })
+          grid?.querySelector<HTMLElement>(`.tile[data-entry="${returned.id}"]`)?.scrollIntoView({ block: 'center', behavior: 'instant' })
         }
         highlightTimer = setTimeout(() => { if (returnedEntry === returned.id) returnedEntry = null }, 1400)
       })
