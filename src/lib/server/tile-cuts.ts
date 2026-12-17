@@ -16,7 +16,23 @@ export type TileCut = {
 export type TileCutsPage = {
   items: TileCut[]
   hasMore: boolean
-  nextAfter: number | null
+  /** Opaque cursor: `"<sightingId>"` (after that sighting) or `"<sightingId>:<boxOffset>"` (mid-sighting). */
+  nextAfter: string | null
+}
+
+export type TileCutCursor = {
+  sightingId: number
+  boxOffset: number
+}
+
+export function parseTileCutCursor(raw: string | null): TileCutCursor | null {
+  if (raw === null) return { sightingId: 0, boxOffset: 0 }
+  const match = /^(\d+)(?::(\d+))?$/.exec(raw)
+  if (!match) return null
+  const sightingId = Number(match[1])
+  const boxOffset = match[2] === undefined ? 0 : Number(match[2])
+  if (!Number.isSafeInteger(sightingId) || !Number.isSafeInteger(boxOffset)) return null
+  return { sightingId, boxOffset }
 }
 
 type MediaRow = {
@@ -53,13 +69,16 @@ function cutsFromRow(row: SingleEntryMediaRow): TileCut[] {
   }]
 }
 
-function packPage(rows: readonly SingleEntryMediaRow[], maxCuts: number): TileCutsPage {
+function packPage(rows: readonly SingleEntryMediaRow[], maxCuts: number, startCursor?: TileCutCursor): TileCutsPage {
   const items: TileCut[] = []
   let hasMore = false
-  let nextAfter: number | null = null
+  let nextAfter: string | null = null
 
   for (const row of rows) {
-    const rowCuts = cutsFromRow(row)
+    const allRowCuts = cutsFromRow(row)
+    const offset = startCursor && startCursor.boxOffset > 0 && row.sighting_id === startCursor.sightingId ? startCursor.boxOffset : 0
+    const rowCuts = offset > 0 ? allRowCuts.slice(offset) : allRowCuts
+    if (!rowCuts.length) continue
     if (items.length >= maxCuts) {
       hasMore = true
       break
@@ -68,12 +87,11 @@ function packPage(rows: readonly SingleEntryMediaRow[], maxCuts: number): TileCu
     if (rowCuts.length > remaining) {
       items.push(...rowCuts.slice(0, remaining))
       hasMore = true
-      // Keep cursor before this sighting so the next request includes its remaining boxes (client deduplicates by key).
-      nextAfter = Math.max(0, row.sighting_id - 1)
+      nextAfter = `${row.sighting_id}:${offset + remaining}`
       break
     }
     items.push(...rowCuts)
-    nextAfter = row.sighting_id
+    nextAfter = String(row.sighting_id)
   }
 
   return { items, hasMore, nextAfter: hasMore ? nextAfter : null }
@@ -111,20 +129,23 @@ export async function tileCuts(db: D1Database, tiles: readonly Pick<Tile, 'id' |
   return byEntry
 }
 
-export const moreTileCutsStatement = (db: D1Database, entryId: number, after: number, limit = TILE_CUTS_MORE_LIMIT) => {
+export const moreTileCutsStatement = (db: D1Database, entryId: number, cursor: TileCutCursor, limit = TILE_CUTS_MORE_LIMIT) => {
   const capped = Math.max(1, Math.min(TILE_CUTS_MORE_LIMIT, Math.trunc(limit)))
+  const op = cursor.boxOffset > 0 ? '>=' : '>'
   return db.prepare(`SELECT s.id AS sighting_id, x.position, x.image_key, x.image_w, x.image_h, x.thumb_key, x.box
     FROM sightings s
     JOIN sighting_media x ON x.sighting_id = s.id AND x.position = 0
-    WHERE s.entry_id = ? AND s.hidden_at IS NULL AND s.id > ?
+    WHERE s.entry_id = ? AND s.hidden_at IS NULL AND s.id ${op} ?
       AND EXISTS (SELECT 1 FROM entries e WHERE e.id = s.entry_id AND e.hidden_at IS NULL AND e.merged_into IS NULL)
     ORDER BY s.id
     LIMIT ?`)
-    .bind(entryId, after, capped + 1)
+    .bind(entryId, cursor.sightingId, capped + 1)
 }
 
-export async function moreTileCuts(db: D1Database, entryId: number, after: number, limit = TILE_CUTS_MORE_LIMIT): Promise<TileCutsPage> {
+export async function moreTileCuts(db: D1Database, entryId: number, cursor: TileCutCursor | string | number, limit = TILE_CUTS_MORE_LIMIT): Promise<TileCutsPage> {
+  const parsed = typeof cursor === 'object' ? cursor : parseTileCutCursor(String(cursor))
+  if (!parsed) return { items: [], hasMore: false, nextAfter: null }
   const capped = Math.max(1, Math.min(TILE_CUTS_MORE_LIMIT, Math.trunc(limit)))
-  const { results } = await moreTileCutsStatement(db, entryId, after, capped).all<SingleEntryMediaRow>()
-  return packPage(results, capped)
+  const { results } = await moreTileCutsStatement(db, entryId, parsed, capped).all<SingleEntryMediaRow>()
+  return packPage(results, capped, parsed)
 }

@@ -33,7 +33,7 @@ describe('tileCuts', () => {
     expect(morePlan).toContain('sightings_visible_export')
 
     expect(await tileCutsStatement(db, [1, 2]).all()).toBeTruthy()
-    expect(await moreTileCutsStatement(db, 1, 0).all()).toBeTruthy()
+    expect(await moreTileCutsStatement(db, 1, { sightingId: 0, boxOffset: 0 }).all()).toBeTruthy()
   })
 
   test('returns up to TILE_CUTS_MAX cuts per entry with hasMore and lossless cursor pagination', async () => {
@@ -61,7 +61,7 @@ describe('tileCuts', () => {
     expect(cuts[2]).toBeUndefined()
     expect(cuts[1].items).toHaveLength(TILE_CUTS_MAX)
     expect(cuts[1].hasMore).toBe(true)
-    expect(cuts[1].nextAfter).toBe(3)
+    expect(cuts[1].nextAfter).toBe('3')
     expect(cuts[1].items[0]).toMatchObject({ srcKey: 't1.png', crop: null })
     expect(cuts[1].items[1]).toMatchObject({ srcKey: 'p1.png', crop: { x: 200, y: 100, w: 90, h: 90, imageW: 600, imageH: 400 } })
     expect(cuts[1].items[2]).toMatchObject({ srcKey: 'p2.png', crop: { x: 50, y: 60, w: 70, h: 70, imageW: 500, imageH: 300 } })
@@ -71,6 +71,14 @@ describe('tileCuts', () => {
     expect(more.hasMore).toBe(false)
     expect(more.nextAfter).toBeNull()
     expect(more.items.map(c => c.srcKey)).toEqual(['p4.png', 'p5.png'])
+
+    // Small page limit=1 advances cleanly through multi-box sightings without repeating box 0.
+    const box0 = await moreTileCuts(db, 1, '0', 1)
+    expect(box0).toMatchObject({ items: [{ srcKey: 't1.png' }], hasMore: true, nextAfter: '1:1' })
+    const box1 = await moreTileCuts(db, 1, box0.nextAfter!, 1)
+    expect(box1).toMatchObject({ items: [{ srcKey: 'p1.png' }], hasMore: true, nextAfter: '1' })
+    const nextSighting = await moreTileCuts(db, 1, box1.nextAfter!, 1)
+    expect(nextSighting).toMatchObject({ items: [{ srcKey: 'p2.png' }], hasMore: true, nextAfter: '2' })
   })
 
   test('skips text-only sightings so they do not consume the media limit', async () => {

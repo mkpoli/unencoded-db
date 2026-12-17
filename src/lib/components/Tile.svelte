@@ -18,7 +18,7 @@
   const hasGlyphPlate = $derived(Boolean(tile.ids || tile.glyph))
 
   let extra = $state<TileCut[]>([])
-  let cursor = $state<number | null>(null)
+  let cursor = $state<string | null>(null)
   let moreAvailable = $state<boolean | null>(null)
   let collapsed = $state(false)
   let loadingMore = $state(false)
@@ -50,10 +50,10 @@
     }
     if (loadingMore || !hasMoreRemote) return
     const entryId = tile.id
-    const after = cursor ?? cuts?.nextAfter ?? 0
+    const after = cursor ?? cuts?.nextAfter ?? '0'
     loadingMore = true
     try {
-      const response = await fetch(`/api/tile-cuts?entry=${entryId}&after=${after}`)
+      const response = await fetch(`/api/tile-cuts?entry=${entryId}&after=${encodeURIComponent(after)}`)
       if (!response.ok || tile.id !== entryId) return
       const payload = await response.json() as TileCutsPage
       if (tile.id !== entryId) return
@@ -62,7 +62,6 @@
       if (added.length) extra = [...extra, ...added]
       cursor = payload.nextAfter
       moreAvailable = payload.hasMore
-      collapsed = false
     } catch {
       // Leave button enabled for retry.
     } finally {
@@ -168,7 +167,8 @@
   .cuts-more:hover:not(:disabled) { color: var(--accent) }
   .cuts-more:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; border-radius: 3px }
   .cuts-more:disabled { opacity: .6; cursor: default }
-  /* Tiles below 96px show the glyph alone; the lines under it stay readable to assistive technology. */
-  :global(:root:is([data-tile-size="48"], [data-tile-size="64"], [data-tile-size="80"])) :is(.tile-link > :not(.plate), .tile > :not(.tile-link), .blank) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
+  /* Tiles below 96px show the glyph alone; the lines under it stay readable to assistive technology, while the cuts strip and its buttons leave the tab order. */
+  :global(:root:is([data-tile-size="48"], [data-tile-size="64"], [data-tile-size="80"])) :is(.tile-link > :not(.plate), .blank) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
+  :global(:root:is([data-tile-size="48"], [data-tile-size="64"], [data-tile-size="80"])) .cuts-wrap { display: none }
   :global(:root:is([data-tile-size="48"], [data-tile-size="64"], [data-tile-size="80"])) .plate { margin-bottom: 0 }
 </style>
