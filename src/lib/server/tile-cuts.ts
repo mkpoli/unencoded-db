@@ -110,7 +110,7 @@ export const tileCutsStatement = (db: D1Database, ids: readonly number[]) =>
     .bind(JSON.stringify(ids))
 
 export async function tileCuts(db: D1Database, tiles: readonly Pick<Tile, 'id' | 'cover_key'>[]): Promise<Record<number, TileCutsPage>> {
-  const ids = tiles.filter(tile => tile.cover_key !== null).map(tile => tile.id)
+  const ids = [...new Set(tiles.filter(tile => tile.cover_key !== null).map(tile => tile.id))]
   if (!ids.length) return {}
   const { results } = await tileCutsStatement(db, ids).all<MediaRow>()
   results.sort((a, b) => a.entry_id - b.entry_id || a.sighting_id - b.sighting_id)

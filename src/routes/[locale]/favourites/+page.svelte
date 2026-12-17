@@ -41,7 +41,7 @@
         for: from,
         items: [...base.items, ...page.tiles.filter(tile => !seen.has(tile.id))],
         glyphs: { ...base.glyphs, ...(page.glyphs ?? {}) },
-        cuts: { ...base.cuts, ...(page.cuts ?? {}) },
+        cuts: { ...(page.cuts ?? {}), ...base.cuts },
         total: page.total,
         next: page.next,
       }
