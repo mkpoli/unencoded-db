@@ -30,6 +30,17 @@ export const GET: RequestHandler = async event => {
     if (!results.length) error(404)
     return pageSitemap(results.map(({ part: component }) => `/part/${encodeURIComponent(component)}`))
   }
+  if (part === 'tags') {
+    const { results } = await env(event).DB.prepare(`
+      SELECT t.name FROM tags t
+      WHERE EXISTS (SELECT 1 FROM tag_counts tc WHERE tc.tag = 't:' || t.name AND tc.n > 0)
+         OR EXISTS (SELECT 1 FROM tag_counts tc WHERE tc.tag = 'cs:' || t.name AND tc.n > 0)
+      ORDER BY t.type, t.position, t.name
+      LIMIT ?
+    `).bind(ENTRIES_PER_SITEMAP).all<{ name: string }>()
+    if (!results.length) error(404)
+    return pageSitemap(results.map(({ name }) => `/tag/${encodeURIComponent(name)}`))
+  }
   const match = /^(sources-)?([1-9]\d*)$/.exec(part)
   const end = Number(match?.[2]) * ENTRIES_PER_SITEMAP
   if (!match || !Number.isSafeInteger(end)) error(404)
