@@ -91,7 +91,8 @@ if (import.meta.main) {
   const [command, ...rest] = process.argv.slice(2)
   if (command === 'plan' && rest.length === 1) {
     const [folder] = rest
-    const sql = 'SELECT ids, layout FROM entries WHERE ids IS NOT NULL AND hidden_at IS NULL AND merged_into IS NULL ORDER BY sightings DESC, id'
+    // The browse page's default order, ties newest first, so the head is what its first pages show.
+    const sql = 'SELECT ids, layout FROM entries WHERE ids IS NOT NULL AND hidden_at IS NULL AND merged_into IS NULL ORDER BY sightings DESC, id DESC'
     const records = JSON.parse(executeD1('--remote', '--json', '--command', sql))[0].results as { ids: string; layout: string | null }[]
     const addresses = addressesOf(records, HEAD), key = keyOf(addresses)
     mkdirSync(folder, { recursive: true })
