@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { newClaim, readClaims, type Claim } from '$lib/claims'
-import { analyze, composeValue, HYBRID_TAG, inferPartScript, parseComposition, partKey, partRoleRowsOf, partRoleTones, partScriptsOf, roleTone } from '$lib/composition'
+import { analyze, composeValue, HYBRID_TAG, inferPartScript, parseComposition, partKey, partRoleRowsOf, partRoleTones, partScriptsOf, seriesPartners, roleTone } from '$lib/composition'
 import { implicationClosure } from '$lib/tags'
 import { createEntry, editEntry, mergeEntry, setHidden, type EntryFields, type SightingFields } from './entries'
 import { createTag, deleteTag, tagList } from './tags'
@@ -45,6 +45,15 @@ describe('part functions', () => {
       { part: '亻', role: 'semantic', func: '提示白讀或訓讀（福州方言字）' },
       { part: '汝', role: 'phonetic', func: '' },
     ])
+
+    // A merged phonetic component is indexed under the head of its series; other roles keep their own key.
+    expect(partRoleRowsOf('⿰魚𪟽', parseComposition(composeValue('⿰魚𪟽', ['魚', '𪟽'], ['semantic', 'phonetic'], null)))).toEqual([
+      { part: '魚', role: 'semantic', func: '' },
+      { part: '𠤕', role: 'phonetic', func: '' },
+    ])
+    expect(partRoleRowsOf('⿰𪟽魚', parseComposition(composeValue('⿰𪟽魚', ['𪟽', '魚'], ['semantic', 'phonetic'], null)))[0].part).toBe('𪟽')
+    expect(seriesPartners('𠤕')).toEqual(['𪟽'])
+    expect(seriesPartners('𪟽')).toEqual(['𠤕'])
 
     // Without functions, `readClaims` omits the `functions` property.
     const form = new FormData()

@@ -1,5 +1,5 @@
 import { error, redirect } from '@sveltejs/kit'
-import { FUNCTION_MAX, partKey, validPartKey } from '$lib/composition'
+import { FUNCTION_MAX, partKey, seriesPartners, validPartKey } from '$lib/composition'
 import { parsePath, radicalBase, radicalForms } from '$lib/radicals'
 import { tileGlyphs } from '$lib/server/glyphs'
 import { env } from '$lib/server/guard'
@@ -38,9 +38,8 @@ export const load: PageServerLoad = async (event) => {
   }
 
   const radical = radicalBase(canonical) ?? parsePath(canonical)
-  const siblingCandidates = radical
-    ? [...new Set(radicalForms(radical).map(partKey))].filter(form => form !== canonical)
-    : []
+  const siblingCandidates = [...new Set([...(radical ? radicalForms(radical).map(partKey) : []), ...seriesPartners(canonical)])]
+    .filter(form => form !== canonical)
 
   const db = env(event).DB
   const [summary, page, radicalCount, related] = await Promise.all([
