@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import type { Claim } from './claims'
 import { incomingRelationship } from './related'
-import { statusOf } from './status'
+import { statusClaim, statusOf } from './status'
 
 const claim = (kind: Claim['kind'], value: string, data: Claim['data'] = null): Claim => ({ key: 'aaaaaaaa', kind, value, data, sightings: [], under: [] })
 const relation = (value: string, relationship: string) => claim('relation', value, { relationship })
@@ -58,4 +58,12 @@ test('incoming links describe the reverse direction of each simplification', () 
   expect(incomingRelationship('simplified')).toBe('simplifiedTo')
   expect(incomingRelationship('analogical')).toBe('modelFor')
   expect(incomingRelationship('variant')).toBe('variant')
+})
+
+test('a variant or homograph names the encoded character that decided it', () => {
+  expect(statusClaim([relation('R+087A', 'variant'), relation('衛', 'variant'), relation('卫', 'variant')])).toEqual({ status: 'variant', of: '衛' })
+  expect(statusClaim([relation('衛', 'variant'), relation('哦', 'homograph')])).toEqual({ status: 'homograph', of: '哦' })
+  expect(statusClaim([relation('⿰乂也', 'unifiable')])).toEqual({ status: 'unifiable', of: '⿰乂也' })
+  expect(statusClaim([relation('衛', 'variant'), unicode])).toEqual({ status: 'encoded', of: null })
+  expect(statusClaim([])).toBeNull()
 })

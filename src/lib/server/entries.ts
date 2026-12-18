@@ -14,7 +14,7 @@ import { CITES_MAX, closenessOf, closenessRank, CONTEXTS, datesOriginal, datingO
 import { cleanIds, codePoints, encodedCharacter } from '$lib/ids'
 import { idsAtLevel, isDescription } from 'ids-input'
 import { referenceComplete } from '$lib/readiness'
-import { statusOf } from '$lib/status'
+import { statusClaim, statusOf } from '$lib/status'
 import { isPlannedBlock, isUnicodeBlock, PLANNED, sortUnicodeBlockSlices, statusUnicodeBlocks, type UnicodeBlockId, type UnicodeBlockSlice } from '$lib/unicode-blocks'
 import { plannedForExtK } from '$lib/ext-k'
 import { EXT_K_TAG } from './ext-k-tags'
@@ -62,7 +62,7 @@ export type SightingFields = { place: string; url: string | null; title: string 
 export type StoredImage = { image_key: string; image_type: string; image_w: number; image_h: number; thumb_key: string; box: string | null }  // `box` is a JSON array of [x, y, width, height], or null
 export type ViaPicture = Omit<StoredImage, 'box'>
 export type YearKind = 'report' | 'original'
-export type Entry = Omit<EntryFields, 'claims' | 'glyph'> & { glyph: string | null; status: Status | null; id: number; rev: number; ids: string | null; layout: string | null; cover_key: string | null; cover_place: string | null; sightings: number; types: string | null; first_year: string | null; first_year_kind: YearKind | null; marks: string | null; merged_into: number | null; hidden_at: string | null; removed_by: string | null; created_by: string; created_at: string; updated_at: string }
+export type Entry = Omit<EntryFields, 'claims' | 'glyph'> & { glyph: string | null; status: Status | null; status_of: string | null; id: number; rev: number; ids: string | null; layout: string | null; cover_key: string | null; cover_place: string | null; sightings: number; types: string | null; first_year: string | null; first_year_kind: YearKind | null; marks: string | null; merged_into: number | null; hidden_at: string | null; removed_by: string | null; created_by: string; created_at: string; updated_at: string }
 export type Sighting = Omit<SightingFields, 'vias' | 'cites'> & { id: number; entry_id: number; first_entry: number; rev: number; source_id: number | null; vias: (Via & { id: number })[]; cites: ResolvedCite[]; cited_by: InboundCite[]; media: StoredImage[]; hidden_at: string | null; removed_by: string | null; created_by: string; created_at: string; updated_at: string; by_id?: string; by_name?: string; by_agent?: string | null; by_model?: string | null }
 
 // What an entry has one of. What it has several of is in `claims`.
@@ -701,8 +701,9 @@ function partRoleRows(db: D1Database, owner: number | string, rows: readonly Par
 const SIGHTING_SEQ = "(SELECT seq FROM sqlite_sequence WHERE name = 'sightings')"
 // A summary names the sighting that holds the record's year by its id (1), or, for one the same write
 // inserts, by how many inserted sightings follow it (2).
-const SUMMARY_SET = `ids = ?, layout = ?, cover_key = ?, cover_place = ?, sightings = ?, types = ?, first_year = ?, first_year_kind = ?, marks = ?, status = ?, first_sighting = CASE ? WHEN 1 THEN ? WHEN 2 THEN ${SIGHTING_SEQ} - ? END`
-const summaryValues = (claims: readonly Claim[], summary: ReturnType<typeof summarize>) => [primaryIdsOf(claims), layoutText(primaryLayoutOf(claims)) || null, summary.cover_key, summary.cover_place, summary.visible.length, summary.types, summary.first_year, summary.first_year_kind, marksHeld(claims).length ? JSON.stringify(marksHeld(claims)) : null, statusOf(claims), ...(!summary.first ? [0, 0, 0] : 'id' in summary.first ? [1, summary.first.id, 0] : [2, 0, summary.first.after])]
+const SUMMARY_SET = `ids = ?, layout = ?, cover_key = ?, cover_place = ?, sightings = ?, types = ?, first_year = ?, first_year_kind = ?, marks = ?, status = ?, status_of = ?, first_sighting = CASE ? WHEN 1 THEN ? WHEN 2 THEN ${SIGHTING_SEQ} - ? END`
+const statusValues = (claims: readonly Claim[]) => { const decided = statusClaim(claims); return [decided?.status ?? null, decided?.of ?? null] }
+const summaryValues = (claims: readonly Claim[], summary: ReturnType<typeof summarize>) => [primaryIdsOf(claims), layoutText(primaryLayoutOf(claims)) || null, summary.cover_key, summary.cover_place, summary.visible.length, summary.types, summary.first_year, summary.first_year_kind, marksHeld(claims).length ? JSON.stringify(marksHeld(claims)) : null, ...statusValues(claims), ...(!summary.first ? [0, 0, 0] : 'id' in summary.first ? [1, summary.first.id, 0] : [2, 0, summary.first.after])]
 
 // Brings a record's tags, counts, full-text row and summary up to date. It answers the statements, to run with the
 // write they belong to.
@@ -2805,7 +2806,7 @@ function listRead(plan: Plan, range = plan.keys[0] ?? 'all') {
   return { tag: range, tests, values: [...words.values, ...keys, ...plan.exclude, ...yearValues], searching: tests.length > 0 }
 }
 
-export const TILE_COLUMNS = 'e.id, e.ids, e.layout, e.glyph, e.cover_key, e.sightings, e.status, e.types, e.first_year, e.first_year_kind, e.marks'
+export const TILE_COLUMNS = 'e.id, e.ids, e.layout, e.glyph, e.cover_key, e.sightings, e.status, e.status_of, e.types, e.first_year, e.first_year_kind, e.marks'
 
 // Where each order reads its range, and the place a cursor names in it: the record alone for the orders
 // by record, the count and the record for the orders by count. Null names a cursor that is not one.
@@ -2861,8 +2862,8 @@ export function listStatement(db: D1Database, listing: Listing, range?: string, 
     .bind(...read.values, read.tag, ...(ranks ?? cursor), (read.searching ? SEARCH_WINDOW : listing.limit ?? PAGE) + 1 - taken)
 }
 
-export type TileRow = Pick<Entry, 'id' | 'ids' | 'layout' | 'glyph' | 'cover_key' | 'sightings' | 'status' | 'types' | 'first_year' | 'first_year_kind' | 'marks'>
-export type Tile = Pick<Entry, 'id' | 'ids' | 'layout' | 'glyph' | 'cover_key' | 'sightings' | 'status'> & { types: SightingType[]; firstYear: string | null; firstYearKind: YearKind | null; marks: string[] }
+export type TileRow = Pick<Entry, 'id' | 'ids' | 'layout' | 'glyph' | 'cover_key' | 'sightings' | 'status' | 'status_of' | 'types' | 'first_year' | 'first_year_kind' | 'marks'>
+export type Tile = Pick<Entry, 'id' | 'ids' | 'layout' | 'glyph' | 'cover_key' | 'sightings' | 'status' | 'status_of'> & { types: SightingType[]; firstYear: string | null; firstYearKind: YearKind | null; marks: string[] }
 export const toTile = ({ types, first_year, first_year_kind, marks, ...row }: TileRow): Tile => ({ ...row, types: parseSightingTypes(types), firstYear: first_year, firstYearKind: first_year_kind, marks: parseMarks(marks) })
 
 export async function list(db: D1Database, listing: Listing) {

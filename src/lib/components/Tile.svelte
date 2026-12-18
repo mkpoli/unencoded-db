@@ -17,6 +17,9 @@
   const works = $derived(MARKED.filter(registry => tile.marks.includes(registry.id)))
   const destination = $derived(to ?? href(`/${recordCode(tile.id)}`))
   const hasGlyphPlate = $derived(Boolean(tile.ids || tile.glyph))
+  // A variant points at its source character; a homograph is told apart from the character it shares a shape with.
+  const RELATION_MARKS: Partial<Record<NonNullable<Tile['status']>, string>> = { variant: '→', homograph: '≠' }
+  const relationMark = $derived(tile.status && tile.status_of ? RELATION_MARKS[tile.status] ?? null : null)
 
   let extra = $state<TileCut[]>([])
   let cursor = $state<string | null>(null)
@@ -100,7 +103,7 @@
     <span class="ids-line">{tile.ids ?? ''}</span>
     {#if tile.types.length || tile.status}
       <span class="tags">
-        {#if tile.status}<span class="tag state {tile.status}">{t(`browse.${tile.status}`)}</span>{/if}
+        {#if tile.status}<span class="tag state {tile.status}" title={relationMark ? `${t(`status.${tile.status}`)}: ${tile.status_of}` : undefined}>{t(`browse.${tile.status}`)}{#if relationMark}<span class="of"><span aria-hidden="true">{relationMark}</span><span lang="zh">{tile.status_of}</span></span>{/if}</span>{/if}
         {#each shown as type}<span class="tag">{label(type)}</span>{/each}
         {#if hidden > 0}<span class="tag" title={tile.types.map(label).join(' · ')}>+{hidden}</span>{/if}
       </span>
@@ -175,6 +178,8 @@
   .tag.state { flex: none; background: var(--surface-selected); color: var(--ink); font-weight: 550 }
   .tag.work { flex: none; background: var(--good-light); color: var(--good) }
   .tag.unifiable { background: var(--accent-light); color: var(--accent) }
+  .of { display: inline-flex; gap: 1px; margin-inline-start: 4px; font-weight: 450 }
+  .of [lang] { font-weight: 550 }
   .meta { display: flex; align-items: baseline; gap: 5px; min-width: 0; min-height: 18px; font-size: 12px; color: var(--muted) }
   .meta time { flex: none; font-variant-numeric: tabular-nums }
   .sightings { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }

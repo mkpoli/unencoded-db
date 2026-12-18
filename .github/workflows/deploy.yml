@@ -49,4 +49,5 @@ jobs:
       - run: bun scripts/sweep-structures.ts --remote
       - run: bun scripts/sweep-part-roles.ts --remote
       - run: bun scripts/sweep-ext-k.ts --remote
+      - run: bun scripts/sweep-status-of.ts --remote
       - run: bun scripts/sweep-fts.ts --remote
