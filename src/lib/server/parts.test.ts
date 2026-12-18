@@ -54,6 +54,9 @@ describe('part functions', () => {
     expect(partRoleRowsOf('⿰𪟽魚', parseComposition(composeValue('⿰𪟽魚', ['𪟽', '魚'], ['semantic', 'phonetic'], null)))[0].part).toBe('𪟽')
     expect(seriesPartners('𠤕')).toEqual(['𪟽'])
     expect(seriesPartners('𪟽')).toEqual(['𠤕'])
+    expect(seriesPartners('羅')).toEqual(['𪜀', '𱺵'])
+    expect(seriesPartners('𱺵')).toEqual(['羅', '𪜀'])
+    expect(partRoleRowsOf('⿱罒𪜀', parseComposition(composeValue('⿱罒𪜀', ['罒', '𪜀'], ['semantic', 'phonetic'], null)))[1].part).toBe('羅')
 
     // Without functions, `readClaims` omits the `functions` property.
     const form = new FormData()
