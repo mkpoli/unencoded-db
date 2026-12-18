@@ -67,6 +67,12 @@ export const MERGED_PHONETICS: ReadonlyMap<string, string> = new Map([['𪟽', '
 /** The component whose series a phonetic component is indexed under. */
 export const seriesHead = (part: string): string => MERGED_PHONETICS.get(part) ?? part
 
+/** The `/part/<part>` key a component is indexed under in the given role. */
+export function indexKey(part: string, role: string): string {
+  const own = partKey(part)
+  return role === 'phonetic' ? seriesHead(own) : own
+}
+
 /** The other components that share a phonetic series with this one. */
 export function seriesPartners(part: string): string[] {
   const head = seriesHead(part)
@@ -193,8 +199,7 @@ export function partRoleRowsOf(ids: string | null | undefined, composition: Comp
   const byKey = new Map<string, PartRole>()
   for (const row of analysis.parts) {
     if (!row.role && !row.func && !row.script) continue
-    const own = partKey(row.part)
-    const key = row.role === 'phonetic' ? seriesHead(own) : own
+    const key = indexKey(row.part, row.role)
     if (!validPartKey(key)) continue
     const sig = `${key}\0${row.role}\0${row.func}`
     const existing = byKey.get(sig)
