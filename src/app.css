@@ -119,7 +119,7 @@
 :lang(zh-Hant) { --cjk: "Noto Sans CJK TC", "Noto Sans TC", "Source Han Sans TC", "PingFang TC", "Microsoft JhengHei"; --cjk-serif: "Noto Serif CJK TC", "Noto Serif TC", "Source Han Serif TC", "Songti TC", "PMingLiU", serif }
 :lang(ko) { --cjk: "Noto Sans CJK KR", "Noto Sans KR", "Source Han Sans K", "Apple SD Gothic Neo", "Malgun Gothic"; --cjk-serif: "Noto Serif CJK KR", "Noto Serif KR", "Source Han Serif K", "Nanum Myeongjo", "Batang", serif }
 :lang(ja) { --cjk: "Noto Sans CJK JP", "Noto Sans JP", "Hiragino Sans", "Yu Gothic", "Meiryo"; --cjk-serif: "Noto Serif CJK JP", "Noto Serif JP", "Hiragino Mincho ProN", "Yu Mincho", serif }
-:root, [lang] { font-family: Inter, "Helvetica Neue", Arial, "Noto Sans", "IDS Numbered", "IDS Strokes", "IDS Parts", "IDS Operators", var(--cjk), "Noto Serif Tangut", "IDS Tangut", "IDS Jurchen", "IDS Shuishu", sans-serif }
+:root, [lang] { font-family: Inter, "Helvetica Neue", Arial, "Noto Sans", "IDS Numbered", "IDS Strokes", "IDS Parts", "IDS Operators", var(--cjk), "Noto Serif Tangut", "IDS Tangut", "IDS Jurchen", "IDS Shuishu", var(--fallback-font, "IDS Fallback"), sans-serif }
 :root[data-tile-size="48"] { --tile-size: 48px }
 :root[data-tile-size="64"] { --tile-size: 64px }
 :root[data-tile-size="80"] { --tile-size: 80px }

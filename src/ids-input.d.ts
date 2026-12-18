@@ -201,4 +201,6 @@ declare module 'han-compose/document-view' {
 declare module '*/ids-input/src/svelte/fallback-font.js' {
   /** Loads the font shard of each rare character shown under `root`, now and as it re-renders. Answers how to stop. */
   export function watchFallback(root: Element | null | undefined): () => void
+  /** Loads the font shards of the characters in `text` that `stack`, when given, cannot draw. */
+  export function loadFallbackText(text: string | null | undefined, stack?: string): void
 }
