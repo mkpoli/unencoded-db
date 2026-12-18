@@ -20,3 +20,12 @@ test('parts and descriptions typed are offered under their other spellings, with
   expect(whole.characters).toEqual([{ char: '蒔', ids: '⿱艹時' }])
   for (const text of ['', 'tainan', '⿰氵', '⿲']) expect(await suggest(text, table, near)).toEqual({ also: [], written: [], characters: [] })
 })
+
+test('a description written with a crossed shape is offered and searched under the lookalike spellings', async () => {
+  for (const [typed, others] of [['⿰X也', ['⿰㐅也', '⿰乂也']], ['⿰乂也', ['⿰㐅也']], ['⿰㐅也', ['⿰乂也']]] as const) {
+    const found = await suggest(typed, table, near)
+    expect(found.also).toEqual(expect.arrayContaining([...others]))
+    expect(found.written.filter(item => item.kind === 'lookalike').map(item => item.text)).toEqual([...others])
+    expect(found.written.filter(item => item.kind === 'spelling').map(item => item.text)).not.toEqual(expect.arrayContaining([...others]))
+  }
+})

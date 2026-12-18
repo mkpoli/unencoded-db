@@ -14,7 +14,7 @@
   import { describedTable } from '$lib/encoded'
   import { cleanIds } from '$lib/ids'
   import { idsMessages } from '$lib/ids-messages'
-  import { equivalentSpellings, isParts, partSpellings } from '$lib/ids-variants'
+  import { isParts, partSpellings, searchSpellings } from '$lib/ids-variants'
   import { variantSourceBadge, variantSourceTitle } from '$lib/variant-sources'
   import { isDescription } from 'ids-input'
   import ChatLinks from '$lib/components/ChatLinks.svelte'
@@ -365,7 +365,7 @@
       try {
         const table = await describedTable()
         if (ticket !== filterTicket) return
-        spellings = whole ? equivalentSpellings(cleaned, table).slice(1) : partSpellings(cleaned, table).slice(1)
+        spellings = whole ? searchSpellings(cleaned, table) : partSpellings(cleaned, table).slice(1)
       } catch { /* searched as typed */ } finally {
         if (ticket === filterTicket) resolvingIds = false
       }
