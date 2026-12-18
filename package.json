@@ -40,7 +40,7 @@
     "fonteditor-core": "^2.6.3",
     "han-compose": "github:mkpoli/han-compose#8db99ab66a06d28b15a4e49375b8ae9ad2753909",
     "han-variants": "github:mkpoli/han-variants#226d08a230a5425f607addcd22d97c03e964eb7a",
-    "ids-input": "github:mkpoli/ids-input#4724f6d8b3568a263d56e39166be8ccbb49c4768",
+    "ids-input": "github:mkpoli/ids-input#4cd742d6d9199b076f03b54a2a2ad36745d60031",
     "jose": "^6.2.15",
     "opentype.js": "1.3.4",
     "svgpath": "^2.6.0"
