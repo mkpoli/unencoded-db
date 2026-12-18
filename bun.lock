@@ -14,7 +14,7 @@
         "fonteditor-core": "^2.6.3",
         "han-compose": "github:mkpoli/han-compose#b02a7b0251efc74ea85e4b418be73d2f831930be",
         "han-variants": "github:mkpoli/han-variants#226d08a230a5425f607addcd22d97c03e964eb7a",
-        "ids-input": "github:mkpoli/ids-input#a56b25ef7c240149e17595ca82bf6cd77ed2f3a9",
+        "ids-input": "github:mkpoli/ids-input#bef09af2c40728d7282d4845813b66276a8d2841",
         "jose": "^6.2.15",
         "opentype.js": "1.3.4",
         "svgpath": "^2.6.0",
@@ -119,7 +119,7 @@
 
     "@esbuild/win32-x64": ["@esbuild/win32-x64@0.28.2", "", { "os": "win32", "cpu": "x64" }, "sha512-5ebpxr3nWMzrL/rnUI755Jkuee0bHL/Gq0WTF9lvcpv73wAp5eu8MfBUgWK9bhWvZjj7yX8etf/8tI8Ney695g=="],
 
-    "@han-compose/composer": ["han-compose@github:mkpoli/han-compose#198a850", { "dependencies": { "clipper-lib": "6.4.2", "d3-contour": "4.0.2" }, "bin": { "han-compose-typst": "bin/han-compose-typst.js" } }, "mkpoli-han-compose-198a850", "sha512-PAJ3YL16R2eO9lZORo0FSexvc6V1etD7wnBf4YnmFfpvjOQ8/v9vzfV6SnBBGG3PZxcVb3GVsa422M+Qxfme1A=="],
+    "@han-compose/composer": ["han-compose@github:mkpoli/han-compose#b02a7b0", { "dependencies": { "clipper-lib": "6.4.2", "d3-contour": "4.0.2" }, "bin": { "han-compose-typst": "bin/han-compose-typst.js" } }, "mkpoli-han-compose-b02a7b0", "sha512-xjwstU8LPolClaT6gPZI4KasAXleum/4sZ5K3EcidPqdy1YqkJkoe/owLoOTDxBndbGIlmoC3iz11ndpKH2Kww=="],
 
     "@hyzyla/pdfium": ["@hyzyla/pdfium@3.0.0", "", {}, "sha512-Hw7/Pc/y2f8ZYVNXxAvDiLAV0qJT4+e5HMwbMghra/s2RKXuuWYdR/8ohoD4YwQfTL5UzSNlTtP1LJHip7LiEQ=="],
 
@@ -387,7 +387,7 @@
 
     "humanize-ms": ["humanize-ms@1.2.1", "", { "dependencies": { "ms": "^2.0.0" } }, "sha512-Fl70vYtsAFb/C06PTS9dZBo7ihau+Tu/DNCk/OyHhea07S+aeMWpFFkUaXRa8fI+ScZbEI8dfSxwY7gxZ9SAVQ=="],
 
-    "ids-input": ["ids-input@github:mkpoli/ids-input#a56b25e", { "dependencies": { "@cf-wasm/resvg": "^0.4.0", "@han-compose/composer": "github:mkpoli/han-compose#198a850101a2e6b4dc281b4ede0157178f3c2021" }, "peerDependencies": { "svelte": "^5.20.0" }, "optionalPeers": ["svelte"] }, "mkpoli-ids-input-a56b25e", "sha512-E9nlhWDm+W+Ba/j6RY082SpWwBXHyF0D85c/cXSlvci8h9UspCylBDD0YQzDLJizFed5MElS2XBwjv7nQnMWww=="],
+    "ids-input": ["ids-input@github:mkpoli/ids-input#bef09af", { "dependencies": { "@cf-wasm/resvg": "^0.4.0", "@han-compose/composer": "github:mkpoli/han-compose#b02a7b0251efc74ea85e4b418be73d2f831930be" }, "peerDependencies": { "svelte": "^5.20.0" }, "optionalPeers": ["svelte"] }, "mkpoli-ids-input-bef09af", "sha512-G/KFiyMAYgoNkKeoKquHB9ALhbAeqniObiWTcyAhscqpSqaHBplVnv7JwJB//sFX+di54HyRDG3wvuy3VAJ8yA=="],
 
     "internmap": ["internmap@2.0.3", "", {}, "sha512-5Hh7Y1wQbvY5ooGgPbDaL5iYLAPzMTUrjMulskHLH6wnv/A+1q5rgEaiuqEjB+oxGXIVZs1FF+R/KPN3ZSQYYg=="],
 
