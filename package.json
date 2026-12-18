@@ -38,9 +38,9 @@
     "fast-png": "8.0.0",
     "fflate": "^0.8.3",
     "fonteditor-core": "^2.6.3",
-    "han-compose": "github:mkpoli/han-compose#aa3090913f77976efcea7141d443f374a96f58ce",
+    "han-compose": "github:mkpoli/han-compose#5ade86aa00e5e6dca65e53c76a41972a3cdf0a01",
     "han-variants": "github:mkpoli/han-variants#226d08a230a5425f607addcd22d97c03e964eb7a",
-    "ids-input": "github:mkpoli/ids-input#9ea5e8a0d9662039d6856ef46999c51ef83aade3",
+    "ids-input": "github:mkpoli/ids-input#293265865cd0a1c642f36da94d7d56f1c3ecf4f1",
     "jose": "^6.2.15",
     "opentype.js": "1.3.4",
     "svgpath": "^2.6.0"
