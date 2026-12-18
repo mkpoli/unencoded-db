@@ -1,7 +1,7 @@
 name: Warm glyphs
 
-# Draws the glyphs no earlier run settled on a daily schedule (or on demand), rather than
-# restarting from zero on every deploy. Partial progress is cached on failure or cancellation.
+# Draws the head of the default order that no earlier run settled, on a daily schedule (or on demand),
+# rather than restarting from zero on every deploy. Partial progress is cached on failure or cancellation.
 on:
   schedule:
     - cron: '17 18 * * *'
@@ -18,7 +18,7 @@ jobs:
   warm:
     name: Warm glyphs
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 45
     environment: production
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

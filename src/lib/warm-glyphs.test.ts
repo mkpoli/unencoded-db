@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
-import { addressesOf, ask, keyOf, KEY_PREFIX, warm, type Addresses } from '../../scripts/warm-glyphs'
+import { addressesOf, ask, HEAD, keyOf, KEY_PREFIX, warm, type Addresses } from '../../scripts/warm-glyphs'
 import { composerDrawing, GLYPH_STYLES } from './composer'
 import { glyphAddress } from './glyph-address'
 
@@ -26,6 +26,17 @@ test('each style has one address for each drawing', () => {
     expect(addresses[style]).toEqual([glyphAddress('⿰山東', null, style), glyphAddress('⿱日木', records[1].layout, style)])
     expect(addresses[style][0]).toContain(encodeURIComponent(composerDrawing(style)))
   }
+})
+
+test('each style is drawn ahead only up to its head, counted in drawings', () => {
+  const many = [records[0], records[0], ...Array.from({ length: 5 }, (_, i) => ({ ids: `⿰木${String.fromCodePoint(0x4e00 + i)}`, layout: null }))]
+  const addresses = addressesOf(many, { sans: 3, serif: 1 })
+  expect(addresses.sans).toEqual([...new Set(many.map(record => glyphAddress(record.ids, record.layout, 'sans')))].slice(0, 3))
+  expect(addresses.serif).toEqual([glyphAddress('⿰山東', null, 'serif')])
+  expect(addresses.woodblock).toHaveLength(6)
+  // Every face covers at least the first page; the default face covers the most.
+  for (const style of GLYPH_STYLES) expect(HEAD[style]).toBeGreaterThanOrEqual(48)
+  expect(Math.max(...Object.values(HEAD))).toBe(HEAD.sans)
 })
 
 test('the key names the set of addresses, whatever their order', () => {
