@@ -21,6 +21,21 @@ test('match normalizes IDS and excludes hidden records', async () => {
   expect(await (await match(event('/api/match'))).json()).toEqual([])
 })
 
+test('match says what each record is encoded as and the encoded characters it is related to', async () => {
+  const { raw, event } = fixture()
+  raw.exec(`INSERT INTO claims(entry_id,position,key,kind,value,data) VALUES
+    (1,1,'enc00001','encoding','U+2D5D0','{"charset":"unicode"}'),
+    (1,2,'rel00001','relation','嵌','{"relationship":"erroneous"}'),
+    (1,3,'rel00002','relation','R+0002','{"relationship":"homograph"}'),
+    (1,4,'rel00003','relation','巖','{"relationship":"homograph"}'),
+    (2,1,'enc00002','encoding','GB 1234','{"charset":"gb"}')`)
+  const found = await (await match(event('/api/match?ids=%E2%BF%B0%E4%BA%BB%E6%9C%A8'))).json()
+  expect(found).toEqual([
+    { id: 1, ids: '⿰亻木', layout: null, cover_key: null, encoded: '𭗐', relations: [{ character: '嵌', relationship: 'erroneous' }, { character: '巖', relationship: 'homograph' }] },
+    { id: 2, ids: '⿰亻木', layout: null, cover_key: null },
+  ])
+})
+
 test('match finds the visible records that carry a Unicode code', async () => {
   const { raw, event } = fixture()
   raw.exec(`INSERT INTO claims(entry_id,position,key,kind,value,data) VALUES(1,1,'enc00001','encoding','U+4F11','{"charset":"unicode"}'),(2,1,'enc00002','encoding','U+4F11','{"charset":"unicode"}'),(1,2,'enc00003','encoding','U+4F11','{"charset":"other"}');
