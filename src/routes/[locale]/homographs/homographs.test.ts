@@ -26,9 +26,9 @@ const fields = (claims: Claim[], _script = 'han', _scriptOther: string | null = 
   description: null, radical: null, strokes: null, claims,
 })
 const seen = (place = 'A dictionary', more: Partial<SightingFields> = {}): SightingFields => ({
-  place, url: null, title: null, author: null, publisher: null, report_date: null, container: null, source_kind: null,
-  vias: [], original_date: null, page: null, contexts: null, style: null, types: null, note: null, quotes: null, ...more,
-})
+  place, url: null, title: null, author: null, publisher: null, report_date: null, container: null, source_kind: null, publication_kind: null,
+  volume: null, number: null, vias: [], original_date: null, page: null, contexts: null, style: null, types: null, note: null, quotes: null, closeness: null, ...more,
+} as SightingFields)
 const picture = (name: string): StoredImage => ({
   image_key: `${name}.webp`, image_type: 'image/webp', image_w: 100, image_h: 100, thumb_key: `${name}-t.webp`, box: null,
 })
