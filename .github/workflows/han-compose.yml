@@ -1,8 +1,8 @@
 name: han-compose
 
-# Takes the newest han-compose package: the lockfile moves once the checks pass with it, and the site is
-# deployed. han-compose starts this on each package it publishes; the hourly run covers a start that did
-# not arrive.
+# Takes the newest han-compose package: package.json pins a commit of han-compose's `package` branch, and
+# the pin moves to that branch's head once the checks pass with it, and the site is deployed. han-compose
+# starts this on each package it publishes; the hourly run covers a start that did not arrive.
 on:
   workflow_dispatch:
   schedule:
@@ -35,8 +35,16 @@ jobs:
         run: command -v uconv || (sudo apt-get update && sudo apt-get install -y icu-devtools)
       - id: update
         run: |
-          bun update han-compose
-          git diff --quiet -- bun.lock || echo 'moved=true' >> "$GITHUB_OUTPUT"
+          # `bun update` keeps a commit pin as it is: the pin itself moves to the branch head.
+          head=$(git ls-remote https://github.com/mkpoli/han-compose refs/heads/package | cut -f1)
+          [ -n "$head" ] || { echo 'han-compose has no package branch' >&2; exit 1; }
+          # Moving a pin with nothing installed leaves bun resolving without end, as ids-input pins its
+          # own han-compose: install the lockfile as it is first.
+          bun install --frozen-lockfile
+          sed -i -E "s|(\"han-compose\": \"github:mkpoli/han-compose#)[0-9a-f]+|\1$head|" package.json
+          jq -e --arg v "github:mkpoli/han-compose#$head" '.dependencies["han-compose"] == $v' package.json
+          bun install
+          git diff --quiet -- package.json bun.lock || echo 'moved=true' >> "$GITHUB_OUTPUT"
           echo "head=$(jq -r '.gitHead[:12]' node_modules/han-compose/package.json)" >> "$GITHUB_OUTPUT"
       - if: steps.update.outputs.moved
         run: bun run test && bun run check && bun run build
@@ -44,7 +52,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: lock
-          path: bun.lock
+          path: |
+            package.json
+            bun.lock
   # Nothing is installed here: this job alone can write.
   take:
     needs: check
@@ -70,8 +80,9 @@ jobs:
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          mv lock/package.json package.json
           mv lock/bun.lock bun.lock
-          git commit --quiet -m "chore(composer): han-compose $HEAD" -- bun.lock
+          git commit --quiet -m "chore(composer): han-compose $HEAD" -- package.json bun.lock
           git pull --quiet --rebase origin main
           git push --quiet origin HEAD:main
       # A push made with this job's token starts no workflow. A commit with no Deploy run is deployed
