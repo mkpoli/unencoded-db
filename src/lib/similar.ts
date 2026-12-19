@@ -10,8 +10,9 @@
 // similar to every description that holds all its parts, the nearer the fewer other parts that one has.
 // BabelStone takes most characters down to strokes, so only a part built of components (no ⿻, no stroke) is
 // expanded, until none is. Nothing here touches the network or the page, so it runs in the browser, on the server and in tests.
-import { isNode, parse, type IdsPart } from 'ids-input'
+import { idsAtLevel, isNode, parse, type IdsPart } from 'ids-input'
 import groupData from './data/component-groups.json'
+import { composeKeepingShapes } from './ids'
 import { radicalEquivalent } from './radicals'
 
 export type Tier = 'same' | 'probable' | 'similar'
@@ -29,7 +30,12 @@ export const SIMILAR_MIN = 0.6
 /** The score from which a description is made of the typed parts and no other. */
 export const MADE_OF = 0.95
 const REARRANGED = MADE_OF
+const STROKE_SPLIT = 0.92
 const ONE_OFF = 0.9
+const STROKE_EQUIVALENTS: Record<string, string> = {
+  '㇒': '丿', '㇐': '一', '㇑': '丨', '㇚': '亅', '㇔': '丶', '㇏': '丶', '乀': '丶', '乁': '丶', '㇄': '乚', '㇆': '𠃌', '㇠': '乙',
+}
+const normStroke = (stroke: string) => STROKE_EQUIVALENTS[stroke] ?? stroke
 
 const idOrder = (a: string, b: string) => (parseInt(a, 10) || 0) - (parseInt(b, 10) || 0) || (a < b ? -1 : a > b ? 1 : 0)
 const groupsOf = new Map<string, string[]>(Object.entries(groupData.groups as Record<string, string[]>).map(([part, ids]) => [part, [...ids].sort(idOrder)]))
@@ -48,7 +54,7 @@ export function groupMates(part: string): string[] {
 /** What a part counts as: the smallest group it is in, or itself. */
 export const groupKey = (part: string) => { const first = groupsOf.get(part)?.[0]; return first === undefined ? part : `\u0001${first}` }
 
-const mapRadicals = (text: string) => [...text.normalize('NFC').replace(/\s+/gu, '')].map(radicalEquivalent).join('')
+const mapRadicals = (text: string) => [...composeKeepingShapes(text).replace(/\s+/gu, '')].map(radicalEquivalent).join('')
 const toTree = (part: IdsPart): Tree => typeof part === 'string' ? part : part === null || part === undefined ? '⬚' : { op: part.op, parts: part.parts.map(toTree) }
 
 /** A description as a tree, radical code points as typed, or null when it is no description. */
@@ -64,14 +70,50 @@ export const hasOverlay = (tree: Tree): boolean => typeof tree !== 'string' && (
 export const hasStroke = (tree: Tree): boolean => typeof tree === 'string' ? isStroke(tree) : tree.parts.some(hasStroke)
 // What a description expands to, or null when it is not made of whole components.
 const wholes = new Map<string, Tree | null>()
+const strokeCache = new Map<string, string[]>()
 /** Forgets the expansions kept for the descriptions read so far; they are read again when needed. */
-export const forgetExpansions = () => wholes.clear()
+export const forgetExpansions = () => { wholes.clear(); strokeCache.clear() }
 function wholeTree(description: string) {
   if (wholes.has(description)) return wholes.get(description)!
   const tree = treeOf(description)
   const whole = tree && !hasOverlay(tree) && !hasStroke(tree) ? tree : null
   wholes.set(description, whole)
   return whole
+}
+
+function strokeLeaves(leaf: string, data: Data, depth = 3): string[] {
+  if (depth === 3) {
+    const cached = strokeCache.get(leaf)
+    if (cached) return cached
+  }
+  if (depth <= 0 || isStroke(leaf)) return [normStroke(leaf)]
+  const described = data.described.get(leaf)
+  if (!described) return [normStroke(leaf)]
+  const tree = treeOf(described)
+  if (!tree) return [normStroke(leaf)]
+  const result = leavesOf(tree).flatMap(part => strokeLeaves(part, data, depth - 1))
+  if (depth === 3) strokeCache.set(leaf, result)
+  return result
+}
+
+function sameRemainderStrokes(q: Prepared, c: Prepared, data: Data): boolean {
+  let shared = 0
+  const qRem: string[] = [], cRem: string[] = []
+  const cLeft = new Map(c.counts)
+  for (let i = 0; i < q.keys.length; i++) {
+    const k = q.keys[i], n = cLeft.get(k) ?? 0
+    if (n > 0) { cLeft.set(k, n - 1); shared++ }
+    else qRem.push(q.leaves[i])
+  }
+  if (shared < 2 || !qRem.length || qRem.length > 4) return false
+  const qLeft = new Map(q.counts)
+  for (let i = 0; i < c.keys.length; i++) {
+    const k = c.keys[i], n = qLeft.get(k) ?? 0
+    if (n > 0) qLeft.set(k, n - 1)
+    else cRem.push(c.leaves[i])
+  }
+  if (!cRem.length || cRem.length > 4) return false
+  return sameCounts(qRem.flatMap(leaf => strokeLeaves(leaf, data)), cRem.flatMap(leaf => strokeLeaves(leaf, data)))
 }
 
 function expandTree(tree: Tree, data: Data, budget: number): Tree {
@@ -102,8 +144,9 @@ export function expandedLeaves(ids: string, data: Data): string[] {
   return tree === null ? [] : leavesOf(tree)
 }
 
-/** NFC with the spaces taken out: the text two descriptions must share to be the same. */
-export const plain = (text: string) => text.normalize('NFC').replace(/\s+/gu, '')
+/** NFC with compatibility ideographs kept as their shapes and the spaces taken out: the text two
+ *  descriptions must share to be the same. */
+export const plain = (text: string) => composeKeepingShapes(text).replace(/\s+/gu, '')
 
 // A part that names no character: a question mark, a box, a circled number, a circle. A letter, an ideograph
 // (〇 included) or a private-use character is a part.
@@ -111,8 +154,34 @@ const PART = /^[\p{L}\p{M}\p{Nl}\p{Co}]/u
 /** Whether a part is a placeholder for one that is unknown. */
 export const isPlaceholder = (leaf: string) => !PART.test(leaf)
 
+const canonicalTree = (tree: Tree): string =>
+  typeof tree === 'string'
+    ? tree
+    : tree.op === '⿻' && tree.parts.length === 2
+      ? `⿻${tree.parts.map(canonicalTree).sort().join('')}`
+      : tree.op + tree.parts.map(canonicalTree).join('')
+const canonicalAbstract = (ids: string) => {
+  const struct = idsAtLevel(ids, 'structure')
+  if (!struct.includes('⿻')) return struct
+  const tree = treeOf(struct)
+  return tree ? canonicalTree(tree) : struct
+}
+
 /** A description read once, for comparing with many. */
-export type Prepared = { text: string; normal: string; grouped: string; shape: string; leaves: string[]; keys: string[]; counts: Map<string, number>; placeholder: boolean }
+export type Prepared = { text: string; normal: string; grouped: string; shape: string; leaves: string[]; keys: string[]; counts: Map<string, number>; placeholder: boolean; _pre?: string; _post?: string }
+
+const preAbstract = (p: Prepared) => (p._pre ??= canonicalAbstract(p.text))
+const postAbstract = (p: Prepared) => (p._post ??= p.normal === p.text ? preAbstract(p) : canonicalAbstract(p.normal))
+const sameIdcOrder = (a: string, b: string) => {
+  let i = 0, j = 0
+  while (true) {
+    while (i < a.length && (a.charCodeAt(i) < 0x2FF0 || a.charCodeAt(i) > 0x2FFF) && a.charCodeAt(i) !== 0x31EF) i++
+    while (j < b.length && (b.charCodeAt(j) < 0x2FF0 || b.charCodeAt(j) > 0x2FFF) && b.charCodeAt(j) !== 0x31EF) j++
+    if (i === a.length || j === b.length) return i === a.length && j === b.length
+    if (a.charCodeAt(i) !== b.charCodeAt(j)) return false
+    i++; j++
+  }
+}
 
 export function prepare(ids: string, data: Data): Prepared | null {
   const tree = expand(ids, data)
@@ -156,12 +225,14 @@ const RANK: Record<Tier, number> = { same: 0, probable: 1, similar: 2 }
 /** The nearer of two hits: the better tier, then the higher score. */
 export const nearer = (a: Hit | null, b: Hit | null) => !b || (a && (RANK[a.tier] - RANK[b.tier] || b.score - a.score) <= 0) ? a : b
 
-function tierOne(q: Prepared, c: Prepared | null, text: string): Hit | null {
+function tierOne(q: Prepared, c: Prepared | null, text: string, data: Data): Hit | null {
   const open = !q.placeholder
   if (open && q.text === text) return { tier: 'same', score: 1 }
   if (!c) return null
   if (open && (q.normal === c.normal || q.grouped === c.grouped)) return { tier: 'probable', score: 1 }
+  if (open && ((sameIdcOrder(q.text, c.text) && preAbstract(q) === preAbstract(c)) || (q.shape === c.shape && postAbstract(q) === postAbstract(c)))) return { tier: 'probable', score: 1 }
   if (sameCounts(q.leaves, c.leaves)) return { tier: 'similar', score: REARRANGED }
+  if (sameRemainderStrokes(q, c, data)) return { tier: 'similar', score: STROKE_SPLIT }
   const structured = q.shape !== '*' && q.shape === c.shape
   if (structured && q.keys.length === c.keys.length && q.keys.filter((key, i) => key !== c.keys[i]).length === 1) return { tier: 'similar', score: ONE_OFF }
   const score = jaccard(q.counts, c.counts)
@@ -191,7 +262,7 @@ export function tierOf(query: string | Prepared, candidate: string | Prepared | 
   let best: Hit | null = null
   for (const own of Array.isArray(candidate) ? candidate : [candidate]) {
     const c = typeof own === 'string' ? prepare(own, data) : own
-    best = nearer(best, tierOne(q, c, typeof own === 'string' ? plain(own) : own.text))
+    best = nearer(best, tierOne(q, c, typeof own === 'string' ? plain(own) : own.text, data))
   }
   return best
 }

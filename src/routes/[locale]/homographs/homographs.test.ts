@@ -22,8 +22,8 @@ import { createPerson } from '$lib/server/people'
 import { openTestDb } from '$lib/server/testdb'
 import { load } from './+page.server'
 
-const fields = (claims: Claim[], script = 'han', script_other: string | null = null): EntryFields => ({
-  script, script_other, description: null, radical: null, strokes: null, claims,
+const fields = (claims: Claim[], _script = 'han', _scriptOther: string | null = null): EntryFields => ({
+  description: null, radical: null, strokes: null, claims,
 })
 const seen = (place = 'A dictionary', more: Partial<SightingFields> = {}): SightingFields => ({
   place, url: null, title: null, author: null, publisher: null, report_date: null, container: null, source_kind: null,
@@ -118,8 +118,6 @@ test('groups encoded-character homographs side by side, including encoded record
   expect(g1.encoded).toEqual({ char: '厼', codePoint: 'U+53BC', hasRecord: false })
   expect(g1.records.map(r => r.id)).toEqual([mulam, bouyei])
   expect(g1.records[0]).toMatchObject({
-    script: 'other',
-    script_other: 'Mulam',
     readings: [{ value: 'pɔ²', doculect: 'Mulam' }],
     doculects: ['Mulam'],
     meanings: ['father'],
@@ -127,7 +125,6 @@ test('groups encoded-character homographs side by side, including encoded record
     sightings: [{ place: 'Mulam glossary', title: 'Mulam Dictionary', author: 'Wang', report_date: '1988', page: 'p. 42', thumb_key: 'mulam-t.webp' }],
   })
   expect(g1.records[1]).toMatchObject({
-    script: 'bouyei',
     readings: [{ value: 'kaːm³', doculect: 'za' }],
     doculects: ['za'],
     meanings: ['classifier'],
@@ -289,7 +286,7 @@ test('expands multi-hop chains across pages, exposes totalRecords above the cap,
   expect(big?.totalRecords).toBe(13)
 
   // Seed statement returns at most limit rows even when all matching claims belong to hidden entries.
-  raw.exec("INSERT INTO entries(id, script, created_by, created_at, updated_at, hidden_at) VALUES (9001, 'han', (SELECT id FROM people LIMIT 1), '2026', '2026', '2026')")
+  raw.exec("INSERT INTO entries(id, created_by, created_at, updated_at, hidden_at) VALUES (9001, (SELECT id FROM people LIMIT 1), '2026', '2026', '2026')")
   raw.exec("INSERT INTO claims(entry_id, position, key, kind, value, data) VALUES (9001, 0, 'hid00001', 'relation', '木', '{\"relationship\":\"homograph\"}')")
   const { results } = await homographSeedsStatement(db, null, 1).all<{ entry_id: number; visible: number }>()
   expect(results).toEqual([expect.objectContaining({ entry_id: 9001, visible: 0 })])

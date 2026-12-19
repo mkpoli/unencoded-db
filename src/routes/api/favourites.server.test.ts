@@ -10,9 +10,9 @@ import { load as favouritesPageLoad } from '../[locale]/favourites/+page.server'
 function setup() {
   const { db, raw } = openTestDb()
   raw.exec(`INSERT INTO people(id, name, created_at) VALUES ('p1', 'Person', '2026');
-    INSERT INTO entries(id, script, ids, sightings, created_by, created_at, updated_at) VALUES
-      (1, 'han', '⿰木木', 1, 'p1', '2026', '2026'),
-      (2, 'han', '⿰火火', 2, 'p1', '2026', '2026');`)
+    INSERT INTO entries(id, ids, sightings, created_by, created_at, updated_at) VALUES
+      (1, '⿰木木', 1, 'p1', '2026', '2026'),
+      (2, '⿰火火', 2, 'p1', '2026', '2026');`)
   const jar = new Map<string, string>()
   const cookies = {
     get: (k: string) => jar.get(k),
@@ -42,9 +42,9 @@ test('reading favourites without a session starts no person and stores nothing',
   const entriesResponse = await getEntries(makeEvent('/api/favourites/entries'))
   expect(entriesResponse.status).toBe(200)
   expect(entriesResponse.headers.get('cache-control')).toBe('private, no-store')
-  expect(await entriesResponse.json()).toEqual({ tiles: [], glyphs: {}, total: 0, offset: 0, next: null })
+  expect(await entriesResponse.json()).toEqual({ tiles: [], glyphs: {}, cuts: {}, total: 0, offset: 0, next: null })
 
-  expect(await favouritesPageLoad(makeEvent('/en/favourites'))).toEqual({ tiles: [], glyphs: {}, total: 0, offset: 0, next: null })
+  expect(await favouritesPageLoad(makeEvent('/en/favourites'))).toEqual({ tiles: [], glyphs: {}, cuts: {}, total: 0, offset: 0, next: null })
   expect(jar.size).toBe(0)
   expect(raw.query('SELECT count(*) AS n FROM people').get()).toEqual({ n: 1 })
 })

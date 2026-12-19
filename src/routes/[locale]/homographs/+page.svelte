@@ -3,7 +3,6 @@
   import Seo from '$lib/components/Seo.svelte'
   import { doculectName } from '$lib/claim-label'
   import { recordCode } from '$lib/code'
-  import { scriptName } from '$lib/scripts'
   import { href, locale, media, t } from '$lib/t'
   import type { HomographSighting } from '$lib/server/homographs'
   let { data } = $props()
@@ -70,7 +69,6 @@
                 <td class="cell-record">
                   <div class="record-meta">
                     <a class="code" href={href(`/entry/${record.id}`)}>{recordCode(record.id)}</a>
-                    <span class="badge">{scriptName(locale(), record.script, record.script_other)}</span>
                     {#each record.unicodeCodes as code (code)}
                       <span class="badge encoded mono">{code}</span>
                     {/each}

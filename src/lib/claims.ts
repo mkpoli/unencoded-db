@@ -12,14 +12,16 @@ import { carryLayout, cleanLayout, validLayout, type Layout } from './layout'
 import { ivdSequence } from './ivd'
 import { cleanDoculect } from './doculects'
 import { isRelationKind } from './related'
+import { DOCUMENT_NUMBER_MAX, DOCUMENT_PAGE_MAX, normalizeDocumentNumber, validDocumentNumber, validDocumentUrl, type UnicodeDocument } from './unicode-docs'
+import { nameLabel } from './name-key'
 
-export const CLAIM_KINDS = ['ids', 'composition', 'reading', 'meaning', 'encoding', 'relation', 'ivd', 'collection', 'tag'] as const
+export const CLAIM_KINDS = ['ids', 'composition', 'reading', 'meaning', 'encoding', 'document', 'relation', 'ivd', 'collection', 'tag', 'creator'] as const
 export type ClaimKind = (typeof CLAIM_KINDS)[number]
 export type Claim = { key: string; kind: ClaimKind; value: string; data: Record<string, unknown> | null; sightings: number[]; under: string[] }
 
 /** The kinds of claim under which a claim of each kind may hold. A reading goes with a meaning; a related
  * character is related under a meaning, a reading or both. Every other kind states a fact of the whole record. */
-export const SCOPES: Record<ClaimKind, readonly ClaimKind[]> = { ids: [], composition: [], reading: ['meaning'], meaning: [], encoding: [], relation: ['meaning', 'reading'], ivd: [], collection: [], tag: [] }
+export const SCOPES: Record<ClaimKind, readonly ClaimKind[]> = { ids: [], composition: [], reading: ['meaning'], meaning: [], encoding: [], document: [], relation: ['meaning', 'reading'], ivd: [], collection: [], tag: [], creator: [] }
 /** How many sightings one claim names, and how many claims it holds under. */
 export const CLAIM_SIGHTINGS_MAX = 20
 export const CLAIM_SCOPES_MAX = 20
@@ -36,10 +38,12 @@ export const CLAIM_LIMITS: Record<ClaimKind, { max: number; length: number }> = 
   reading: { max: 20, length: 200 },
   meaning: { max: 20, length: 500 },
   encoding: { max: 20, length: 80 },
+  document: { max: 20, length: DOCUMENT_NUMBER_MAX },
   relation: { max: 50, length: 80 },
   ivd: { max: 1, length: 80 },
   collection: { max: 10, length: 40 },
-  tag: { max: 30, length: 40 },
+  tag: { max: 32, length: 40 },
+  creator: { max: 10, length: 80 },
 }
 export const CLAIMS_MAX = 200
 /** The most text one record's claims hold together, so a journal page of snapshots stays small. */
@@ -64,6 +68,11 @@ export function splitCharacters(value: string): string[] {
   return characters
 }
 
+/** Whether a value can name who made a character: a name as written, on one line, that a list can be kept by. */
+export const validCreator = (value: string) => [value, creatorKey(value)].every(name => Boolean(name) && name.length <= CLAIM_LIMITS.creator.length && !/[|\p{Cc}]|\s{2}/u.test(name)) && value === value.normalize('NFC').trim()
+/** The name a creator is listed under: its compatibility spellings and spacing made one. */
+export const creatorKey = (value: string) => nameLabel(value)
+
 type Links = { key?: string; sightings?: number[]; under?: string[] }
 export const newClaim = (kind: ClaimKind, value: string, data: Record<string, unknown> | null = null, links: Links = {}): Claim => ({ key: links.key ?? newClaimKey(), kind, value, data, sightings: links.sightings ?? [], under: links.under ?? [] })
 const one = newClaim
@@ -84,10 +93,20 @@ export function validClaim(claim: unknown): claim is Claim {
     case 'ids': return splitIds(value).length === 1 && splitIds(value)[0] === value && (data === null || (Object.keys(data).length === 1 && validLayout(data.layout, value)))
     case 'composition': return Boolean(data && parseComposition(JSON.stringify({ ...data, ids: value })))
     case 'encoding': return Boolean(data && typeof data.charset === 'string' && data.charset.length > 0 && data.charset.length <= 40)
+    case 'document': {
+      if (!validDocumentNumber(value)) return false
+      if (data === null) return true
+      const keys = Object.keys(data)
+      if (!keys.length || keys.some(key => key !== 'page' && key !== 'url')) return false
+      if ('page' in data && !(typeof data.page === 'string' && data.page.length > 0 && data.page.length <= DOCUMENT_PAGE_MAX && data.page === data.page.normalize('NFC').trim())) return false
+      if ('url' in data && !validDocumentUrl(data.url)) return false
+      return true
+    }
     case 'relation': return Boolean(data && isRelationKind(data.relationship) && short(data.difference ?? '', 5000) && short(data.evidence ?? '', 5000))
     case 'ivd': return value === 'none' || ivdSequence(value) === value
     case 'collection': return isCollection(value)
     case 'tag': return validTagName(value)
+    case 'creator': return data === null && validCreator(value)
     case 'reading': return data === null || (Object.keys(data).length === 1 && cleanDoculect(data.doculect) === data.doculect)
     default: return true
   }
@@ -180,6 +199,29 @@ export function joinClaims(kept: readonly Claim[], joining: readonly Claim[]): J
   return { claims: [...claims, ...added.map(item => item.claim)], added: added.map(item => item.claim.key), scoped }
 }
 
+/** Splits off the relations that name one of `records` by its code. Two records a merge makes one have no
+ * relation left between them. No claim holds under a relation, so the claims that stay keep their scopes. */
+export function relationsTo(claims: readonly Claim[], records: ReadonlySet<number>): { kept: Claim[]; dropped: Claim[] } {
+  const named = (claim: Claim) => claim.kind === 'relation' && records.has(codedRecord(claim.value) ?? 0)
+  return { kept: claims.filter(claim => !named(claim)), dropped: claims.filter(named) }
+}
+
+/** Puts back the relations a merge dropped, after the claims the record holds now: each one it no longer states,
+ * resting on the sightings it still holds and under the scopes that are still there, while a record's limits allow. */
+export function restoreClaims(claims: readonly Claim[], dropped: readonly Claim[], sightings: ReadonlySet<number>): Claim[] {
+  const restored = [...claims]
+  const held = new Set(claims.map(stated)), keys = new Set(claims.map(claim => claim.key))
+  for (const claim of dropped) {
+    if (held.has(stated(claim)) || restored.length >= CLAIMS_MAX || restored.filter(item => item.kind === claim.kind).length >= CLAIM_LIMITS[claim.kind].max) continue
+    const copy = { ...claim, key: keys.has(claim.key) ? newClaimKey() : claim.key, sightings: claim.sightings.filter(id => sightings.has(id)), under: claim.under.filter(scope => keys.has(scope)) }
+    if (JSON.stringify([...restored, copy]).length > CLAIMS_LENGTH_MAX) continue
+    restored.push(copy)
+    held.add(stated(copy))
+    keys.add(copy.key)
+  }
+  return restored
+}
+
 /** A record's claims once a duplicate has parted from it. No claim rests on a sighting of `gone`. What the
  * merges gave the record (`merged`) leaves too, unless it rests on a sighting that stays or a duplicate
  * that is still joined (`still`, the claims of each) states it. */
@@ -199,7 +241,7 @@ export function partClaims(claims: readonly Claim[], gone: ReadonlySet<number>, 
 }
 
 // What evidence says of its character. A description, a code or a tag is a record's own and stays with it.
-const SAID_BY_EVIDENCE: readonly ClaimKind[] = ['reading', 'meaning', 'relation']
+const SAID_BY_EVIDENCE: readonly ClaimKind[] = ['reading', 'meaning', 'relation', 'creator']
 
 /** What a sighting brought to a record it moved to, by key: the claims the record did not hold before, and
  * its own claims that rest on the sighting since. */
@@ -272,8 +314,13 @@ export function compositionOf(claims: readonly Claim[]): Composition | null {
   return claim ? parseComposition(JSON.stringify({ ...claim.data, ids: claim.value })) : null
 }
 
-export type { Encoding }
+export type { Encoding, UnicodeDocument }
 export const encodingsOf = (claims: readonly Claim[]): Encoding[] => claimsOf(claims, 'encoding').map(claim => ({ charset: String(claim.data?.charset), code: claim.value }))
+export const documentsOf = (claims: readonly Claim[]): UnicodeDocument[] => claimsOf(claims, 'document').map(claim => ({
+  doc: claim.value,
+  page: typeof claim.data?.page === 'string' ? claim.data.page : null,
+  url: typeof claim.data?.url === 'string' ? claim.data.url : null,
+}))
 
 // The links of a record read from either side.
 /** The claims that hold under the claim with this key. */
@@ -289,13 +336,13 @@ export const mapSightings = (claims: readonly Claim[], to: (sighting: number) =>
   return { ...claim, sightings: [...new Set(claim.sightings.map(to).filter(id => id !== null))].sort((a, b) => a - b) }
 })
 
-export type ClaimError = 'ids' | 'encodings' | 'relatedCharacters' | 'ivd' | 'readings' | 'tags' | 'links'
+export type ClaimError = 'ids' | 'encodings' | 'documents' | 'relatedCharacters' | 'ivd' | 'readings' | 'tags' | 'creators' | 'links'
 
 // The form fields of each kind. A group is replaced when the form carries it, by its own field or by
 // the `<group>_present` marker a list of rows sends even when it is empty; otherwise the record keeps
 // what it has.
 //
-// A row of readings, meanings or related characters sends its claim's key in `<group>_key`, and the row's
+// A row of readings, meanings, creators or related characters sends its claim's key in `<group>_key`, and the row's
 // links in fields named after that key: `sightings.<key>` once for each sighting that supports it and
 // `under.<key>` once for each claim it holds under. The key is made with the row, in the browser, so a row
 // can name another row of the same form. A row without a key, and every claim of the other kinds,
@@ -312,9 +359,9 @@ function typed(form: FormData, names: readonly string[]): string[][] {
   return Array.from({ length: Math.max(...columns.map(column => column.length)) }, (_, row) => columns.map(column => column[row] ?? ''))
 }
 
-const KEY_FIELDS = ['reading_key', 'meaning_key', 'related_key']
+const KEY_FIELDS = ['reading_key', 'meaning_key', 'related_key', 'creator_key']
 // What tells one claim of a kind from another when no key does: a kind a record holds once is one claim.
-const identity = (kind: ClaimKind, value: string, data: Claim['data']) => CLAIM_LIMITS[kind].max === 1 ? '' : `${value}\n${kind === 'reading' ? data?.doculect ?? '' : kind === 'encoding' ? data?.charset ?? '' : ''}`
+const identity = (kind: ClaimKind, value: string, data: Claim['data']) => CLAIM_LIMITS[kind].max === 1 ? '' : `${value}\n${kind === 'reading' ? data?.doculect ?? '' : kind === 'encoding' ? data?.charset ?? '' : kind === 'document' ? `${data?.page ?? ''}\n${data?.url ?? ''}` : ''}`
 
 /**
  * The claims a form submits, over the ones the record holds for the groups the form leaves out. With
@@ -366,12 +413,19 @@ export function readClaims(form: FormData, tags: readonly Pick<Tag, 'name' | 'la
   }
   const primary = next.get('ids')![0]?.value ?? null
 
-  // Roles belong to one sequence: a changed first description takes them away unless the form names it.
+  // Roles, functions, and sub-scripts belong to one sequence: a changed first description takes them away unless the form names it.
   if (form.has('composition')) {
     const parsed = parseComposition(form.get('composition'))
     const analysis = parsed && primary && parsed.ids === primary ? analyze(primary, parsed) : null
-    const parts = analysis?.parts.map(part => part.part) ?? [], roles = analysis?.parts.map(part => part.role) ?? []
-    next.set('composition', analysis && parsed && (roles.some(Boolean) || parsed.formation) ? [made('composition', primary!, { parts, roles, formation: parsed.formation })] : [])
+    const parts = analysis?.parts.map(part => part.part) ?? []
+    const roles = analysis?.parts.map(part => part.role) ?? []
+    const functions = analysis?.parts.map(part => part.func) ?? []
+    const scripts = analysis?.parts.map(part => part.script ?? '') ?? []
+    const hasFunctions = functions.some(Boolean)
+    const hasScripts = scripts.some(Boolean)
+    next.set('composition', analysis && parsed && (roles.some(Boolean) || hasFunctions || hasScripts || parsed.formation)
+      ? [made('composition', primary!, { parts, roles, ...(hasFunctions ? { functions } : {}), ...(hasScripts ? { scripts } : {}), formation: parsed.formation })]
+      : [])
   } else if (next.get('composition')![0]?.value !== primary) next.set('composition', [])
 
   // A reading may name its doculect in `reading_doculect`, which then runs parallel to `reading`.
@@ -398,6 +452,35 @@ export function readClaims(form: FormData, tags: readonly Pick<Tag, 'name' | 'la
     else next.set(kind, out)
   }
 
+  // Who made the character, one name to a row.
+  if (form.has('creator') || form.has('creators_present')) {
+    const names = ['creator', ...(form.has('creator_key') ? ['creator_key'] : [])]
+    const found = rows(form, names, CLAIM_LIMITS.creator.max * 2)
+    const seen = new Map<string, string>()
+    const out: Claim[] = []
+    let bad = !found
+    for (const [typedName, given = ''] of found ?? []) {
+      const value = typedName.replace(/\s+/gu, ' ')
+      if (!value) continue
+      if (!validCreator(value)) { bad = true; break }
+      const repeated = seen.get(creatorKey(value))
+      if (repeated) {
+        // A name written twice is one claim, which rests on what either row rests on.
+        if (isClaimKey(given)) {
+          repeats.set(given, repeated)
+          const kept = out.find(claim => claim.key === repeated)!
+          kept.sightings = [...new Set([...kept.sightings, ...(linksOf(given).sightings ?? [])])].sort((a, b) => a - b)
+        }
+        continue
+      }
+      const claim = made('creator', value, null, given)
+      seen.set(creatorKey(value), claim.key)
+      out.push(claim)
+    }
+    if (bad || out.length > CLAIM_LIMITS.creator.max) { fail('creators'); next.set('creator', typed(form, ['creator', 'creator_key']).filter(([value]) => value.trim()).map(([value, given]) => draft('creator', value, null, given))) }
+    else next.set('creator', out)
+  }
+
   if (form.has('encodings_present') || form.has('encoding_code')) {
     const found = rows(form, ['encoding_charset', 'encoding_code'], CLAIM_LIMITS.encoding.max * 2)
     const seen = new Set<string>()
@@ -414,6 +497,37 @@ export function readClaims(form: FormData, tags: readonly Pick<Tag, 'name' | 'la
     }
     if (bad || out.length > CLAIM_LIMITS.encoding.max) { fail('encodings'); next.set('encoding', typed(form, ['encoding_charset', 'encoding_code']).map(([charset, code]) => one('encoding', code, { charset }))) }
     else next.set('encoding', out)
+  }
+
+  if (form.has('documents_present') || form.has('document_number')) {
+    const names = ['document_number', ...(form.has('document_page') ? ['document_page'] : []), ...(form.has('document_url') ? ['document_url'] : [])]
+    const column = (row: string[], name: string) => names.includes(name) ? row[names.indexOf(name)] : ''
+    const found = rows(form, names, CLAIM_LIMITS.document.max * 2)
+    const seen = new Set<string>()
+    const out: Claim[] = []
+    let bad = !found
+    for (const row of found ?? []) {
+      const rawDoc = row[0], page = column(row, 'document_page'), url = column(row, 'document_url')
+      if (!rawDoc && !page && !url) continue
+      const doc = normalizeDocumentNumber(rawDoc)
+      if (!validDocumentNumber(doc) || page.length > DOCUMENT_PAGE_MAX || (url && !validDocumentUrl(url))) { bad = true; continue }
+      const dedupKey = `${doc}\n${page}\n${url}`
+      if (seen.has(dedupKey)) continue
+      seen.add(dedupKey)
+      const data: Record<string, string> = {}
+      if (page) data.page = page
+      if (url) data.url = url
+      out.push(made('document', doc, Object.keys(data).length ? data : null))
+    }
+    if (bad || out.length > CLAIM_LIMITS.document.max) {
+      fail('documents')
+      next.set('document', typed(form, ['document_number', 'document_page', 'document_url']).filter(([doc, page, url]) => doc.trim() || page.trim() || url.trim()).map(([doc, page, url]) => {
+        const data: Record<string, string> = {}
+        if (page.trim()) data.page = page
+        if (url.trim()) data.url = url
+        return one('document', doc, Object.keys(data).length ? data : null)
+      }))
+    } else next.set('document', out)
   }
 
   if (form.has('related_characters_present')) {

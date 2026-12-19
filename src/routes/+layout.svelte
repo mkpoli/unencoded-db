@@ -3,8 +3,10 @@
   import { afterNavigate } from '$app/navigation'
   import { page } from '$app/state'
   import { onMount, tick } from 'svelte'
+  import { parseRecordUrlCode } from '$lib/code'
   import { LOCALES, LOCALE_NAMES, LOCALE_COOKIE } from '$lib/i18n'
   import { href, locale, t } from '$lib/t'
+  import { cleanBrowseSearch } from '$lib/browse-params'
   import { clearDirectBrowseBack, hydrateBrowseReturn, trackBrowseNavigation } from '$lib/browse-return.svelte'
   import { syncFavourites } from '$lib/favourites.svelte'
   import { UNREAD_SHOWN } from '$lib/notifications'
@@ -12,7 +14,9 @@
   let { data, children } = $props()
 
   const path = $derived(page.url.pathname.replace(/^\/[^/]+/, ''))
-  const section = $derived(path.startsWith('/favourites') ? 'favourites' : path.startsWith('/data') ? 'data' : path === '/u' || path.startsWith('/u/') ? 'people' : path.startsWith('/duplicates') ? 'duplicates' : path.startsWith('/homographs') ? 'homographs' : path.startsWith('/mcp') ? 'mcp' : path.startsWith('/history') ? 'history' : path.startsWith('/source') ? 'sources' : path.startsWith('/radicals') ? 'radicals' : path.startsWith('/tags') ? 'tags' : path.startsWith('/chronology') ? 'chronology' : path.startsWith('/fonts') ? 'fonts' : path.startsWith('/about') ? 'about' : path === '' || path === '/' || path.startsWith('/entry/') ? 'browse' : '')
+  const localeSearch = $derived(path === '' ? cleanBrowseSearch(page.url.search) : page.url.search)
+  const isRecord = $derived(parseRecordUrlCode(path.split('/')[1] ?? '') !== null)
+  const section = $derived(path.startsWith('/favourites') ? 'favourites' : path.startsWith('/blocks') ? 'blocks' : path.startsWith('/data') ? 'data' : path === '/u' || path.startsWith('/u/') ? 'people' : path.startsWith('/duplicates') ? 'duplicates' : path.startsWith('/homographs') ? 'homographs' : path.startsWith('/mcp') ? 'mcp' : path.startsWith('/history') ? 'history' : path.startsWith('/source') ? 'sources' : path.startsWith('/radicals') || path.startsWith('/part/') ? 'parts' : path.startsWith('/tags') ? 'tags' : path.startsWith('/chronology') ? 'chronology' : path.startsWith('/map') ? 'map' : path.startsWith('/fonts') ? 'fonts' : path.startsWith('/about') ? 'about' : path === '' || path === '/' || isRecord ? 'browse' : '')
   $effect(() => { syncFavourites(data.person?.id ?? null, data.favourites) })
   type NavMode = 'full' | 'priority' | 'compact'
   let navMode = $state<NavMode>()
@@ -70,6 +74,8 @@
   })
 
   onMount(() => {
+    // Read by the stale-build reload in `app.html`, which acts only while the page starts up.
+    document.documentElement.dataset.started = ''
     hydrateBrowseReturn()
   })
 
@@ -121,9 +127,10 @@
     </button>
     <div class="site-links" id="site-links" bind:this={navLinks} popover={navMode === 'full' ? undefined : 'auto'} onbeforetoggle={event => { if (event.newState === 'open') positionNavigation() }}>
       {#if navMode !== 'priority'}{@render primaryLinks()}{/if}
-      <a class:active={section === 'radicals'} aria-current={section === 'radicals' ? 'page' : undefined} href={href('/radicals')}>{t('nav.radicals')}</a>
+      <a class:active={section === 'parts'} aria-current={section === 'parts' ? 'page' : undefined} href={href('/radicals')}>{t('nav.parts')}</a>
       <a class:active={section === 'tags'} aria-current={section === 'tags' ? 'page' : undefined} href={href('/tags')}>{t('nav.tags')}</a>
       <a class:active={section === 'chronology'} aria-current={section === 'chronology' ? 'page' : undefined} href={href('/chronology')}>{t('nav.chronology')}</a>
+      <a class:active={section === 'map'} aria-current={section === 'map' ? 'page' : undefined} href={href('/map')}>{t('nav.map')}</a>
       <a class:active={section === 'sources'} aria-current={section === 'sources' ? 'page' : undefined} href={href('/sources')}>{t('nav.sources')}</a>
       <a class:active={section === 'history'} aria-current={section === 'history' ? 'page' : undefined} href={href('/history')}>{t('nav.history')}</a>
       <a class:active={section === 'about'} aria-current={section === 'about' ? 'page' : undefined} href={href('/about')}>{t('nav.about')}</a>
@@ -151,12 +158,13 @@
           <a href={href('/u')} class:on={section === 'people'} aria-current={path === '/u' ? 'page' : undefined} onclick={() => { if (menu) menu.open = false }}>{t('people.title')}</a>
           <a href={href('/duplicates')} class:on={section === 'duplicates'} aria-current={section === 'duplicates' ? 'page' : undefined} onclick={() => { if (menu) menu.open = false }}>{t('duplicates.title')}</a>
           <a href={href('/homographs')} class:on={section === 'homographs'} aria-current={section === 'homographs' ? 'page' : undefined} onclick={() => { if (menu) menu.open = false }}>{t('homographs.title')}</a>
+          <a href={href('/blocks')} class:on={section === 'blocks'} aria-current={section === 'blocks' ? 'page' : undefined} onclick={() => { if (menu) menu.open = false }}>{t('unicodeBlock.title')}</a>
           <a href={href('/data')} class:on={section === 'data'} aria-current={section === 'data' ? 'page' : undefined} onclick={() => { if (menu) menu.open = false }}>{t('data.title')}</a>
           <a href={href('/mcp')} class:on={section === 'mcp'} aria-current={section === 'mcp' ? 'page' : undefined} onclick={() => { if (menu) menu.open = false }}>{t('mcp.title')}</a>
         </div>
         <div class="menu-group">
           <span class="menu-label">{t('nav.language')}</span>
-          {#each LOCALES as tag}<a href="/{tag}{path}{page.url.search}" class:on={tag === locale()} lang={tag} data-sveltekit-reload onclick={() => remember(tag)}>{LOCALE_NAMES[tag]}</a>{/each}
+          {#each LOCALES as tag}<a href="/{tag}{path}{localeSearch}" class:on={tag === locale()} lang={tag} data-sveltekit-reload onclick={() => remember(tag)}>{LOCALE_NAMES[tag]}</a>{/each}
         </div>
         <div class="menu-group">
           <span class="menu-label">{t('nav.theme')}</span>
@@ -175,6 +183,7 @@
     <a class="text-link" href="https://creativecommons.org/licenses/by-sa/4.0/" rel="license noopener" target="_blank">{t('footer.licence')}</a>
     · {t('footer.images')} · {t('footer.code')}
     · <a class="text-link" href="https://glyphatlas.org/" target="_blank" rel="noopener">Glyph Atlas</a>
+    · <a class="text-link" href={`https://writing-fails.mkpo.li/${locale() === 'en' ? '' : `${locale()}/`}`} target="_blank" rel="noopener">{t('footer.writingFails')}</a>
     · <a class="text-link" href={href('/data')}>{t('footer.data')}</a>
     · <a class="text-link" href={href('/mcp')}>{t('footer.mcp')}</a>
   </p>

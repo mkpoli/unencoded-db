@@ -2,12 +2,12 @@ import { expect, test } from 'bun:test'
 import { newClaim, type Claim } from '$lib/claims'
 import { addSighting, createEntry, getEntry, mergeEntry, setHidden, type EntryFields, type SightingFields, type StoredImage } from './entries'
 import { createPerson } from './people'
-import { relatedClaimsStatements, relatedPicturesStatement, relatedRecords, relatedTilesStatement, RELATED_PICTURES } from './related-records'
+import { relatedClaimsStatements, relatedPicturesStatement, relatedRecords, relatedTilesStatement, RELATED_MAX, RELATED_PICTURES } from './related-records'
 import { openTestDb } from './testdb'
 
-const seen = (place: string, more: Partial<SightingFields> = {}): SightingFields => ({ place, url: null, title: null, author: null, publisher: null, report_date: null, container: null, source_kind: null, vias: [], original_date: null, page: null, contexts: null, style: null, types: null, quotes: null, note: null, ...more })
+const seen = (place: string, more: Partial<SightingFields> = {}): SightingFields => ({ place, url: null, title: null, author: null, publisher: null, report_date: null, container: null, source_kind: null, publication_kind: null, volume: null, number: null, vias: [], closeness: null, original_date: null, page: null, contexts: null, style: null, types: null, quotes: null, note: null, ...more })
 const picture = (name: string): StoredImage => ({ image_key: `${name}.webp`, image_type: 'image/webp', image_w: 10, image_h: 10, thumb_key: `${name}-t.webp`, box: null })
-const record = (claims: Claim[]): EntryFields => ({ script: 'han', script_other: null, description: null, radical: null, strokes: null, claims })
+const record = (claims: Claim[]): EntryFields => ({ description: null, radical: null, strokes: null, claims })
 const relation = (character: string, relationship: string) => newClaim('relation', character, { relationship })
 
 async function fixture() {
@@ -83,4 +83,22 @@ test('without its index the lookup by value scans the claims', async () => {
   raw.exec('DROP INDEX claims_by_value')
   const { sql, values } = relatedClaimsStatements(db, ['⿱𥫗雚'], [])[0] as unknown as { sql: string; values: unknown[] }
   expect((raw.query(`EXPLAIN QUERY PLAN ${sql}`).all(...(values as never[])) as { detail: string }[]).map(row => row.detail).join('\n')).toMatch(/SCAN k\b/)
+})
+
+test('a component model gets an incoming link without a reciprocal claim', async () => {
+  const { db, who, related } = await fixture()
+  const model = await createEntry(db, record([newClaim('encoding', 'U+5E7F', { charset: 'unicode' }), relation('廣', 'simplified')]), seen('第二表'), [], who)
+  const mine = await createEntry(db, record([newClaim('encoding', 'U+77FF', { charset: 'unicode' }), relation('礦', 'simplified'), relation('广', 'analogical')]), seen('第三表'), [], who)
+  expect(await related(model)).toMatchObject([{ tile: { id: mine }, relationships: [], stated: ['analogical'] }])
+  expect(await related(mine)).toMatchObject([{ tile: { id: model }, relationships: ['analogical'], stated: [] }])
+})
+
+test('older incoming links cannot crowd the source out of a component model’s related records', async () => {
+  const { db, who, related } = await fixture()
+  const model = await createEntry(db, record([newClaim('encoding', 'U+5E7F', { charset: 'unicode' }), relation('廣', 'simplified')]), seen('第二表'), [], who)
+  for (let n = 0; n < RELATED_MAX; n++) await createEntry(db, record([relation('广', 'analogical')]), seen(String(n)), [], who)
+  const source = await createEntry(db, record([newClaim('encoding', 'U+5EE3', { charset: 'unicode' })]), seen('廣'), [], who)
+  const links = await related(model)
+  expect(links).toHaveLength(RELATED_MAX)
+  expect(links.map(item => item.tile.id)).toContain(source)
 })

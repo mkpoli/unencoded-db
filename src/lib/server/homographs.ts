@@ -32,8 +32,6 @@ export type HomographRecord = {
   ids: string | null
   layout: string | null
   cover_key: string | null
-  script: string
-  script_other: string | null
   sightingCount: number
   readings: HomographReading[]
   meanings: string[]
@@ -135,7 +133,7 @@ export const idsEntriesStatement = (db: D1Database, idsValues: readonly string[]
     .bind(JSON.stringify(idsValues.slice(0, CAP_VALUES)), limit)
 
 export const homographEntriesStatement = (db: D1Database, entryIds: readonly number[]) =>
-  db.prepare(`SELECT e.id, e.ids, e.layout, e.cover_key, e.script, e.script_other, e.sightings
+  db.prepare(`SELECT e.id, e.ids, e.layout, e.cover_key, e.sightings
     FROM json_each(?) j
     CROSS JOIN entries e ON e.id = j.value
     WHERE e.merged_into IS NULL AND e.hidden_at IS NULL`)
@@ -411,7 +409,7 @@ async function expandWindow(db: D1Database, seeds: readonly SeedRow[]) {
   return pending
 }
 
-type EntryMetaRow = { id: number; ids: string | null; layout: string | null; cover_key: string | null; script: string; script_other: string | null; sightings: number }
+type EntryMetaRow = { id: number; ids: string | null; layout: string | null; cover_key: string | null; sightings: number }
 type ClaimMetaRow = { entry_id: number; position: number; kind: string; value: string; data: string | null }
 type SightingMetaRow = HomographSighting & { entry_id: number }
 
@@ -508,8 +506,6 @@ export async function homographPage(db: D1Database, after: HomographCursor | nul
         ids: meta.ids ?? idsByEntry.get(id)?.[0] ?? null,
         layout: meta.layout,
         cover_key: meta.cover_key,
-        script: meta.script,
-        script_other: meta.script_other,
         sightingCount: meta.sightings,
         readings,
         meanings: meaningsByEntry.get(id) ?? [],

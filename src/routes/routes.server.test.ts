@@ -1,17 +1,22 @@
 import { expect, test } from 'bun:test'
+import { recordCode } from '$lib/code'
 import { openTestDb } from '$lib/server/testdb'
-import { SEARCH_WINDOW, SIGHTINGS_MAX } from '$lib/server/entries'
+import { newClaim } from '$lib/claims'
+import { createEntry, SEARCH_WINDOW, SIGHTINGS_MAX } from '$lib/server/entries'
+import { createPerson } from '$lib/server/people'
 import { actions as createActions } from './[locale]/new/+page.server'
-import { actions as detailActions, load as detailLoad } from './[locale]/entry/[id]/+page.server'
-import { actions as addSightingActions } from './[locale]/entry/[id]/sighting/new/+page.server'
+import { actions as detailActions, load as detailLoad } from './[locale]/[code=recordCode]/+page.server'
+import { actions as addSightingActions } from './[locale]/[code=recordCode]/sighting/new/+page.server'
 import { load as browseLoad } from './[locale]/+page.server'
 import { load as sourcesLoad } from './[locale]/sources/+page.server'
 import { load as categoriesLoad } from './[locale]/categories/+page.server'
 import { load as tagsLoad } from './[locale]/tags/+page.server'
 import * as tagsApi from './api/tags/+server'
-import { tagList } from '$lib/server/tags'
+import { createTag, tagList } from '$lib/server/tags'
 import { load as radicalsLoad } from './[locale]/radicals/+page.server'
 import { load as chronologyLoad } from './[locale]/chronology/+page.server'
+import { load as mapLoad } from './[locale]/map/+page.server'
+import { load as blocksLoad } from './[locale]/blocks/+page.server'
 
 const png = new Uint8Array([137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,10,0,0,0,10,8,6,0,0,0,0,0,0,0])
 
@@ -20,14 +25,14 @@ test('create, browse, view, edit and add a sighting', async () => {
   const objects = new Map<string, Uint8Array>()
   const event = (form = new FormData(), id = '1') => ({
     request: { formData: async () => form }, url: new URL('https://example.test/en'),
-    params: { locale: 'en', id }, locals: { person: null, theme: 'system' },
+    params: { locale: 'en', code: recordCode(Number(id)) }, locals: { person: null, theme: 'system' },
     platform: { env: { DB: db, MEDIA: { put: async (key: string, bytes: Uint8Array) => objects.set(key, bytes) } } },
     cookies: { set() {} }, getClientAddress: () => '127.0.0.1',
   }) as any
   const form = new FormData()
   form.set('place', 'A book')
   form.set('image', new File([png], 'page.png', { type: 'image/png' }))
-  await expect(createActions.default(event(form))).rejects.toMatchObject({ status: 303, location: '/en/entry/1' })
+  await expect(createActions.default(event(form))).rejects.toMatchObject({ status: 303, location: '/en/R+0001' })
   const browse = await browseLoad(event()) as any
   expect(browse.tiles.map((tile: { id: number }) => tile.id)).toEqual([1])
   let detail = await detailLoad(event()) as any
@@ -42,20 +47,21 @@ test('create, browse, view, edit and add a sighting', async () => {
   const seen = new FormData(); seen.set('url', 'https://example.test/source'); seen.set('original_date', '1935')
   await expect(addSightingActions.default(event(seen))).rejects.toMatchObject({ status: 303 })
   detail = await detailLoad(event()) as any
-  expect(detail.earliest).toEqual({ year: '1935', kind: 'original', sighting: detail.sightings[1].id })
+  expect(detail.earliest).toEqual({ year: '1935', kind: 'original', sighting: 2 })
   expect(detail.entry.description).toBe('Updated')
-  expect(detail.sightings).toHaveLength(2)
+  // The dated evidence is listed before the undated.
+  expect(detail.sightings.map((sighting: { id: number }) => sighting.id)).toEqual([2, 1])
 })
 
 function sightingFixture(count: number, put: (key: string, bytes: Uint8Array) => Promise<unknown>) {
   const { db, raw } = openTestDb()
-  raw.exec("INSERT INTO people(id, name, created_at) VALUES ('p', 'Person', '2026'); INSERT INTO entries(id, script, created_by, created_at, updated_at) VALUES (1, 'han', 'p', '2026', '2026')")
+  raw.exec("INSERT INTO people(id, name, created_at) VALUES ('p', 'Person', '2026'); INSERT INTO entries(id, created_by, created_at, updated_at) VALUES (1, 'p', '2026', '2026')")
   const insert = raw.prepare("INSERT INTO sightings(entry_id, first_entry, place, created_by, created_at, updated_at, hidden_at) VALUES (1, 1, 'existing', 'p', '2026', '2026', ?)")
   for (let i = 0; i < count; i++) insert.run(i === 0 ? 'hidden' : null)
   const form = new FormData()
   form.set('place', 'Book')
   form.set('image', new File([png], 'page.png', { type: 'image/png' }))
-  const event = () => ({ request: { formData: async () => form }, url: new URL('https://example.test/en'), params: { locale: 'en', id: '1' }, locals: { person: { id: 'p' } }, platform: { env: { DB: db, MEDIA: { put } } }, cookies: { set() {} }, getClientAddress: () => '127.0.0.1' }) as any
+  const event = () => ({ request: { formData: async () => form }, url: new URL('https://example.test/en'), params: { locale: 'en', code: 'R+0001' }, locals: { person: { id: 'p' } }, platform: { env: { DB: db, MEDIA: { put } } }, cookies: { set() {} }, getClientAddress: () => '127.0.0.1' }) as any
   return { raw, form, event }
 }
 
@@ -97,8 +103,8 @@ test('browse continues an empty search window and reports the final segment', as
   const { db, raw } = openTestDb()
   raw.exec("INSERT INTO people(id, name, created_at) VALUES ('p', 'Person', '2026')")
   raw.prepare(`WITH RECURSIVE seq(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM seq WHERE x < ?)
-    INSERT INTO entries(id, script, created_by, created_at, updated_at) SELECT x, 'han', 'p', '2026', '2026' FROM seq`).run(SEARCH_WINDOW + 1)
-  raw.exec("INSERT INTO entry_tags(tag, entry_id) SELECT tag, id FROM entries CROSS JOIN (SELECT 'all' AS tag UNION ALL SELECT 's:han')")
+    INSERT INTO entries(id, created_by, created_at, updated_at) SELECT x, 'p', '2026', '2026' FROM seq`).run(SEARCH_WINDOW + 1)
+  raw.exec("INSERT INTO entry_tags(tag, entry_id) SELECT 'all', id FROM entries")
   const event = (url: string) => ({ url: new URL(url), locals: { glyphStyle: 'sans' }, platform: { env: { DB: db } } }) as any
   const first = await browseLoad(event('https://example.test/en?q=missing')) as any
   expect(first).toMatchObject({ tiles: [], next: '0.2', partial: true, continued: false, total: { n: 0, floor: false } })
@@ -107,17 +113,19 @@ test('browse continues an empty search window and reports the final segment', as
   await expect(browseLoad(event('https://example.test/en?q=missing&after=0.0'))).rejects.toMatchObject({ status: 404 })
 })
 
-test('browse lists every script, and a script narrows the list to its records', async () => {
+test('browse lists script tags, narrows by them, and redirects legacy ?script= links', async () => {
   const { db, raw } = openTestDb()
   raw.exec("INSERT INTO people(id, name, created_at) VALUES ('p', 'Person', '2026')")
-  raw.exec("INSERT INTO entries(id, script, ids, created_by, created_at, updated_at) VALUES (1, 'han', '⿰木木', 'p', '2026', '2026'), (2, 'bouyei', '⿱好看', 'p', '2026', '2026')")
-  raw.exec("INSERT INTO entry_tags(tag, entry_id) SELECT 'all', id FROM entries UNION ALL SELECT 's:' || script, id FROM entries")
-  const event = (query: string) => ({ url: new URL(`https://example.test/en?${query}`), locals: { glyphStyle: 'sans' }, platform: { env: { DB: db } } }) as any
+  raw.exec("INSERT INTO entries(id, ids, created_by, created_at, updated_at) VALUES (1, '⿰木木', 'p', '2026', '2026'), (2, '⿱好看', 'p', '2026', '2026')")
+  raw.exec("INSERT INTO entry_tags(tag, entry_id) VALUES ('all', 1), ('all', 2), ('t:han', 1), ('t:布依方塊字', 2)")
+  const event = (query: string) => ({ url: new URL(`https://example.test/en${query ? `?${query}` : ''}`), locals: { glyphStyle: 'sans' }, platform: { env: { DB: db } } }) as any
   const ids = (result: any) => result.tiles.map((tile: { id: number }) => tile.id).sort()
   expect(ids(await browseLoad(event('')))).toEqual([1, 2])
-  expect(await browseLoad(event(''))).toMatchObject({ script: null })
-  expect(ids(await browseLoad(event('script=bouyei')))).toEqual([2])
-  expect(ids(await browseLoad(event('script=han')))).toEqual([1])
+  expect(ids(await browseLoad(event('tag=bouyei')))).toEqual([2])
+  expect(ids(await browseLoad(event('tag=han')))).toEqual([1])
+  await expect(browseLoad(event('script=bouyei'))).rejects.toMatchObject({ status: 301, location: '/en?tag=%E5%B8%83%E4%BE%9D%E6%96%B9%E5%A1%8A%E5%AD%97' })
+  await expect(browseLoad(event('script=bai'))).rejects.toMatchObject({ status: 301, location: '/en?tag=baiwen' })
+  await expect(browseLoad(event('script=other&filter=variant'))).rejects.toMatchObject({ status: 301, location: '/en?filter=variant' })
   await expect(browseLoad(event('script=klingon'))).rejects.toMatchObject({ status: 404 })
 })
 
@@ -138,9 +146,10 @@ test('the source gallery answers an order or a cursor it does not know with 404'
 test('browse recognizes complete IDS without applying the component term limit', async () => {
   const { db, raw } = openTestDb()
   raw.exec("INSERT INTO people(id, name, created_at) VALUES ('p', 'Person', '2026')")
-  raw.exec("INSERT INTO entries(id, script, ids, created_by, created_at, updated_at) VALUES (1, 'han', '⿰木木', 'p', '2026', '2026'), (2, 'han', '⿱木木', 'p', '2026', '2026'), (3, 'han', '⿰木⿰水⿰火⿰土⿰金石', 'p', '2026', '2026')")
+  raw.exec("INSERT INTO entries(id, ids, created_by, created_at, updated_at) VALUES (1, '⿰木木', 'p', '2026', '2026'), (2, '⿱木木', 'p', '2026', '2026'), (3, '⿰木⿰水⿰火⿰土⿰金石', 'p', '2026', '2026')")
   raw.exec("INSERT INTO claims(entry_id, position, key, kind, value) SELECT id, 0, printf('ids%05d', id), 'ids', ids FROM entries")
-  raw.exec("INSERT INTO entry_tags(tag, entry_id) SELECT tag, id FROM entries CROSS JOIN (SELECT 'all' AS tag UNION ALL SELECT 's:han')")
+  raw.exec("INSERT INTO entry_tags(tag, entry_id) SELECT 'all', id FROM entries")
+  raw.exec("INSERT INTO entry_tags(tag, entry_id) SELECT 'p:' || ids, id FROM entries")
   const event = (q: string) => ({ url: new URL(`https://example.test/en?q=${encodeURIComponent(q)}`), locals: { glyphStyle: 'sans' }, platform: { env: { DB: db } } }) as any
   expect(await browseLoad(event('⿰木木'))).toMatchObject({ searchError: null, tiles: [{ id: 1 }] })
   expect(await browseLoad(event('⿰木⿰水⿰火⿰土⿰金石'))).toMatchObject({ searchError: null, tiles: [{ id: 3 }] })
@@ -149,11 +158,40 @@ test('browse recognizes complete IDS without applying the component term limit',
 test('browse explains invalid search terms without showing unfiltered entries', async () => {
   const { db } = openTestDb()
   const event = (q: string) => ({ url: new URL(`https://example.test/en?q=${encodeURIComponent(q)}`), locals: { glyphStyle: 'sans' }, platform: { env: { DB: db } } }) as any
-  expect(await browseLoad(event('one two three four five six'))).toMatchObject({ searchError: 'tooManyTerms', tiles: [], next: null })
-  expect(await browseLoad(event('... ⿰'))).toMatchObject({ searchError: 'noSearchTerms', tiles: [], next: null })
+  expect(await browseLoad(event(Array.from({ length: 21 }, (_, i) => `t${i}`).join(' ')))).toMatchObject({ searchError: 'tooManyTerms', tiles: [], next: null })
+  expect(await browseLoad(event('... 、'))).toMatchObject({ searchError: 'noSearchTerms', tiles: [], next: null })
+  expect(await browseLoad(event('⿲'))).toMatchObject({ searchError: null, tiles: [] })
   const longQuery = 'a'.repeat(201)
   expect(await browseLoad(event(longQuery))).toMatchObject({ searchError: 'queryTooLong', query: longQuery, tiles: [], next: null })
   expect(await browseLoad(event('a'.repeat(200)))).toMatchObject({ searchError: null })
+})
+
+test('browse search field supports #tag filters and plain-text tag label/alias matches', async () => {
+  const { db } = openTestDb()
+  const who = { actor: (await createPerson(db)).id, ip: null }
+  const tagged = await createEntry(
+    db,
+    { description: 'herbal signboard', radical: null, strokes: null, claims: [newClaim('tag', 'medicine')] },
+    { place: 'Apothecary', url: null, title: null, author: null, publisher: null, report_date: null, container: null, source_kind: null, publication_kind: null, volume: null, number: null, vias: [], closeness: null, original_date: null, page: null, contexts: null, style: null, types: null, quotes: null, note: null },
+    [],
+    who,
+  )
+  const mentioned = await createEntry(
+    db,
+    { description: 'Mentions 醫藥 in prose only', radical: null, strokes: null, claims: [] },
+    { place: 'Bookshop', url: null, title: null, author: null, publisher: null, report_date: null, container: null, source_kind: null, publication_kind: null, volume: null, number: null, vias: [], closeness: null, original_date: null, page: null, contexts: null, style: null, types: null, quotes: null, note: null },
+    [],
+    who,
+  )
+  const event = (q: string) => ({ url: new URL(`https://example.test/en?q=${encodeURIComponent(q)}`), locals: { glyphStyle: 'sans' }, platform: { env: { DB: db } } }) as any
+  const idsFor = async (q: string) => ((await browseLoad(event(q))) as { tiles: { id: number }[] }).tiles.map(t => t.id)
+  // #tag filters strictly to records carrying that tag (by slug or localized label)
+  expect(await idsFor('#medicine')).toEqual([tagged])
+  expect(await idsFor('#醫藥')).toEqual([tagged])
+  expect(await idsFor('#醫藥 signboard')).toEqual([tagged])
+  expect(await idsFor('#醫藥 Bookshop')).toEqual([])
+  // Plain label finds both tagged records and prose mentions
+  expect((await idsFor('醫藥')).sort()).toEqual([tagged, mentioned].sort())
 })
 
 test('submission needs a picture or a link', async () => {
@@ -170,7 +208,7 @@ test('a source link can serve as evidence without an upload', async () => {
   const form = new FormData()
   form.set('url', 'https://example.test/source')
   const event = { request: { formData: async () => form }, url: new URL('https://example.test/en'), params: { locale: 'en' }, locals: {}, platform: { env: { DB: db, MEDIA: {} } }, cookies: { set() {} }, getClientAddress: () => '127.0.0.1' } as any
-  await expect(createActions.default(event)).rejects.toMatchObject({ status: 303, location: '/en/entry/1' })
+  await expect(createActions.default(event)).rejects.toMatchObject({ status: 303, location: '/en/R+0001' })
 })
 
 test('browse narrows by tag (including implied tags and legacy ?genre=), collection or label, and rejects malformed ones', async () => {
@@ -180,11 +218,11 @@ test('browse narrows by tag (including implied tags and legacy ?genre=), collect
   const create = { request: { formData: async () => form }, url: new URL('https://example.test/en'), params: { locale: 'en' }, locals: {}, platform: { env: { DB: db, MEDIA: {} } }, cookies: { set() {} }, getClientAddress: () => '127.0.0.1' } as any
   await expect(createActions.default(create)).rejects.toMatchObject({ status: 303 })
   const event = (query: string) => ({ url: new URL(`https://example.test/en?${query}`), locals: { glyphStyle: 'sans' }, platform: { env: { DB: db } } }) as any
-  expect(await browseLoad(event('tag=hakka'))).toMatchObject({ tag: 'hakka', tiles: [{ id: 1 }] })
-  expect(await browseLoad(event('genre=hakka'))).toMatchObject({ tag: 'hakka', tiles: [{ id: 1 }] })
-  expect(await browseLoad(event('genre=dialect'))).toMatchObject({ tag: 'dialect', tiles: [{ id: 1 }] })
-  expect(await browseLoad(event(`tag=${encodeURIComponent('越南')}`))).toMatchObject({ tag: '越南', tiles: [{ id: 1 }] })
-  expect(await browseLoad(event('tag=IRG'))).toMatchObject({ tag: 'IRG', tiles: [{ id: 1 }] })
+  expect(await browseLoad(event('tag=hakka'))).toMatchObject({ selectedTags: ['hakka'], tiles: [{ id: 1 }] })
+  expect(await browseLoad(event('genre=hakka'))).toMatchObject({ selectedTags: ['hakka'], tiles: [{ id: 1 }] })
+  expect(await browseLoad(event('genre=dialect'))).toMatchObject({ selectedTags: ['dialect'], tiles: [{ id: 1 }] })
+  expect(await browseLoad(event(`tag=${encodeURIComponent('越南')}`))).toMatchObject({ selectedTags: ['越南'], tiles: [{ id: 1 }] })
+  expect(await browseLoad(event('tag=IRG'))).toMatchObject({ selectedTags: ['IRG'], tiles: [{ id: 1 }] })
   expect(await browseLoad(event('tag=music'))).toMatchObject({ tiles: [] })
   await expect(browseLoad(event('tag=a%7Cb'))).rejects.toMatchObject({ status: 404 })
   await expect(browseLoad(event('genre=a%7Cb'))).rejects.toMatchObject({ status: 404 })
@@ -276,7 +314,7 @@ test('the tags endpoint creates, renames, moves, implies, unimplies, deletes and
   // Merging leaves the merged name as an alias that browsing still finds; an alias is given and taken off.
   expect(await answer({ action: 'merge', name: '神社用字', into: '寺院用字', rev: await rev('神社用字'), intoRev: await rev('寺院用字') })).toMatchObject({ status: 200, body: { ok: true } })
   expect(((await tagsLoad({ platform } as any)) as any).tags).toContainEqual(expect.objectContaining({ name: '寺院用字', aliases: ['神社用字'] }))
-  expect(await browseLoad({ url: new URL(`https://example.test/en?tag=${encodeURIComponent('神社用字')}`), locals: { glyphStyle: 'sans' }, platform } as any)).toMatchObject({ tag: '寺院用字' })
+  expect(await browseLoad({ url: new URL(`https://example.test/en?tag=${encodeURIComponent('神社用字')}`), locals: { glyphStyle: 'sans' }, platform } as any)).toMatchObject({ selectedTags: ['寺院用字'] })
   expect(await answer({ action: 'merge', name: '寺院用字', into: '神社用字' })).toMatchObject({ status: 400, body: { error: 'target' } })
   expect(await answer({ action: 'alias', name: '寺院用字', alias: '神社用字' })).toMatchObject({ status: 409, body: { error: 'aliased' } })
   expect(await answer({ action: 'alias', name: '寺院用字', alias: '寺用字' })).toMatchObject({ status: 200, body: { ok: true } })
@@ -297,26 +335,35 @@ test('the radicals page lists the radicals in use, browse narrows by one and the
     await expect(createActions.default(create)).rejects.toMatchObject({ status: 303 })
   }
   const platform = { env: { DB: db } }
-  expect(await radicalsLoad({ platform } as any)).toEqual({ groups: [{ strokes: 2, radicals: [{ path: '儿', radical: '儿', records: 1, branches: [] }] }, { strokes: 3, radicals: [{ path: '口', radical: '口', records: 1, branches: [] }] }, { strokes: null, radicals: [{ path: 'ㄏ', radical: 'ㄏ', records: 1, branches: [] }] }] })
+  expect(await radicalsLoad({ platform } as any)).toEqual({
+    groups: [
+      { strokes: 2, radicals: [{ path: '儿', radical: '儿', records: 1, branches: [] }] },
+      { strokes: 3, radicals: [{ path: '口', radical: '口', records: 1, branches: [] }] },
+      { strokes: null, radicals: [{ path: 'ㄏ', radical: 'ㄏ', records: 1, branches: [] }] },
+    ],
+    parts: [],
+    radicalParts: {},
+    variantsByRadical: {},
+  })
   const event = (query: string) => ({ url: new URL(`https://example.test/en?${query}`), locals: { glyphStyle: 'sans' }, platform }) as any
   expect(await browseLoad(event(`radical=${encodeURIComponent('儿兄克')}`))).toMatchObject({ radical: '儿兄克', tiles: [{ id: 1 }] })
   expect(await browseLoad(event(`radical=${encodeURIComponent('口')}`))).toMatchObject({ tiles: [{ id: 2 }] })
   expect(await browseLoad(event(`radical=${encodeURIComponent('ㄏ')}`))).toMatchObject({ tiles: [{ id: 3 }] })
   await expect(browseLoad(event(`radical=${encodeURIComponent('克')}`))).rejects.toMatchObject({ status: 404 })
-  expect(await detailLoad({ params: { id: '3', locale: 'en' }, url: new URL('https://example.test/en/entry/3'), locals: { person: null }, platform } as any)).toMatchObject({ filed: [{ path: 'ㄏ', radical: 'ㄏ' }] })
-  expect(await detailLoad({ params: { id: '1', locale: 'en' }, url: new URL('https://example.test/en/entry/1'), locals: { person: null }, platform } as any)).toMatchObject({ filed: [{ path: '儿', radical: '儿' }] })
+  expect(await detailLoad({ params: { code: 'R+0003', locale: 'en' }, url: new URL('https://example.test/en/R+0003'), locals: { person: null }, platform } as any)).toMatchObject({ filed: [{ path: 'ㄏ', radical: 'ㄏ' }] })
+  expect(await detailLoad({ params: { code: 'R+0001', locale: 'en' }, url: new URL('https://example.test/en/R+0001'), locals: { person: null }, platform } as any)).toMatchObject({ filed: [{ path: '儿', radical: '儿' }] })
 })
 
 test('a record code typed into search opens its record', async () => {
   const { db, raw } = openTestDb()
-  raw.exec("INSERT INTO people(id, name, created_at) VALUES ('p', 'Person', '2026'); INSERT INTO entries(id, script, created_by, created_at, updated_at, hidden_at, merged_into) VALUES (34, 'han', 'p', '2026', '2026', NULL, NULL), (35, 'han', 'p', '2026', '2026', 'hidden', NULL), (36, 'han', 'p', '2026', '2026', NULL, 34), (37, 'han', 'p', '2026', '2026', NULL, 35)")
+  raw.exec("INSERT INTO people(id, name, created_at) VALUES ('p', 'Person', '2026'); INSERT INTO entries(id, created_by, created_at, updated_at, hidden_at, merged_into) VALUES (34, 'p', '2026', '2026', NULL, NULL), (35, 'p', '2026', '2026', 'hidden', NULL), (36, 'p', '2026', '2026', NULL, 34), (37, 'p', '2026', '2026', NULL, 35)")
   const at = (search: string) => ({ url: new URL(`https://example.test/ja?${search}`), params: { locale: 'ja' }, locals: { person: null, glyphStyle: 'sans' }, platform: { env: { DB: db } } }) as any
   const event = (q: string) => at(`q=${encodeURIComponent(q)}`)
-  for (const q of ['R+0022', 'r+0022', '天天玄玄']) await expect(browseLoad(event(q))).rejects.toMatchObject({ status: 303, location: '/ja/entry/34' })
+  for (const q of ['R+0022', 'r+0022', '天天玄玄']) await expect(browseLoad(event(q))).rejects.toMatchObject({ status: 303, location: '/ja/R+0022' })
   // A plus sign left bare in the address arrives as a space.
-  await expect(browseLoad(at('q=R+0022'))).rejects.toMatchObject({ status: 303, location: '/ja/entry/34' })
+  await expect(browseLoad(at('q=R+0022'))).rejects.toMatchObject({ status: 303, location: '/ja/R+0022' })
   // A merged record opens the record it was merged into.
-  await expect(browseLoad(event('R+0024'))).rejects.toMatchObject({ status: 303, location: '/ja/entry/34' })
+  await expect(browseLoad(event('R+0024'))).rejects.toMatchObject({ status: 303, location: '/ja/R+0022' })
   // A code of a hidden record, of one merged into a hidden record, or of none, is searched as text.
   for (const q of ['R+0023', '天天玄黃', 'R+0025', 'R+0999']) expect(await browseLoad(event(q))).toMatchObject({ tiles: [] })
   // A later page of results is never left for a record.
@@ -355,4 +402,171 @@ test('the chronology starts at the first decade, and answers a start that is no 
   expect(await chronologyLoad(event('?at=1935.4'))).toMatchObject({ entries: [] })
   expect(await chronologyLoad(event('?before=1935.4'))).toMatchObject({ entries: [], earlier: null, later: null })
   for (const query of ['?from=1935', '?from=x', '?from=05', '?at=1935', '?at=1935.0', '?before=x']) await expect(chronologyLoad(event(query))).rejects.toMatchObject({ status: 404 })
+})
+
+test('browse excludes tags (including implied tags), filters by year range, and restores remembered preferences', async () => {
+  const { db } = openTestDb()
+  const make = async (place: string, date: string, tag?: string) => {
+    const form = new FormData()
+    form.set('place', place); form.set('url', `https://example.test/${encodeURIComponent(place)}`); form.set('report_date', date)
+    if (tag) form.append('tag', tag)
+    const create = { request: { formData: async () => form }, url: new URL('https://example.test/en'), params: { locale: 'en' }, locals: {}, platform: { env: { DB: db, MEDIA: {} } }, cookies: { set() {} }, getClientAddress: () => '127.0.0.1' } as any
+    await expect(createActions.default(create)).rejects.toMatchObject({ status: 303 })
+  }
+  await make('Ming book', '1610年', '俗字')
+  await make('Modern coined', '2024年', '擬造字')
+  await make('Qing book', '1850年')
+
+  const event = (query: string, cookie?: string) => ({
+    url: new URL(`https://example.test/en${query ? `?${query}` : ''}`),
+    locals: { glyphStyle: 'sans' },
+    cookies: { get: (name: string) => name === 'ug.browse' ? cookie : undefined },
+    platform: { env: { DB: db } },
+  }) as any
+
+  // Excluding a tag hides matching records and leaves others intact.
+  const withoutCoined = await browseLoad(event('not=擬造字')) as any
+  expect(withoutCoined.excludeTags).toEqual(['擬造字'])
+  expect(withoutCoined.tiles.map((t: any) => t.id).sort()).toEqual([1, 3])
+  expect(withoutCoined.total).toMatchObject({ n: 2, floor: false })
+
+  // Year range narrows to inclusive bounds, and rejects invalid/inverted bounds.
+  expect(((await browseLoad(event('from=1600&to=1900'))) as any).tiles.map((t: any) => t.id).sort()).toEqual([1, 3])
+  expect(((await browseLoad(event('from=1900'))) as any).tiles.map((t: any) => t.id)).toEqual([2])
+  expect(((await browseLoad(event('to=1700'))) as any).tiles.map((t: any) => t.id)).toEqual([1])
+  for (const bad of ['from=abc', 'to=10000', 'from=1950&to=1900']) await expect(browseLoad(event(bad))).rejects.toMatchObject({ status: 404 })
+
+  // Remembered cookie preference redirects bare browse root, but does not override an explicit filter URL.
+  const saved = await Promise.resolve(browseLoad(event('', 'not=%E6%93%AC%E9%80%A0%E5%AD%97&to=1949'))).catch((thrown: any) => thrown)
+  expect(saved).toMatchObject({ status: 302, location: '/en?not=%E6%93%AC%E9%80%A0%E5%AD%97&to=1949' })
+  const explicit = await browseLoad(event('tag=擬造字', 'not=%E6%93%AC%E9%80%A0%E5%AD%97')) as any
+  expect(explicit.tiles.map((t: any) => t.id)).toEqual([2])
+})
+
+test('browse intersects multiple ?tag= and ?contains= filters, redirects script-only tags, and rejects >10 facets', async () => {
+  const { db, raw } = openTestDb()
+  raw.exec("INSERT INTO people(id, name, created_at) VALUES('p1', 'collector', '2026-11-28')")
+  const who = { actor: 'p1', ip: null }
+  const seen = (place: string) => ({ place, url: `https://example.test/${encodeURIComponent(place)}`, title: null, author: null, publisher: null, report_date: null, container: null, source_kind: null, publication_kind: null, volume: null, number: null, vias: [], closeness: null, original_date: null, page: null, contexts: null, style: null, types: null, quotes: null, note: null })
+  await createTag(db, await tagList(db), { name: 'latin', type: 'script' }, who)
+
+  await createEntry(db, { description: null, radical: null, strokes: null, claims: [newClaim('tag', '俗字'), newClaim('tag', '臺灣')] }, seen('Both tags'), [], who)
+  await createEntry(db, { description: null, radical: null, strokes: null, claims: [newClaim('tag', '俗字')] }, seen('Only folk'), [], who)
+  await createEntry(db, {
+    description: null, radical: null, strokes: null,
+    claims: [
+      newClaim('ids', '⿰木A'),
+      newClaim('tag', '臺灣'),
+      newClaim('composition', '⿰木A', { parts: ['木', 'A'], roles: ['semantic', 'phonetic'], scripts: ['', 'latin'], formation: null }),
+    ],
+  }, seen('Hybrid Taiwan'), [], who)
+
+  const event = (query: string) => ({
+    url: new URL(`https://example.test/en${query ? `?${query}` : ''}`),
+    locals: { glyphStyle: 'sans' },
+    cookies: { get: () => undefined },
+    platform: { env: { DB: db } },
+  }) as any
+
+  // Multi-tag intersection narrows to records holding every requested tag.
+  const both = await browseLoad(event('tag=俗字&tag=臺灣')) as any
+  expect(both.selectedTags).toEqual(['俗字', '臺灣'])
+  expect(both.tiles.map((t: any) => t.id)).toEqual([1])
+  expect(both.total).toMatchObject({ n: 1, floor: false })
+
+  // Combining ?tag= and ?contains= (or native GET ?tag=cs:<script>) intersects primary tags with embedded component sub-scripts.
+  const hybridTw = await browseLoad(event('tag=臺灣&contains=latin')) as any
+  expect(hybridTw.selectedTags).toEqual(['臺灣'])
+  expect(hybridTw.contains).toEqual(['latin'])
+  expect(hybridTw.tiles.map((t: any) => t.id)).toEqual([3])
+  const nativeContains = await browseLoad(event('tag=臺灣&tag=cs:latin&tag=')) as any
+  expect(nativeContains.selectedTags).toEqual(['臺灣'])
+  expect(nativeContains.contains).toEqual(['latin'])
+  expect(nativeContains.tiles.map((t: any) => t.id)).toEqual([3])
+
+  // A script-only tag alongside another tag redirects cleanly to ?contains=<script>&tag=<other>.
+  const moved = await Promise.resolve(browseLoad(event('tag=臺灣&tag=latin'))).catch((thrown: any) => thrown)
+  expect(moved).toMatchObject({ status: 302, location: '/en?contains=latin&tag=%E8%87%BA%E7%81%A3' })
+
+  // More than 5 combined facets returns 404.
+  const tooMany = Array.from({ length: 6 }, (_, i) => `tag=t${i}`).join('&')
+  await expect(browseLoad(event(tooMany))).rejects.toMatchObject({ status: 404 })
+})
+
+test('a record without IDS stores and serves a validated hand-drawn glyph on browse tiles', async () => {
+  const { db } = openTestDb()
+  const path = 'M150 200L850 200M500 200Q500 500 500 850'
+  const form = new FormData()
+  form.set('place', 'Cursive scroll')
+  form.set('url', 'https://example.test/scroll')
+  form.set('glyph', path)
+  const create = { request: { formData: async () => form }, url: new URL('https://example.test/en'), params: { locale: 'en' }, locals: {}, platform: { env: { DB: db, MEDIA: {} } }, cookies: { set() {} }, getClientAddress: () => '127.0.0.1' } as any
+  await expect(createActions.default(create)).rejects.toMatchObject({ status: 303 })
+
+  const listed = await browseLoad({ url: new URL('https://example.test/en'), locals: { glyphStyle: 'sans' }, platform: { env: { DB: db } } } as any) as any
+  expect(listed.tiles[0]).toMatchObject({ id: 1, ids: null, glyph: path })
+})
+
+test('located sightings appear on /map while unlocated records stay off', async () => {
+  const { db } = openTestDb()
+  const submit = (fields: Record<string, string>) => {
+    const form = new FormData()
+    for (const [k, v] of Object.entries(fields)) form.set(k, v)
+    return createActions.default({
+      request: { formData: async () => form }, url: new URL('https://example.test/en'),
+      params: { locale: 'en' }, locals: {}, platform: { env: { DB: db, MEDIA: {} } },
+      cookies: { set() {} }, getClientAddress: () => '127.0.0.1',
+    } as any)
+  }
+  await expect(submit({ place: 'Shop sign', url: 'https://example.test/shantou', location: '汕頭', lat: '23.3541', lng: '116.682' })).rejects.toMatchObject({ status: 303 })
+  await expect(submit({ place: 'Unlocated book', url: 'https://example.test/book' })).rejects.toMatchObject({ status: 303 })
+
+  const mapped = await mapLoad({ url: new URL('https://example.test/en/map'), locals: { glyphStyle: 'sans' }, platform: { env: { DB: db } } } as any) as any
+  expect(mapped.located).toBe(1)
+  expect(mapped.unlocated).toBe(1)
+  expect(mapped.items).toHaveLength(1)
+  expect(mapped.items[0]).toMatchObject({ location: '汕頭', lat: 23.3541, lng: 116.682, tile: { id: 1 } })
+})
+
+test('/blocks lists per-status Unicode block slices and browse narrows by ?block=', async () => {
+  const { db } = openTestDb()
+  const submit = (related: string) => {
+    const form = new FormData()
+    form.set('place', 'Book')
+    form.set('url', 'https://example.test/book')
+    form.set('related_characters_present', '1')
+    form.set('related_character', related)
+    form.set('related_relationship', 'homograph')
+    form.set('related_difference', '')
+    form.set('related_evidence', '')
+    return createActions.default({
+      request: { formData: async () => form }, url: new URL('https://example.test/en'),
+      params: { locale: 'en' }, locals: {}, platform: { env: { DB: db, MEDIA: {} } },
+      cookies: { set() {} }, getClientAddress: () => '127.0.0.1',
+    } as any)
+  }
+  await expect(submit('一')).rejects.toMatchObject({ status: 303 })
+  await expect(submit('𠀀')).rejects.toMatchObject({ status: 303 })
+  await expect(submit('𠀁')).rejects.toMatchObject({ status: 303 })
+
+  const appendix = await blocksLoad({ url: new URL('https://example.test/en/blocks'), platform: { env: { DB: db } } } as any) as any
+  expect(appendix.sections).toEqual([
+    {
+      status: 'homograph',
+      total: 3,
+      slices: [
+        { block: 'ext-b', n: 2 },
+        { block: 'uro', n: 1 },
+      ],
+    },
+  ])
+
+  const load = (query: string) => browseLoad({ url: new URL(`https://example.test/en${query}`), locals: { glyphStyle: 'sans' }, platform: { env: { DB: db } } } as any) as Promise<any>
+  const extB = await load('?filter=homograph&block=ext-b')
+  expect(extB.block).toBe('ext-b')
+  expect(extB.tiles.map((t: { id: number }) => t.id).sort()).toEqual([2, 3])
+
+  await expect(load('?block=uro')).rejects.toMatchObject({ status: 404 })
+  await expect(load('?filter=image&block=uro')).rejects.toMatchObject({ status: 404 })
+  await expect(load('?filter=homograph&block=bogus')).rejects.toMatchObject({ status: 404 })
 })
