@@ -247,6 +247,8 @@
   "publicationKind.book": "Sách",
   "publicationKind.journal": "Tạp chí",
   "publicationKind.newspaper": "Báo",
+  "publicationKind.audiovisual": "Ấn phẩm nghe nhìn",
+  "publicationKind.electronic": "Xuất bản phẩm điện tử",
   "publicationKind.website": "Trang web",
   "publicationKind.other": "Khác",
   "publicationKind.unspecified": "Chưa xác định",

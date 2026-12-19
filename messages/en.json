@@ -247,6 +247,8 @@
   "publicationKind.book": "Book",
   "publicationKind.journal": "Journal",
   "publicationKind.newspaper": "Newspaper",
+  "publicationKind.audiovisual": "Audiovisual",
+  "publicationKind.electronic": "Electronic publication",
   "publicationKind.website": "Website",
   "publicationKind.other": "Other",
   "publicationKind.unspecified": "Unspecified",
