@@ -2794,6 +2794,14 @@ describe('publication details', () => {
     expect(readSightingFields(form).publication_kind).toBeNull()
   })
 
+  test('saves an audiovisual or electronic publication as its kind', async () => {
+    for (const kind of ['audiovisual', 'electronic'] as const) {
+      const id = await createEntry(db, fields(), seen({ title: `Disc ${kind}`, publication_kind: kind }), [], who)
+      const source = (await getEntry(db, id))!.sightings[0].source_id
+      expect(await db.prepare('SELECT publication_kind FROM sources WHERE id = ?').bind(source).first()).toEqual({ publication_kind: kind })
+    }
+  })
+
   test('keeps the details in the source and in past versions', async () => {
     const id = await createEntry(db, fields(), seen({ title: 'Article', publisher: 'Journal Press', publication_kind: 'journal', volume: '12', number: '3' }), [], who)
     const sighting = (await getEntry(db, id))!.sightings[0]

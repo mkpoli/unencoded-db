@@ -25,7 +25,7 @@ export type SourceKind = (typeof SOURCE_KINDS)[number]
 export const sourceKind = (raw: string | null | undefined): SourceKind | null => SOURCE_KINDS.find(kind => kind === raw) ?? null
 
 // The kind of publication a citation names. A publisher is filed under the kinds of the sources that cite it.
-export const PUBLICATION_KINDS = ['book', 'journal', 'newspaper', 'website', 'other'] as const
+export const PUBLICATION_KINDS = ['book', 'journal', 'newspaper', 'audiovisual', 'electronic', 'website', 'other'] as const
 export type PublicationKind = (typeof PUBLICATION_KINDS)[number]
 export const publicationKind = (raw: string | null | undefined): PublicationKind | null => PUBLICATION_KINDS.find(kind => kind === raw) ?? null
 

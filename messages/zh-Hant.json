@@ -247,6 +247,8 @@
   "publicationKind.book": "圖書",
   "publicationKind.journal": "期刊",
   "publicationKind.newspaper": "報紙",
+  "publicationKind.audiovisual": "音像製品",
+  "publicationKind.electronic": "電子出版物",
   "publicationKind.website": "網站",
   "publicationKind.other": "其他",
   "publicationKind.unspecified": "未設定",

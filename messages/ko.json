@@ -247,6 +247,8 @@
   "publicationKind.book": "도서",
   "publicationKind.journal": "잡지",
   "publicationKind.newspaper": "신문",
+  "publicationKind.audiovisual": "시청각 자료",
+  "publicationKind.electronic": "전자 출판물",
   "publicationKind.website": "웹사이트",
   "publicationKind.other": "기타",
   "publicationKind.unspecified": "미설정",

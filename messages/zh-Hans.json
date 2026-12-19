@@ -247,6 +247,8 @@
   "publicationKind.book": "图书",
   "publicationKind.journal": "期刊",
   "publicationKind.newspaper": "报纸",
+  "publicationKind.audiovisual": "音像制品",
+  "publicationKind.electronic": "电子出版物",
   "publicationKind.website": "网站",
   "publicationKind.other": "其他",
   "publicationKind.unspecified": "未设置",

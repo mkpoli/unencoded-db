@@ -1490,7 +1490,7 @@ const CITATION = {
   report_date: { type: 'string', description: 'Publication date as written in the source, e.g. 明萬曆34年, 1936, 168 BCE or 2026-11-14. A year with a minus sign counts as BCE: -168 is 168 BCE.' },
   container: { type: 'string', description: 'What the source appeared in: the journal and issue of an article, the site of a page, the group or channel of a chat message.' },
   source_kind: { type: 'string', enum: SOURCE_KINDS, description: 'personal for a personal communication: a letter, a private message, a conversation. Omit for anything published or sent to a group.' },
-  publication_kind: { type: 'string', enum: PUBLICATION_KINDS, description: 'Kind of publication: book, journal, newspaper, website, or other.' },
+  publication_kind: { type: 'string', enum: PUBLICATION_KINDS, description: 'Kind of publication: book, journal, newspaper, audiovisual (tape, VCD, DVD), electronic (CD-ROM, game disc), website, or other.' },
   volume: { type: 'string', description: 'Periodical volume.' },
   number: { type: 'string', description: 'Periodical issue number.' },
 }
