@@ -30,7 +30,7 @@ import { assimilationEquivalents } from 'han-compose/assimilation-forms'
 import { groupMates } from '$lib/similar'
 import { abstractPart, abstractStructureRows, assimilationStructures, isOperator, partRowsOf, partsOf, structurePattern } from '$lib/structure'
 import { codedRecord, recordCode } from '$lib/code'
-import type { RelationKind } from '$lib/related'
+import { encodedCharacter as isSingleEncoded, type RelationKind } from '$lib/related'
 import { PART_RUN_MAX, PART_SPELLINGS_MAX } from '$lib/ids-variants'
 import { BOXES_MAX, MEDIA_MAX } from '$lib/limits'
 import { cleanSourceUrl } from '$lib/source-url'
@@ -3451,6 +3451,29 @@ export async function encodedAs(db: D1Database, char: string, limit = 6) {
 
 // Records already described by exactly this sequence, offered while someone is adding one.
 export const sameIds = (db: D1Database, ids: string, limit = 6) => claimedBy(db, 'ids', ids, limit)
+
+export type Bearing = { encoded?: string; relations?: { character: string; relationship: string }[] }
+
+// What a few records say of Unicode: the character a record is encoded as, and the encoded characters it
+// is related to, by relationship. One read of their claims by record.
+export async function bearings(db: D1Database, ids: number[]): Promise<Map<number, Bearing>> {
+  const found = new Map<number, Bearing>()
+  if (!ids.length) return found
+  const { results } = await db.prepare(`SELECT entry_id, kind, value, data FROM claims WHERE entry_id IN (${ids.map(() => '?').join(',')}) AND kind IN ('encoding', 'relation') ORDER BY entry_id, position`)
+    .bind(...ids).all<{ entry_id: number; kind: string; value: string; data: string | null }>()
+  for (const row of results) {
+    const data = (() => { try { return JSON.parse(row.data ?? 'null') } catch { return null } })()
+    const bearing = found.get(row.entry_id) ?? {}
+    if (row.kind === 'encoding' && data?.charset === 'unicode' && !bearing.encoded) {
+      const char = encodedCharacter(row.value)
+      if (char) bearing.encoded = char
+    } else if (row.kind === 'relation' && typeof data?.relationship === 'string' && isSingleEncoded(row.value)) {
+      (bearing.relations ??= []).push({ character: row.value.normalize('NFC'), relationship: data.relationship })
+    }
+    found.set(row.entry_id, bearing)
+  }
+  return found
+}
 
 export type Revision = { id: number; entry_id: number; sighting_id: number | null; kind: string; rev: number; snapshot: string; summary: string | null; at: string; redacted_at: string | null; by_id: string; by_name: string; by_agent: string | null; by_model: string | null; cover_key?: string | null; ids?: string | null; sighting_rev?: number | null }
 
