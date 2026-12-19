@@ -4,15 +4,30 @@ export const SITE_ORIGIN = 'https://rare.glyphatlas.org'
 export const PUBLIC_SECTIONS = ['', '/about', '/data', '/mcp', '/fonts', '/radicals', '/tags', '/chronology', '/sources', '/sources/graph'] as const
 
 const LIST_PARAMS: Record<string, readonly string[]> = {
-  '': ['q', 'also', 'script', 'filter', 'genre', 'collection', 'tag', 'creator', 'radical', 'decade', 'in', 'out', 'sort', 'seed', 'after', 'page', 'per'],
+  '': ['q', 'also', 'script', 'filter', 'block', 'genre', 'collection', 'contains', 'tag', 'creator', 'radical', 'decade', 'in', 'out', 'sort', 'seed', 'after', 'page', 'per'],
   '/chronology': ['at', 'before', 'from'],
   '/sources': ['q', 'publisher', 'sort', 'after'],
   '/sources/graph': ['source', 'citing', 'cited'],
 }
 
 const PART_LIST_PARAMS = ['func', 'unlabeled', 'after'] as const
+const TAG_LIST_PARAMS = ['after', 'mode'] as const
 const COPY_LIST_PARAMS = ['after'] as const
 const COPY_PATH = /^\/sources\/copy\/[a-z0-9][a-z0-9-]*$/
+
+function isTagPath(path: string): boolean {
+  if (!path.startsWith('/tag/')) return false
+  const raw = path.slice('/tag/'.length)
+  if (!raw || raw.includes('/')) return false
+  let decoded: string
+  try {
+    decoded = decodeURIComponent(raw)
+  } catch {
+    return false
+  }
+  const chars = [...decoded]
+  return chars.length >= 1 && chars.length <= 40 && !/[\p{Cc}\s,|]/u.test(decoded)
+}
 
 // Lightweight guard mirroring `validPartKey` without pulling `ids-input` tables into `Seo.svelte`.
 // Non-canonical parts 301-redirect in `part/[part]/+page.server.ts` before `<Seo>` renders.
@@ -34,6 +49,7 @@ function isPartPath(path: string): boolean {
 function listParamsFor(path: string): readonly string[] | undefined {
   if (path in LIST_PARAMS) return LIST_PARAMS[path]
   if (path.startsWith('/part/')) return PART_LIST_PARAMS
+  if (path.startsWith('/tag/')) return TAG_LIST_PARAMS
   if (path.startsWith('/sources/copy/')) return COPY_LIST_PARAMS
   return undefined
 }
@@ -43,7 +59,8 @@ export function isPublicPage(path: string): boolean {
     PUBLIC_SECTIONS.some(section => section === path) ||
     /^\/source\/[1-9]\d*$/.test(path) ||
     COPY_PATH.test(path) ||
-    isPartPath(path)
+    isPartPath(path) ||
+    isTagPath(path)
   ) return true
   const segment = path.startsWith('/') ? path.slice(1) : ''
   if (!segment || segment.includes('/')) return false

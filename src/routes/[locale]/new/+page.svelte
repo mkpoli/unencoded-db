@@ -9,20 +9,21 @@
   import RelationFields from '$lib/components/RelationFields.svelte'
   import { createSenseDraft } from '$lib/sense-draft.svelte'
   import TagFields from '$lib/components/TagFields.svelte'
-  import { DEFAULT_SCRIPT_TAG } from '$lib/tags'
+  import { DEFAULT_SCRIPT_TAG, localized } from '$lib/tags'
   import SubmitBar from '$lib/components/SubmitBar.svelte'
   import { compositionOf, newClaim, primaryLayoutOf, valuesOf } from '$lib/claims'
   import { ADD_SIGHTINGS_MAX, MEDIA_MAX } from '$lib/limits'
   import { overweight } from '$lib/weigh'
   import { SIGHTING_START } from '$lib/scripts'
   import { loadSeedPictures } from '$lib/seed-pictures'
-  import { href, media, t } from '$lib/t'
+  import { href, locale, media, t } from '$lib/t'
   import type { Fill } from '$lib/encoded'
   import type { SightingFields as SightingValues } from '$lib/server/entries'
   import { onMount, tick, untrack } from 'svelte'
   let { form, data } = $props()
   let filled = $state<Fill | null>(null)
   const values = $derived(form?.values)
+  const scriptOptions = $derived(localized(data.tags, locale()).filter(tag => tag.type === 'script' && tag.name !== 'han').map(tag => ({ name: tag.name, label: tag.label })))
 
   // The sightings of the form, the first of which stays. A rejected form brings back what was typed in
   // each; pictures are chosen again.
@@ -261,7 +262,7 @@
     <section class="panel character">
       <CharacterFields values={descriptions} {layout} glyph={values?.glyph ?? null} bind:primary seed={data.seed ? { id: data.seed.id, entry: data.seed.entry } : null} onfill={facts => filled = facts}>
         <div class="sheet">
-          <CompositionField ids={primary} value={composition} />
+          <CompositionField ids={primary} value={composition} scripts={scriptOptions} />
           <IdentityFields {claims} radical={values?.radical} strokes={values?.strokes} fill={filled} ids={primary} />
         </div>
       </CharacterFields>
@@ -296,7 +297,7 @@
       <div class="titled"><label class="section-title" for="description">{t('field.notes')}</label><span class="subtitle" id="description-note">{t('field.description')}</span></div>
       <textarea class="input" id="description" name="description" rows="3" aria-describedby="description-note">{values?.description ?? ''}</textarea>
     </section>
-    <SubmitBar {busy} label={t('nav.add')} cancel={href()} sticky />
+    <SubmitBar {busy} label={t('nav.add')} cancel={href()} initialDirty={Boolean(form?.error)} sticky />
   </form>
 </div>
 <style>

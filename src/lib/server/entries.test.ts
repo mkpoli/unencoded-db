@@ -15,11 +15,13 @@ import { documentsOf, newClaim, readClaims, type Claim } from '$lib/claims'
 import { ORDER, type Order } from '$lib/order'
 import { standing } from '$lib/radicals'
 import { decadeOf } from '$lib/dates'
+import { WS2024_ACTIVE } from '$lib/ext-k'
 import { recordCode } from '$lib/code'
 import { readDates, sightingDates } from './date-readings'
 import { type Via, evidenceOrder, addSighting, moveSighting, getSighting, claimedBy, counts, countsStatement, creatorCounts, creatorCountsStatement, createEntry, cursorOf, pageCount, pageCursor, pageOf, PAGES_MAX, PAGED_MAX, entryScriptTags, entryScriptTagsStatement, facetTag, editEntry, editSighting, encodedAs, encodedAsStatement, entryFieldsOf, exportPage, getEntry, history, list, listStatement, mediaVisible, mergeEntry, mergedInto, readBoxes, redactRevision, readEntryFields, readSightingFields, refresh, restoreSighting, revertEntry, SEARCH_WINDOW, searchTotal, TOTAL_READ, totalStatement, wordSize, searchProblem, alsoSearchIds, alsoSearchParts, PART_ALSO_MAX, searchParts, ALSO_MAX, earliestSighting, CHRONICLE_PAGE, chronicleBackStatement, chroniclePlace, chronicleStatement, chronology, decadeCountsStatement, parseSourceCursor, radicalCounts, radicalCountsStatement, shuffleRanges, sourceList, sourcePage, SOURCES_PAGE, setHidden, SightingLimitError, terms, unmergeEntry, searchFound, foundStatement, allUnicodeBlockCounts, allUnicodeBlockCountsStatement, unicodeBlockCounts, unicodeBlockCountsStatement, type EntryFields, type SightingFields, type StoredImage } from './entries'
 import { PAGE, PAGE_SIZES, pageSizeOf } from '$lib/order'
 import { joinAtlas, createPerson, personOf, startSession } from './people'
+import { addComment, setCommentHidden } from './comments'
 import { openTestDb } from './testdb'
 
 const fields = (over: Partial<EntryFields> = {}): EntryFields => ({ description: null, radical: null, strokes: null, claims: [], ...over })
@@ -332,8 +334,10 @@ describe('search', () => {
     await editEntry(db, inside, 1, described('⿱艹木'), who, null)
     expect((await list(db, { query: '⿰木木' }))!.tiles.map(tile => tile.id)).toEqual([exact])
     const variant = await createEntry(db, described('⿰𠀀󠄀木'), seen(), [], who)
-    await createEntry(db, described('⿰𠀀木'), seen(), [], who)
-    expect((await list(db, { query: '⿰𠀀󠄀木' }))!.tiles.map(tile => tile.id)).toEqual([variant])
+    const plain = await createEntry(db, described('⿰𠀀木'), seen(), [], who)
+    const otherVariant = await createEntry(db, described('⿰𠀀󠄁木'), seen(), [], who)
+    expect((await list(db, { query: '⿰𠀀󠄀木', order: 'old' }))!.tiles.map(tile => tile.id)).toEqual([variant, plain, otherVariant])
+    expect((await list(db, { query: '⿰𠀀木', order: 'old' }))!.tiles.map(tile => tile.id)).toEqual([variant, plain, otherVariant])
   })
 
   test('other spellings are searched with the description, and bad or excess ones are dropped', async () => {
@@ -386,6 +390,45 @@ describe('search', () => {
     expect((await list(db, { query: '亻 艹' }))!.tiles).toEqual([])
   })
 
+  test('smart abstract-structure search matches wider↔stricter across whole, nested, open-slot, overlay, alternate, and part queries', async () => {
+    const bamboo = await createEntry(db, described('⿱𥫗允'), seen(), [], who)
+    const nested = await createEntry(db, described('⿰氵⿱𥫗允'), seen(), [], who)
+    const waterGrass = await createEntry(db, described('⿰氵⿱艹\uFE00木'), seen(), [], who)
+    const bmpTail = await createEntry(db, described('⿰𠦝一'), seen(), [], who)
+    const fullBamboo = await createEntry(db, described('⿱竹⿰竹竹'), seen(), [], who)
+    const overlay = await createEntry(db, described('⿻戸木'), seen(), [], who)
+    const altVariant = await createEntry(db, described('⿱艹\uFE00⿰日寺'), seen(), [], who)
+    const roofPerson = await createEntry(db, described('⿱𠆢土'), seen(), [], who)
+    // Whole and nested abstract structures (wider → stricter)
+    expect((await list(db, { query: '⿱竹允', order: 'old' }))!.tiles.map(tile => tile.id)).toEqual([bamboo, nested])
+    expect((await list(db, { query: 'UD竹允', order: 'old' }))!.tiles.map(tile => tile.id)).toEqual([bamboo, nested])
+    expect((await list(db, { query: '⿰水⿱艸木' }))!.tiles.map(tile => tile.id)).toEqual([waterGrass])
+    // Partial / open-slot structures (wider → stricter and stricter → wider)
+    expect((await list(db, { query: '⿱竹？', order: 'old' }))!.tiles.map(tile => tile.id)).toEqual([bamboo, nested, fullBamboo])
+    expect((await list(db, { query: '⿱𥫗？', order: 'old' }))!.tiles.map(tile => tile.id)).toEqual([bamboo, nested, fullBamboo])
+    expect((await list(db, { query: '⿰水⿱？木' }))!.tiles.map(tile => tile.id)).toEqual([waterGrass])
+    // BMP-tail, overlay commutativity, and alternate spellings
+    expect((await list(db, { query: '⿰龺一' }))!.tiles.map(tile => tile.id)).toEqual([bmpTail])
+    expect((await list(db, { query: '⿻木戶' }))!.tiles.map(tile => tile.id)).toEqual([overlay])
+    expect((await list(db, { query: '⿱艹時', also: ['⿱艹⿰日寺'] }))!.tiles.map(tile => tile.id)).toEqual([altVariant])
+    // Single-part and multi-part searches (wider ↔ stricter ↔ sibling)
+    expect((await list(db, { query: '竹', order: 'old' }))!.tiles.map(tile => tile.id)).toEqual([bamboo, nested, fullBamboo])
+    expect((await list(db, { query: '𥫗', order: 'old' }))!.tiles.map(tile => tile.id)).toEqual([bamboo, nested, fullBamboo])
+    expect((await list(db, { query: '水 木' }))!.tiles.map(tile => tile.id)).toEqual([waterGrass])
+    expect((await list(db, { query: '亻' }))!.tiles.map(tile => tile.id)).toEqual([roofPerson])
+    expect((await searchTotal(db, { query: '⿱竹允' }))?.n).toBe(2)
+  })
+
+  test('abstract-structure search does not double-count exact matches against the searchTotal cap', async () => {
+    const n = 900
+    raw.prepare(`WITH RECURSIVE seq(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM seq WHERE x < ?)
+      INSERT INTO entries(id, ids, created_by, created_at, updated_at) SELECT x, '⿰木木', ?, '2026', '2026' FROM seq`).run(n, who.actor)
+    raw.exec("INSERT INTO entry_tags(tag, entry_id) SELECT 'all', id FROM entries")
+    raw.exec("INSERT INTO entry_tags(tag, entry_id) SELECT 'p:⿰木木', id FROM entries")
+    raw.prepare("INSERT OR REPLACE INTO tag_counts(tag, n) VALUES ('all', ?)").run(n)
+    expect(await searchTotal(db, { query: '⿰木木' })).toEqual({ n, floor: false, pool: n })
+  })
+
   test('rare and absent terms scan bounded candidate ranges and continue without skipping', async () => {
     const n = SEARCH_WINDOW * 3 + 20
     raw.prepare(`WITH RECURSIVE seq(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM seq WHERE x < ?)
@@ -393,6 +436,7 @@ describe('search', () => {
     raw.exec("INSERT INTO entry_tags(tag, entry_id) SELECT 'all', id FROM entries")
     raw.exec("INSERT INTO entry_tags(tag, entry_id) SELECT 'w:rare', id FROM entries WHERE id IN (2, 100, 300, 520, 700)")
     raw.exec("INSERT INTO entry_tags(tag, entry_id) SELECT 'w:other', id FROM entries WHERE id IN (2, 300, 700)")
+    raw.exec("INSERT INTO entry_fts(rowid, description, claims, sources, mentions, comments) SELECT id, CASE WHEN id IN (2, 300, 700) THEN 'rare other' WHEN id IN (100, 520) THEN 'rare' ELSE '' END, '', '', '', '' FROM entries")
 
     for (const query of ['absent', 'rare', 'rare other']) {
       let after: string | null = null
@@ -427,8 +471,9 @@ describe('search', () => {
   })
 
   test('rejects excess distinct terms and queries without searchable terms', async () => {
-    await createEntry(db, fields({ description: 'one two three four five' }), seen(), [], who)
-    expect(await list(db, { query: 'one two three four five six' })).toBeNull()
+    await createEntry(db, fields({ description: 'one two three four five six' }), seen(), [], who)
+    expect((await list(db, { query: 'one two three four five six' }))!.tiles).toHaveLength(1)
+    expect(await list(db, { query: Array.from({ length: 21 }, (_, i) => `w${i}`).join(' ') })).toBeNull()
     expect(await list(db, { query: '... 、' })).toBeNull()
     expect(await list(db, { query: 'a'.repeat(201) })).toBeNull()
     expect((await list(db, { query: 'one one two three four five' }))!.tiles).toHaveLength(1)
@@ -1292,7 +1337,7 @@ describe('query cost', () => {
     const statement = listStatement(db, shape) as unknown as { sql: string; values: unknown[] }
     const details = plan(statement.sql, statement.values)
     expect(details.join('\n')).not.toMatch(/TEMP B-TREE/)
-    for (const detail of details) expect(detail).not.toMatch(/^SCAN (?!.*USING)/)
+    for (const detail of details) expect(detail).not.toMatch(/^SCAN (?!.*(?:USING|VIRTUAL TABLE INDEX \d+:=?M))/)
     if (shape.order === 'random') return expect(details[0]).toMatch(/^SEARCH t USING COVERING INDEX entry_tags_by_shuffle \(tag=\? AND <expr>>\? AND <expr><\?\)$/)
     // A list by count reads the count index from the cursor on; any other reads the key in order.
     // A list by year reads the dated rows of the year index; going down, "has a year" bounds it below.
@@ -2407,7 +2452,7 @@ test('parts typed with no structure find the records that spell them another way
   expect(searchParts('艹時')).toEqual(['艹', '時'])
   expect(searchParts('⿱艹時')).toBeNull()
   expect(searchParts('⿱ 艹')).toBeNull()
-  expect([searchProblem(''), searchProblem('⿲'), searchProblem('、'), searchProblem('一 二 三 四 五 六'), searchProblem('⿰一⿱二⿰三⿱四？ ⿰五⿱六⿰七⿱八？ ⿰九？')]).toEqual([null, null, 'noSearchTerms', 'tooManyTerms', 'tooManyTerms'])
+  expect([searchProblem(''), searchProblem('⿲'), searchProblem('、'), searchProblem('一 二 三 四 五 六'), searchProblem(Array.from({ length: 21 }, (_, i) => `t${i}`).join(' ')), searchProblem('⿰一⿱二⿰三⿱四？ ⿰五⿱六⿰七⿱八？ ⿰九？')]).toEqual([null, null, 'noSearchTerms', null, 'tooManyTerms', 'tooManyTerms'])
   expect(searchParts('艹 word')).toBeNull()
   // Another spelling is parts alone, is not the query in another order, and is one of a few.
   expect(alsoSearchParts('艹時', ['時艹', '艹日寺', '艹 日 寺', '⿱艹時', 'word', '日寺艹', '蒔', '一二三四五六'])).toEqual(['艹日寺', '蒔'])
@@ -2423,12 +2468,14 @@ test('parts typed with no structure find the records that spell them another way
   // A character is found written out in the strokes it is drawn from, which the browser names as another spelling.
   const strokes = await createEntry(db, described('⿲㇇丨𰛅'), seen(), [], who)
   expect(alsoSearchParts('水', ['㇇𰛅'])).toEqual(['㇇𰛅'])
-  expect(await found({ query: '水', also: ['㇇𰛅'] })).toEqual([strokes])
+  expect(await found({ query: '水', also: ['㇇𰛅'] })).toEqual([inside, strokes])
   expect(await found({ query: '㇇' })).toEqual([strokes])
   // The widest search stays under the number of values one statement may bind.
-  const widest = { filter: 'variant', facet: 't:hakka', radical: '口', decade: '1930', within: ['unicode', 'zitools', 'yedict', 'glyphwiki', 'mj'], without: ['unicode', 'zitools', 'yedict', 'glyphwiki', 'mj'], query: '㔾七丸儿兔', also: ['兹冃冊凷刀', '叉友另囘堇', '夂奂尒彐擧'] }
+  const widest = { filter: 'variant', facets: ['t:hakka', 't:俗字', 't:臺灣', 'cs:latin', 'cs:kana'], radical: '口', decade: '1930', within: ['unicode', 'zitools', 'yedict', 'glyphwiki', 'mj'], without: ['unicode', 'zitools', 'yedict', 'glyphwiki', 'mj'], query: '㔾七丸儿兔', also: ['兹冃冊凷刀', '叉友另囘堇', '夂奂尒彐擧'] }
+  const widestMixed = { facets: widest.facets, query: '⿲卜卜卜 ⿲卜卜卜 ⿲卜卜卜 ⿲卜卜卜 ⿲卜卜卜 木 口 水 火 人 test' }
   const bound = (statement: unknown) => (statement as { values: unknown[] }).values.length
   expect(bound(listStatement(db, widest))).toBeLessThanOrEqual(100)
+  expect(bound(listStatement(db, widestMixed))).toBeLessThanOrEqual(100)
   expect(bound(totalStatement(db, widest, { words: Array(16).fill('p:一') }))).toBeLessThanOrEqual(100)
 })
 
@@ -2454,6 +2501,7 @@ describe('search total', () => {
     raw.exec("INSERT INTO entry_tags(tag, entry_id) SELECT 'all', id FROM entries")
     raw.exec("INSERT INTO entry_tags(tag, entry_id) SELECT 'w:wide', id FROM entries")
     raw.exec("INSERT INTO entry_tags(tag, entry_id) SELECT 'w:even', id FROM entries WHERE id % 2 = 0")
+    raw.exec("INSERT INTO entry_fts(rowid, description, claims, sources, mentions, comments) SELECT id, CASE WHEN id % 2 = 0 THEN 'wide even' ELSE 'wide' END, '', '', '', '' FROM entries")
     raw.prepare("INSERT INTO tag_counts(tag, n) VALUES ('all', ?)").run(n)
     expect(await searchTotal(db, { query: 'wide' })).toEqual({ n: TOTAL_READ, floor: true, pool: n })
     expect(await searchTotal(db, { query: 'wide even' })).toEqual({ n: Math.floor(n / 2), floor: false, pool: n })
@@ -2474,8 +2522,8 @@ describe('search total', () => {
       // Counting records once uses a temporary tree, over the capped range alone; nothing is sorted or grouped.
       expect(details.join('\n')).not.toMatch(/TEMP B-TREE FOR (ORDER BY|GROUP BY)/)
       expect(details.filter(detail => /TEMP B-TREE/.test(detail))).toEqual(details.filter(detail => detail === 'USE TEMP B-TREE FOR count(DISTINCT)'))
-      // Every table is searched by key; the one scan is of the capped range read just above it.
-      for (const detail of details) expect(detail).not.toMatch(/^SCAN (?!d$|\(subquery-\d+\)$)/)
+      // Every table is searched by key; the only scans are the capped range or FTS5 virtual table index lookups.
+      for (const detail of details) expect(detail).not.toMatch(/^SCAN (?!d$|\(subquery-\d+\)$|entry_fts (?:EXISTS )?VIRTUAL TABLE INDEX \d+:=?M)/)
     }
   })
 })
@@ -2781,6 +2829,14 @@ describe('publication details', () => {
     expect(readSightingFields(form).publication_kind).toBeNull()
   })
 
+  test('saves an audiovisual or electronic publication as its kind', async () => {
+    for (const kind of ['audiovisual', 'electronic'] as const) {
+      const id = await createEntry(db, fields(), seen({ title: `Disc ${kind}`, publication_kind: kind }), [], who)
+      const source = (await getEntry(db, id))!.sightings[0].source_id
+      expect(await db.prepare('SELECT publication_kind FROM sources WHERE id = ?').bind(source).first()).toEqual({ publication_kind: kind })
+    }
+  })
+
   test('keeps the details in the source and in past versions', async () => {
     const id = await createEntry(db, fields(), seen({ title: 'Article', publisher: 'Journal Press', publication_kind: 'journal', volume: '12', number: '3' }), [], who)
     const sighting = (await getEntry(db, id))!.sightings[0]
@@ -2951,7 +3007,7 @@ test('unicodeBlockCounts tracks status block distributions and filters listings 
   expect(await unicodeBlockCounts(db, 'variant')).toEqual([{ block: 'ext-a', n: 1 }])
   expect(await unicodeBlockCounts(db, 'encoded')).toEqual([{ block: 'ext-j', n: 1 }])
   expect(await unicodeBlockCounts(db, 'unifiable')).toEqual([])
-  // counts() excludes u:* keys so chip totals stay clean.
+  // counts() excludes per-status u:* keys so chip totals stay clean.
   expect(Object.keys(await counts(db)).some(k => k.startsWith('u:'))).toBe(false)
 
   expect((await list(db, { filter: 'homograph', block: 'ext-b' }))!.tiles.map(t => t.id).sort()).toEqual([hExtB1, hExtB2])
@@ -2991,4 +3047,150 @@ test('unicodeBlockCounts tracks status block distributions and filters listings 
   const listPlanText = plan(listStatement(db, { filter: 'homograph', block: 'ext-b' }))
   expect(listPlanText).toMatch(/SEARCH t USING (COVERING )?INDEX entry_tags_by_sightings/)
   expect(listPlanText).not.toMatch(/SCAN |USE TEMP B-TREE/)
+})
+
+test('active WS2024 candidates with no status are listed and counted under the planned Extension K', async () => {
+  const { db } = openTestDb()
+  const who = { actor: (await createPerson(db, 'Person')).id, ip: '127.0.0.1' }
+  const ws = (code: string) => newClaim('encoding', code, { charset: 'irg-ws' })
+  // Serials are read from the committed snapshot, so a valid refresh keeps the fixtures active or inactive.
+  const serial = (n: number) => `WS2024-${String(n).padStart(5, '0')}`
+  const [[first, end], [second, next]] = WS2024_ACTIVE.ranges
+  const active = await createEntry(db, fields({ claims: [ws(serial(first))] }), seen(), [], who)
+  await createEntry(db, fields({ claims: [ws(serial(end + 1))] }), seen(), [], who) // not active
+  await createEntry(db, fields({ claims: [ws(serial(next + 1))] }), seen(), [], who) // not active
+  await createEntry(db, fields({ claims: [ws('WS2021-00001')] }), seen(), [], who)
+  const unified = await createEntry(db, fields({ claims: [ws(serial(second)), newClaim('relation', '一', { relationship: 'unifiable' })] }), seen(), [], who)
+
+  expect((await counts(db))['u:planned:ext-k']).toBe(1)
+  expect((await list(db, { block: 'ext-k' }))!.tiles.map(t => t.id)).toEqual([active])
+  expect(await list(db, { filter: 'encoded', block: 'ext-k' })).toBeNull()
+  expect((await list(db, { filter: 'unifiable', block: 'uro' }))!.tiles.map(t => t.id)).toEqual([unified])
+
+  await setHidden(db, { entry: active }, true, who, null)
+  expect((await counts(db))['u:planned:ext-k']).toBeUndefined()
+})
+
+describe('full-text search', () => {
+  test('searches descriptions, sources, mentions, locations, URLs, quotes, vias, cites, claims and comments without a 400-word or 5-char cap', async () => {
+    const padding = Array.from({ length: 450 }, (_, i) => `filler${i}`).join(' ')
+    const id = await createEntry(
+      db,
+      fields({
+        description: `${padding} 明治時代の看板に見られる俗字 in Tōkyō wooden signboard`,
+        claims: [
+          claim('reading', 'dōng', { doculect: 'Mandarin' }),
+          claim('meaning', 'ancient vessel'),
+          claim('collection', 'ids-db'),
+        ],
+      }),
+      seen({
+        place: 'Main street plaque',
+        location: 'Kyoto Sakyo Ward',
+        title: '日本漢字百科大事典',
+        author: '山田太郎',
+        publisher: '明治書院',
+        container: '東洋学報',
+        url: 'https://example.org/archive/kanji-signboard-1895',
+        page: 'pp. 42–43',
+        volume: '12',
+        number: '3',
+        original_date: '1895',
+        note: 'Mentioned alongside cursive variants',
+        quotes: JSON.stringify([{ text: '此字見於古碑銘文之中', locator: '巻三' }]),
+        vias: [via({ title: '文字鏡研究', quote: '経由引用の本文テスト' })],
+        cites: [{ kind: 'quotes', sighting: null, url: null, title: '康熙字典補遺', author: null, publisher: null, report_date: null, container: null, source_kind: null, publication_kind: null, volume: null, number: null, quote: '孫引きの古例', note: '出典注記メモ' }],
+      }),
+      [],
+      who,
+    )
+    const commentId = await addComment(db, { entry: id }, 'Confirmed in the 1924 Kyoto gazetteer discussion thread', who)
+
+    const hits = async (query: string) => (await list(db, { query }))!.tiles.map(t => t.id)
+    // Long CJK phrases (>5 chars) across description, source, quote, via, cite
+    for (const q of [
+      '明治時代の看板に見られる俗字',
+      '日本漢字百科大事典',
+      '此字見於古碑銘文之中',
+      '経由引用の本文テスト',
+      '康熙字典補遺',
+      '孫引きの古例',
+      '出典注記メモ',
+      'filler449',
+      'sign',
+      'tokyo',
+      'dong',
+      'mandarin',
+      'ids-db',
+      'Sakyo',
+      'kanji-signboard-1895',
+      '1895',
+      '"wooden signboard"',
+      'gazetteer discussion',
+    ]) {
+      expect(await hits(q)).toEqual([id])
+    }
+    // Quoted phrase enforces word order
+    expect(await hits('"signboard wooden"')).toEqual([])
+    // searchTotal and searchFound work via FTS range
+    expect(await searchTotal(db, { query: '日本漢字百科大事典' })).toEqual({ n: 1, floor: false, pool: 1 })
+    expect(await searchFound(db, { query: 'gazetteer discussion' }, 5)).toEqual([id])
+
+    // Hiding a comment removes it from search; unhiding restores it
+    await setCommentHidden(db, id, commentId, true, who.actor)
+    expect(await hits('gazetteer discussion')).toEqual([])
+    await setCommentHidden(db, id, commentId, false, who.actor)
+    expect(await hits('gazetteer discussion')).toEqual([id])
+
+    // Hiding the entry removes it from entry_fts
+    await setHidden(db, { entry: id }, true, who, null)
+    expect(await hits('日本漢字百科大事典')).toEqual([])
+    expect(await searchTotal(db, { query: '日本漢字百科大事典' })).toEqual({ n: 0, floor: false, pool: 0 })
+  })
+
+  test('contiguous CJK phrase does not falsely match scattered characters across fields', async () => {
+    const exact = await createEntry(db, fields({ description: '出自康熙字典' }), seen(), [], who)
+    await createEntry(db, fields({ description: '康' }), seen({ place: '熙', note: '字', title: '典' }), [], who)
+    expect((await list(db, { query: '康熙字典' }))!.tiles.map(t => t.id)).toEqual([exact])
+    // Space-separated terms still match across fields
+    expect((await list(db, { query: '康 熙 字 典' }))!.tiles).toHaveLength(2)
+  })
+
+  test('moving a sighting with a comment moves the comment text in entry_fts', async () => {
+    const from = await createEntry(db, fields({ description: 'first' }), seen({ place: 'source A' }), [], who)
+    const sightingId = (await addSighting(db, from, seen({ place: 'source B' }), [], who))!
+    expect(sightingId).toBeGreaterThan(0)
+    await addComment(db, { entry: from, sighting: sightingId }, 'unique moved remark', who)
+    const into = await createEntry(db, fields({ description: 'second' }), seen({ place: 'source C' }), [], who)
+    expect((await list(db, { query: 'unique moved remark' }))!.tiles.map(t => t.id)).toEqual([from])
+    expect(await moveSighting(db, from, sightingId, 1, into, who, null)).toBe('done')
+    expect((await list(db, { query: 'unique moved remark' }))!.tiles.map(t => t.id)).toEqual([into])
+  })
+
+  test('FTS5 operators and punctuation in user queries never throw syntax errors', async () => {
+    const id = await createEntry(db, fields({ description: 'OR AND NOT NEAR test:colon' }), seen(), [], who)
+    for (const q of ['NOT', 'OR', 'AND', 'NEAR', 'test:colon', '"unclosed quote', 'foo*bar', '(parentheses)', 'a - b + c']) {
+      const result = await list(db, { query: q })
+      expect(result).not.toBeNull()
+    }
+    expect((await list(db, { query: 'NOT' }))!.tiles.map(t => t.id)).toEqual([id])
+  })
+
+  test('full-text query plans use FTS5 virtual table indexes with no temp sort', () => {
+    const plan = (sql: string, values: unknown[]) => (raw.query(`EXPLAIN QUERY PLAN ${sql}`).all(...(values as never[])) as { detail: string }[]).map(row => row.detail)
+    const listStmt = listStatement(db, { query: '日本漢字百科大事典' }) as unknown as { sql: string; values: unknown[] }
+    const listPlan = plan(listStmt.sql, listStmt.values)
+    expect(listPlan.join('\n')).not.toMatch(/TEMP B-TREE/)
+    expect(listPlan.some(d => /entry_fts VIRTUAL TABLE INDEX \d+:=M/.test(d))).toBe(true)
+
+    const totalStmt = totalStatement(db, { query: '日本漢字百科大事典' }, { fts: ['"日 本 漢 字 百 科 大 事 典"'] }) as unknown as { sql: string; values: unknown[] }
+    const totalPlan = plan(totalStmt.sql, totalStmt.values)
+    expect(totalPlan.join('\n')).not.toMatch(/TEMP B-TREE/)
+    expect(totalPlan.some(d => /entry_fts VIRTUAL TABLE INDEX \d+:M/.test(d))).toBe(true)
+
+    const foundStmt = foundStatement(db, { query: '日本漢字百科大事典' }, { fts: ['"日 本 漢 字 百 科 大 事 典"'] }, 8) as unknown as { sql: string; values: unknown[] }
+    const foundPlan = plan(foundStmt.sql, foundStmt.values)
+    expect(foundPlan.join('\n')).not.toMatch(/TEMP B-TREE FOR ORDER BY/)
+    expect(foundPlan.some(d => /entry_fts VIRTUAL TABLE INDEX \d+:M/.test(d))).toBe(true)
+  })
 })

@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 import { newClaim } from './claims'
 import {
+  isPlannedBlock,
   isUnicodeBlock,
   sortUnicodeBlockSlices,
   statusUnicodeBlocks,
@@ -60,6 +61,11 @@ test('derives status Unicode blocks matching statusOf rules', () => {
     newClaim('relation', '⿰木木', { relationship: 'variant' }), // IDS ignored
   ])).toEqual(['uro', 'ext-a'])
 
+  expect(statusUnicodeBlocks('variant', [
+    newClaim('relation', '礦', { relationship: 'simplified' }),
+    newClaim('relation', 'R+19E8', { relationship: 'analogical' }),
+  ])).toEqual(['uro'])
+
   expect(statusUnicodeBlocks('unifiable', [
     newClaim('relation', '𲎿', { relationship: 'unifiable' }), // U+323BF Ext J
   ])).toEqual(['ext-j'])
@@ -71,6 +77,9 @@ test('validates block ids, ranges, and sorts slices descending with canonical ti
   expect(isUnicodeBlock('ext-j')).toBe(true)
   expect(isUnicodeBlock('other')).toBe(true)
   expect(isUnicodeBlock('ext-k')).toBe(false)
+  expect(isPlannedBlock('ext-k')).toBe(true)
+  expect(isPlannedBlock('ext-j')).toBe(false)
+  expect(isPlannedBlock(null)).toBe(false)
   expect(unicodeBlockRange('uro')).toBe('U+4E00–9FFF')
   expect(unicodeBlockRange('other')).toBeNull()
   expect(sortUnicodeBlockSlices([

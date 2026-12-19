@@ -92,7 +92,7 @@ test('a record is kept apart from another live record only, by a relation the si
   expect(await actions.apart(event(apart('1', 'glyph')))).toMatchObject({ status: 400, data: { error: 'self' } })
   expect(await actions.apart(event(apart('', 'glyph')))).toMatchObject({ status: 400, data: { error: 'missing' } })
   expect(await actions.apart(event(apart('99', 'glyph')))).toMatchObject({ status: 404, data: { error: 'missing' } })
-  for (const kind of ['', 'twin']) expect(await actions.apart(event(apart('2', kind)))).toMatchObject({ status: 400, data: { error: 'relatedCharacters' } })
+  for (const kind of ['', 'twin', 'simplified', 'analogical']) expect(await actions.apart(event(apart('2', kind)))).toMatchObject({ status: 400, data: { error: 'relatedCharacters' } })
   expect(await actions.apart(event(apart('2', 'glyph', 'x'.repeat(5001))))).toMatchObject({ status: 400, data: { error: 'relatedCharacters' } })
   await expect(actions.merge(event(of('2'), '', '1'))).rejects.toMatchObject({ status: 303 })
   expect(await actions.apart(event(apart('2', 'glyph'), '', '3'))).toMatchObject({ status: 400, data: { error: 'merged' } })

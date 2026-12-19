@@ -93,7 +93,9 @@ export async function relatedRecords(db: D1Database, id: number, claims: readonl
       else note(row.entry_id, 'relationships', row.kind === 'encoding' ? [encodedCharacter(row.value), ...codes(encodedCharacter(row.value))].flatMap(name => said.get(name) ?? []) : said.get(row.value) ?? [])
     }
   }
-  const ids = [...found.keys()].sort((a, b) => a - b).slice(0, RELATED_MAX)
+  // Reserve space for the record's own comparisons before filling the remaining slots with backlinks.
+  const incomingOnly = (key: number) => Number(!found.get(key)!.relationships.size)
+  const ids = [...found.keys()].sort((a, b) => incomingOnly(a) - incomingOnly(b) || a - b).slice(0, RELATED_MAX)
   if (!ids.length) return []
   const [tiles, pictures] = await db.batch<unknown>([relatedTilesStatement(db, ids), relatedPicturesStatement(db, ids)])
   const drawn = new Map<number, RelatedPicture[]>()

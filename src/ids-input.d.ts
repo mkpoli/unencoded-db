@@ -1,4 +1,8 @@
 declare module 'ids-input' {
+  export type IdsLevel = 'detailed' | 'plain' | 'structure'
+  export type IdsLevels = { detailed: string; plain: string; structure: string }
+  export function idsAtLevel(sequence: string, level: IdsLevel): string
+  export function idsLevels(sequence: string): IdsLevels
   export function compatibilitySequences(text: string): string
   export type IdsPart = string | IdsNode | null
   export type IdsNode = { op: string; parts: IdsPart[]; marks?: string; note?: string }
@@ -8,7 +12,9 @@ declare module 'ids-input' {
   export function isNode(part: IdsPart | undefined): part is IdsNode
   export function rateFormsOfPart(part: IdsPart | undefined): readonly { id: string; label: string; text: string }[]
   export type VariationFamily = { id: string; subjects: readonly string[]; evidenceOnly?: boolean; forms: readonly { id: string; text: string; outline?: { d: string; viewBox?: string } }[] }
-  export function variationFamiliesOfPart(part: IdsPart | undefined, lookup?: (text: string) => readonly VariationFamily[]): readonly VariationFamily[]
+  export type PositionalForm = { form: string; written: number; formed: number }
+  export function readPositionalForms(text: string): Map<string, PositionalForm>
+  export function variationFamiliesOfPart(part: IdsPart | undefined, lookup?: (text: string) => readonly VariationFamily[], context?: { place?: 'left' | 'right' | 'top' | 'bottom' | null }): readonly VariationFamily[]
   export function write(tree: IdsPart): string
   /** The structures one part away from a description: ⿱木口 gives ⿱？口 and ⿱木？. */
   export function similarStructures(text: string): string[]
@@ -29,9 +35,11 @@ declare module 'ids-input/adapter' {
 declare module 'ids-input/svelte' {
   import type { Component } from 'svelte'
   export const IdsSequence: Component<{ editor: IdsEditor; label?: boolean; placeholder?: string; onenter?: () => void }>
+  export const IdsDidYouMean: Component<{ editor: IdsEditor; onchoose?: () => void }>
   /** What a host needs of the editor behind a sequence field. */
   export type IdsEditor = {
     readonly adapter: IdsAdapter
+    readonly tree: import('ids-input').IdsPart
     /** The text in the field, `⬚` for each empty slot. */
     readonly draft: string
     /** What is wrong with the text, in the editor's language, or '' when nothing is. */
@@ -59,6 +67,8 @@ declare module 'ids-input/svelte' {
     /** Components and characters found by a character, a code point, a name, a reading or a meaning. */
     search?(query: string, options?: { limit?: number; signal?: AbortSignal }): Promise<{ char: string; label?: string }[]>
     variationFamilies?(text: string): readonly import('ids-input').VariationFamily[]
+    positionalForms?(): Promise<Map<string, import('ids-input').PositionalForm>>
+    encoded?(sequence: string, options?: { exact?: boolean; signal?: AbortSignal }): Promise<string[]>
   }
   export const OperatorIcon: Component<{ op: string; size?: number }>
   /** The palette of parts that are hard to type, by strokes, script and recent use. */
@@ -73,7 +83,7 @@ declare module 'ids-input/svelte' {
   export function createUnifiable(editor: () => IdsEditor): { readonly entries: readonly { id: string }[] }
   export function grassForm(editor: IdsEditor): string | null | undefined
   export const IdsAlternatives: Component<{ editor: IdsEditor; variations?: boolean; showFamilies?: boolean; onchoose?: () => void }>
-  export const IdsCharacterInfo: Component<{ root: HTMLElement | null; adapter: IdsAdapter; messages?: Record<string, string>; locale?: string; onpick?: (part: string, path?: number[]) => void; extra?: import('svelte').Snippet<[{ path: number[] | undefined; close: () => void; hasFamilies: boolean }]> }>
+  export const IdsCharacterInfo: Component<{ root: HTMLElement | null; adapter: IdsAdapter; tree?: import('ids-input').IdsPart; messages?: Record<string, string>; locale?: string; onpick?: (part: string, path?: number[]) => void; extra?: import('svelte').Snippet<[{ path: number[] | undefined; close: () => void; hasFamilies: boolean }]> }>
   /** A description drawn by the adapter's `preview`. A `document` draws its parts where it moves them; with a `session` and `editable`, its parts are moved, scaled and turned on the drawing. */
   export const IdsPreview: Component<{
     adapter: { preview?: import('han-compose').ComposerPreview }; tree: import('ids-input').IdsPart; chosen?: number[] | null
@@ -140,6 +150,10 @@ declare module 'han-compose/variants' {
   export function variationSequences(base: string): Promise<Map<string, string[]>>
 }
 
+declare module 'han-compose/assimilation-forms' {
+  export function assimilationEquivalents(text: string): readonly string[]
+}
+
 declare module 'han-compose/tree' {
   export function isShuishu(text: string | null): boolean
 }
@@ -187,4 +201,6 @@ declare module 'han-compose/document-view' {
 declare module '*/ids-input/src/svelte/fallback-font.js' {
   /** Loads the font shard of each rare character shown under `root`, now and as it re-renders. Answers how to stop. */
   export function watchFallback(root: Element | null | undefined): () => void
+  /** Loads the font shards of the characters in `text` that `stack`, when given, cannot draw. */
+  export function loadFallbackText(text: string | null | undefined, stack?: string): void
 }

@@ -112,3 +112,40 @@ test('picture loops and lightbox keys never rely on image_key alone', () => {
   expect(checkedEach).toBeGreaterThanOrEqual(3)
   expect(checkedKey).toBeGreaterThanOrEqual(1)
 })
+
+test('long editor forms keep SubmitBar sticky and every locale defines form.unsaved', () => {
+  const routesRoot = fileURLToPath(new URL('../..', import.meta.url))
+  const editorPages = [
+    '[locale]/[code=recordCode]/+page.svelte',
+    '[locale]/[code=recordCode]/sighting/[sighting]/edit/+page.svelte',
+    '[locale]/[code=recordCode]/sighting/new/+page.svelte',
+    '[locale]/[code=recordCode]/links/+page.svelte',
+    '[locale]/new/+page.svelte',
+    '[locale]/batch/+page.svelte',
+  ]
+  for (const rel of editorPages) {
+    const source = readFileSync(join(routesRoot, rel), 'utf8')
+    const ast = parse(source, { modern: true })
+    let hasStickySubmitBar = false
+    const walk = (node: unknown) => {
+      if (!node || typeof node !== 'object') return
+      if (Array.isArray(node)) { for (const item of node) walk(item); return }
+      const record = node as Record<string, unknown>
+      if (record.type === 'Component' && record.name === 'SubmitBar' && Array.isArray(record.attributes)) {
+        const names = new Set(record.attributes.map(attr => (attr as { name?: string }).name))
+        if (names.has('sticky') && names.has('initialDirty')) hasStickySubmitBar = true
+      }
+      for (const value of Object.values(record)) walk(value)
+    }
+    walk(ast.fragment)
+    expect(hasStickySubmitBar, rel).toBe(true)
+  }
+  const messagesDir = fileURLToPath(new URL('../../../../messages', import.meta.url))
+  const files = readdirSync(messagesDir).filter(file => file.endsWith('.json'))
+  expect(files.length).toBeGreaterThanOrEqual(6)
+  for (const file of files) {
+    const catalogue = JSON.parse(readFileSync(join(messagesDir, file), 'utf8')) as Record<string, string>
+    expect(typeof catalogue['form.unsaved'], file).toBe('string')
+    expect(catalogue['form.unsaved'].trim().length, file).toBeGreaterThan(0)
+  }
+})

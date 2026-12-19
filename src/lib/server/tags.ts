@@ -1,3 +1,4 @@
+import { HYBRID_TAG } from '$lib/composition'
 import { isLocale } from '$lib/i18n'
 import { WHO, WHO_COLUMNS } from './people'
 import { GROUPS_MAX, TAG_ALIASES_MAX, TAG_CLOSURE_MAX, TAG_IMPLIES_MAX, byGroupOrder, byTagOrder, canImply, cleanNote, cleanTag, isTagType, validGroupLabel, validTagName, type Names, type Tag, type TagGroup, type TagType } from '$lib/tags'
@@ -10,7 +11,7 @@ const now = () => new Date().toISOString()
 // names each one directly, hidden and merged records too, or whether it has aliases.
 export const TAGS_MAX = 1000
 export const tagsStatement = (db: D1Database, used = false) =>
-  db.prepare(`SELECT c.name, c.label, c.names, c.notes, c.type, c.position, c.rev, c.group_id, COALESCE(t.n, 0) AS n${used ? ", EXISTS (SELECT 1 FROM claims WHERE kind = 'tag' AND value = c.name) OR EXISTS (SELECT 1 FROM tag_aliases WHERE tag = c.name) AS used" : ''} FROM tags c LEFT JOIN tag_counts t ON t.tag = 't:' || c.name ORDER BY c.type, c.position, c.name LIMIT ${TAGS_MAX}`)
+  db.prepare(`SELECT c.name, c.label, c.names, c.notes, c.type, c.position, c.rev, c.group_id, COALESCE(t.n, 0) AS n${used ? ", EXISTS (SELECT 1 FROM claims WHERE kind = 'tag' AND value = c.name) OR EXISTS (SELECT 1 FROM tag_aliases WHERE tag = c.name) OR EXISTS (SELECT 1 FROM entry_part_roles WHERE script != '' AND script = c.name) AS used" : ''} FROM tags c LEFT JOIN tag_counts t ON t.tag = 't:' || c.name ORDER BY c.type, c.position, c.name LIMIT ${TAGS_MAX}`)
 export const implicationsStatement = (db: D1Database) =>
   db.prepare(`SELECT tag, implies FROM tag_implications ORDER BY tag, implies LIMIT ${TAGS_MAX * TAG_IMPLIES_MAX}`)
 
@@ -228,14 +229,18 @@ const MOVED = `WITH RECURSIVE down(name) AS (
   SELECT cl.entry_id FROM claims cl JOIN entries e ON e.id = cl.entry_id
   WHERE cl.kind = 'tag' AND cl.value IN (SELECT name FROM down UNION ALL SELECT a.alias FROM down CROSS JOIN tag_aliases a ON a.tag = down.name)
     AND e.merged_into IS NULL AND e.hidden_at IS NULL
+  UNION ALL
+  SELECT et.entry_id FROM entry_tags et
+  WHERE et.tag = 't:${HYBRID_TAG}' AND '${HYBRID_TAG}' IN (SELECT name FROM down)
 )`
 /**
- * A record's tag rows, as `up(entry_id, name)`: each tag its claims name, an alias standing for its tag,
- * and every tag transitively implied by them, read from `tags`, `tag_aliases` and `tag_implications` as
- * the batch that writes them runs.
+ * A record's tag rows, as `up(entry_id, name)`: each tag its claims name, `混種字` whenever a
+ * component carries a sub-script differing from the record's own direct script tag, an alias
+ * standing for its tag, and every tag transitively implied by them.
  */
 export const filedUnder = (records: string) => `up(entry_id, name) AS (
   SELECT cl.entry_id, COALESCE((SELECT a.tag FROM tag_aliases a WHERE a.alias = cl.value), cl.value) FROM claims cl WHERE +cl.kind = 'tag' AND cl.entry_id ${records}
+  UNION ALL SELECT pr.entry_id, '${HYBRID_TAG}' FROM entry_part_roles pr WHERE pr.script != '' AND pr.entry_id ${records} AND EXISTS (SELECT 1 FROM claims c2 JOIN tags tg ON tg.name = c2.value WHERE c2.entry_id = pr.entry_id AND +c2.kind = 'tag' AND tg.type = 'script' AND c2.value != pr.script)
   UNION SELECT up.entry_id, i.implies FROM up JOIN tag_implications i ON i.tag = up.name
 )`
 /** Writes a record's tag rows from `up`, each with the record's sightings and year. */
@@ -330,7 +335,7 @@ export async function unimplyTag(db: D1Database, tags: readonly Tag[], input: { 
 export async function deleteTag(db: D1Database, tags: readonly Tag[], input: { name: string; rev?: number } & Undo, who: Who): Promise<ChangeResult> {
   const found = current(tags, input.name, input.rev)
   if (typeof found === 'string') return refused(found)
-  const unused = "NOT EXISTS (SELECT 1 FROM tag_implications WHERE implies = ?1) AND NOT EXISTS (SELECT 1 FROM claims WHERE kind = 'tag' AND value = ?1) AND NOT EXISTS (SELECT 1 FROM tag_aliases WHERE tag = ?1)"
+  const unused = "NOT EXISTS (SELECT 1 FROM tag_implications WHERE implies = ?1) AND NOT EXISTS (SELECT 1 FROM claims WHERE kind = 'tag' AND value = ?1) AND NOT EXISTS (SELECT 1 FROM tag_aliases WHERE tag = ?1) AND NOT EXISTS (SELECT 1 FROM entry_part_roles WHERE script != '' AND script = ?1)"
   const free = await db.prepare(`SELECT ${unused} AS free`).bind(found.name).first<{ free: number }>()
   if (!free?.free) return refused('used')
   const guard = `EXISTS (SELECT 1 FROM tags WHERE name = ?1 AND rev = ?7) AND ${unused}`

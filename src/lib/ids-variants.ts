@@ -70,6 +70,30 @@ export function equivalentSpellings(ids: string, table: Table, limit = SPELLINGS
   return found
 }
 
+/** The crossed shapes (mkpoli/glyph-atlas#2752): each typed one is also searched as the Han ones it resembles. */
+const CROSSED = ['㐅', '乂', 'X', 'ㄨ', 'メ']
+const LOOKALIKES: Record<string, string[]> = Object.fromEntries(CROSSED.map(shape =>
+  [shape, CROSSED.filter(other => other !== shape && /\p{Script=Han}/u.test(other))]))
+const SPELLINGS_LIMIT = 32
+
+/** Descriptions written with a lookalike shape in place of one typed (⿰X也 for ⿰㐅也 and ⿰乂也). They name
+ * other characters, so a search offers and finds them but never counts them as the same form. */
+export function lookalikeSpellings(ids: string): string[] {
+  const typed = plain(ids), tree = typedTree(typed)
+  if (!tree) return []
+  const forms = (part: Tree): string[] => {
+    if (typeof part === 'string') return [part, ...LOOKALIKES[part] ?? []]
+    let out = ['']
+    for (const child of part.parts) out = out.flatMap(prefix => forms(child).map(choice => prefix + choice)).slice(0, SPELLINGS_LIMIT)
+    return out.map(inner => part.op + inner)
+  }
+  return [...new Set(forms(tree))].filter(spelling => spelling !== typed).slice(0, SPELLINGS_LIMIT)
+}
+
+/** What a description is searched under besides itself: its other spellings, then its lookalike spellings. */
+export const searchSpellings = (ids: string, table: Table): string[] =>
+  [...new Set([...equivalentSpellings(ids, table).slice(1), ...lookalikeSpellings(ids)])].filter(spelling => spelling !== plain(ids))
+
 const leavesOf = (tree: Tree): string[] => typeof tree === 'string' ? [tree] : tree.parts.flatMap(leavesOf)
 const JOINS: Record<number, string[]> = { 2: [...'⿰⿱⿴⿵⿶⿷⿸⿹⿺⿼⿽'], 3: [...'⿲⿳'] }
 /** Runs of parts at most, the one typed included, and parts at most in a run: the search reads a row for each. */

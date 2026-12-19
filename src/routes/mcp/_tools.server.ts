@@ -5,14 +5,14 @@ import { readDates, sightingDates } from '$lib/server/date-readings'
 // The tool names, schemas and result shapes follow the Model Context Protocol, revision 2025-11-25
 // (https://modelcontextprotocol.io/specification/2025-11-25/server/tools).
 import { isHttpError, type RequestEvent } from '@sveltejs/kit'
-import { isDescription } from 'ids-input'
+import { idsLevels, isDescription } from 'ids-input'
 import { creatorKey, newClaimKey, primaryIdsOf, type Claim, type ClaimKind } from '$lib/claims'
-import { composeValue, FORMATIONS, FORMATION_MAX, FUNCTION_MAX, PART_MAX, PARTS_MAX, ROLES, ROLE_MAX } from '$lib/composition'
+import { composeValue, FORMATIONS, FORMATION_MAX, FUNCTION_MAX, HYBRID_TAG, PART_MAX, PARTS_MAX, ROLES, ROLE_MAX, SCRIPT_MAX } from '$lib/composition'
 import { parseRecordCode, recordCode } from '$lib/code'
 import { DOCULECTS } from '$lib/doculects'
 import { cleanTag, COLLECTIONS, DEFAULT_SCRIPT_TAG, TAG_IMPLIES_MAX, TAG_LENGTH_MAX, TAG_TYPES, type Tag } from '$lib/tags'
 import { translate } from '$lib/i18n'
-import { cleanIds, IDS_LENGTH_MAX } from '$lib/ids'
+import { cleanIds, composeKeepingShapes, IDS_LENGTH_MAX, primaryIds } from '$lib/ids'
 import { ADD_SIGHTINGS_MAX, BOXES_MAX, MEDIA_MAX, PICTURES_BODY_MAX } from '$lib/limits'
 import { REGISTRIES } from '$lib/registries'
 import { RELATION_KINDS } from '$lib/related'
@@ -20,12 +20,13 @@ import { dateOrderWarnings } from '$lib/cites'
 import { CITE_KINDS, CITES_MAX, CLOSENESS, CONTEXTS, datingOriginal, parseContexts, parseSightingTypes, PUBLICATION_KINDS, SIGHTING_TYPES, SOURCE_KINDS, STYLES, VIAS_MAX, type CiteKind } from '$lib/scripts'
 import { candidates } from '$lib/server/candidates'
 import { addComment, cleanComment, commentsOf, setCommentHidden } from '$lib/server/comments'
-import { createTag, tagList, taxonomy } from '$lib/server/tags'
-import { addSighting, CITATION_FIELDS, citesEvidence, CiteValidationError, createEntry, editEntry, editSighting, editSource, encodedAs, ENTRY_HISTORY_PAGE, getEntry, getEntryRow, getSighting, getVisibleSource, heldPictures, history, linkedSightings, linkSightings, list, mediaVisible, mergeEntry, mergedInto, namedVias, openReports, preserveHiddenCites, putBackSighting, rawCitesOfSighting, readBoxes, readCitationFields, readEntryFields, readSightingFields, redactRevision, removeSighting, resolveReport, restoreSighting, SEARCH_LENGTH_MAX, SEARCH_TERMS_MAX, setHidden, SHARED_SYNC_MAX, SIGHTING_FIELDS, SightingLimitError, SIGHTINGS_MAX, syncLinkedSightings, unmergeEntry, validateBatchCites, validateCiteTargets, viaKey, viaRows, type Cite, type SightingFields, type StoredImage, type ViaPicture } from '$lib/server/entries'
+import { createTag, implyTag, moveTag, renameTag, tagList, taxonomy, unimplyTag } from '$lib/server/tags'
+import { exactTagMatches, extractHashTags } from '$lib/tag-search'
+import { addSighting, CITATION_FIELDS, citesEvidence, CiteValidationError, createEntry, editEntry, editSighting, editSource, encodedAs, ENTRY_HISTORY_PAGE, getEntry, getEntryRow, getSighting, getVisibleSource, heldPictures, history, linkedSightings, linkSightings, list, mediaVisible, mergeEntry, mergedInto, namedVias, openReports, preserveHiddenCites, putBackEntry, putBackSighting, rawCitesOfSighting, readBoxes, readCitationFields, readEntryFields, readSightingFields, redactRevision, removeEntry, removeSighting, resolveReport, restoreSighting, SEARCH_LENGTH_MAX, SEARCH_TEXT_TERMS_MAX, setHidden, SHARED_SYNC_MAX, SIGHTING_FIELDS, SightingLimitError, SIGHTINGS_MAX, syncLinkedSightings, unmergeEntry, validateBatchCites, validateCiteTargets, viaKey, viaRows, type Cite, type SightingFields, type StoredImage, type ViaPicture } from '$lib/server/entries'
 import { chargeWrites, env, guardWrite, ipHash } from '$lib/server/guard'
 import { archiveCited } from '$lib/server/archive'
-import { scheduleAtlasSync } from '$lib/server/atlas-evidence'
 import { citedBy, notifyIndexNow } from '$lib/server/indexnow'
+import { IRG_ORT_BATCH_MAX, OrtAttributionError, syncOrtBatch } from '$lib/server/irg-ort-sync'
 import { MAX_WRITE_BODY } from '$lib/server/body-limit'
 import { MAX_IMAGE, prepareImage, sniff } from '$lib/server/image'
 import { pagesOf } from '$lib/pdf-pages'
@@ -466,28 +467,33 @@ function entryForm(input: Json, tags: readonly string[], cite: (value: unknown) 
       const parts: string[] = []
       const roles: string[] = []
       const functions: string[] = []
+      const scripts: string[] = []
       for (const entry of rawParts) {
         if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw new Refusal('Each item in composition.parts must be an object with `part`.')
         const row = entry as Json
         if (typeof row.part !== 'string') throw new Refusal('Each item in composition.parts must have a string `part`.')
         if (row.role !== undefined && typeof row.role !== 'string') throw new Refusal('composition.parts[].role must be a string.')
         if (row.function !== undefined && typeof row.function !== 'string') throw new Refusal('composition.parts[].function must be a string.')
-        const part = row.part.normalize('NFC').trim()
+        if (row.script !== undefined && typeof row.script !== 'string') throw new Refusal('composition.parts[].script must be a string.')
+        const part = composeKeepingShapes(row.part).trim()
         const role = (row.role ?? '').normalize('NFC').trim()
         const fn = (row.function ?? '').normalize('NFC').trim()
+        const script = (row.script ?? '').normalize('NFC').trim()
         if (!part || [...part].length > PART_MAX) throw new Refusal(`Each part in composition.parts is 1 to ${PART_MAX} characters.`)
         if ([...role].length > ROLE_MAX) throw new Refusal(`composition.parts[].role is at most ${ROLE_MAX} characters.`)
         if ([...fn].length > FUNCTION_MAX) throw new Refusal(`composition.parts[].function is at most ${FUNCTION_MAX} characters.`)
+        if ([...script].length > SCRIPT_MAX) throw new Refusal(`composition.parts[].script is at most ${SCRIPT_MAX} characters.`)
         parts.push(part)
         roles.push(role)
         functions.push(fn)
+        scripts.push(script)
       }
-      const hasAnalysis = roles.some(Boolean) || functions.some(Boolean) || Boolean(rawFormation)
-      if (!hasAnalysis) throw new Refusal('composition needs a formation or at least one part with a role or function; pass null to clear it.')
+      const hasAnalysis = roles.some(Boolean) || functions.some(Boolean) || scripts.some(Boolean) || Boolean(rawFormation)
+      if (!hasAnalysis) throw new Refusal('composition needs a formation or at least one part with a role, function, or script; pass null to clear it.')
       if (!primary) throw new Refusal('composition requires ids on the record.')
       // When `parts` is omitted (formation-only override), omit `parts` from JSON so `analyze` keeps the parsed IDS parts.
       const serialized = hasParts
-        ? composeValue(primary, parts, roles, rawFormation || null, functions)
+        ? composeValue(primary, parts, roles, rawFormation || null, functions, scripts)
         : JSON.stringify({ ids: primary, roles: [], formation: rawFormation || null })
       form.set('composition', serialized)
     }
@@ -675,8 +681,7 @@ async function addRecord(event: RequestEvent, input: Json) {
   const person = await agentWriter(event, DB, agentSaid(input))
   const id = await createEntry(DB, entry, drafts[0].fields, drafts[0].media, { actor: person.id, ip: await ipHash(event) }, drafts.slice(1))
   notifyIndexNow(event, { entries: [id] })
-  scheduleAtlasSync(event, [id])
-  archiveCited(event, drafts.map(draft => draft.fields))
+  archiveCited(event, person.id, drafts.map(draft => draft.fields))
   const warnings = await citeDateWarnings(DB, drafts.map(draft => draft.fields))
   return { ...shown(event, id), ...(warnings.length ? { warnings } : {}) }
 }
@@ -712,7 +717,7 @@ async function addSightingTo(event: RequestEvent, input: Json) {
   }
   if (!sighting) throw new Refusal(said('missing'))
   notifyIndexNow(event, { entries: [id] })
-  archiveCited(event, [fields])
+  archiveCited(event, person.id, [fields])
   const warnings = await citeDateWarnings(DB, [fields])
   return { record: shown(event, id), sighting, ...(warnings.length ? { warnings } : {}) }
 }
@@ -737,7 +742,6 @@ async function editRecordOf(event: RequestEvent, input: Json) {
   const result = await editEntry(DB, id, rev, fields, { actor: person.id, ip: await ipHash(event) }, summaryOf(input))
   if (!result.ok) throw result.code === 'conflict' ? changed((await getEntry(DB, id))?.entry.rev ?? rev) : new Refusal(said(result.code))
   notifyIndexNow(event, { entries: [id] })
-  scheduleAtlasSync(event, [id], { onlyIfChanged: true })
   return { record: shown(event, id), rev: result.rev }
 }
 
@@ -814,7 +818,7 @@ async function editSightingOf(event: RequestEvent, input: Json) {
     skipped = propagated.skipped
   }
   notifyIndexNow(event, { entries: [...new Set([id, ...synced.map(item => item.record.id)])], sources: citedBy(sighting) })
-  archiveCited(event, [fields])
+  archiveCited(event, person.id, [fields])
   const warnings = await citeDateWarnings(DB, [fields])
   return { record: shown(event, id), sighting: sighting.id, rev: result.rev, ...(synced.length ? { synced } : {}), ...(skipped ? { skipped } : {}), ...(warnings.length ? { warnings } : {}) }
 }
@@ -885,7 +889,7 @@ async function linkSightingsOf(event: RequestEvent, input: Json) {
   const updatedEntries = result.cited_entry_id && result.cited_entry_id !== result.entry_id ? [result.entry_id, result.cited_entry_id] : [result.entry_id]
   const updated = await getSighting(DB, sightingId)
   notifyIndexNow(event, { entries: updatedEntries, sources: updated ? citedBy(updated) : [] })
-  if (updated) archiveCited(event, [updated])
+  if (updated) archiveCited(event, person.id, [updated])
   const warnings = updated ? await citeDateWarnings(DB, [updated]) : []
   return { record: shown(event, result.entry_id), sighting: sightingId, rev: result.rev, ...(warnings.length ? { warnings } : {}) }
 }
@@ -909,6 +913,21 @@ async function editedPictures(event: RequestEvent, held: readonly StoredImage[],
     pictures.push(box === kept.box ? kept : { ...kept, box, thumb_key: kept.image_key })
   }
   return pictures
+}
+
+async function removeRecordFrom(event: RequestEvent, input: Json) {
+  await guard(event, 'EDITS')
+  const { id, found } = await openRecord(event, input.record)
+  const rev = revisionOf(input.rev)
+  if (found.entry.rev !== rev) throw changed(found.entry.rev)
+  const { DB } = env(event)
+  const person = await agentWriter(event, DB, agentSaid(input))
+  const result = await removeEntry(DB, id, rev, { actor: person.id, ip: await ipHash(event) }, summaryOf(input))
+  if (result === 'conflict') throw changed((await getEntryRow(DB, id))?.rev ?? rev)
+  if (result === 'merged') throw new Refusal(said('merged'))
+  if (result !== 'done') throw new Refusal(said('missing'))
+  notifyIndexNow(event, { entries: [id] })
+  return { record: shown(event, id), removed: true }
 }
 
 async function removeSightingFrom(event: RequestEvent, input: Json) {
@@ -1058,10 +1077,137 @@ async function createTagTo(event: RequestEvent, input: Json) {
   }
 }
 
+async function editTagTo(event: RequestEvent, input: Json) {
+  await guard(event, 'EDITS')
+  if (typeof input.name !== 'string' || !input.name.trim()) throw new Refusal('name must be a non-empty canonical tag name.')
+  const name = input.name.trim()
+
+  const hasLabel = input.label !== undefined
+  const hasType = input.type !== undefined
+  const hasGroup = input.group !== undefined
+  const hasImplies = input.implies !== undefined
+  const hasAddImplies = input.add_implies !== undefined
+  const hasRemoveImplies = input.remove_implies !== undefined
+  if (!hasLabel && !hasType && !hasGroup && !hasImplies && !hasAddImplies && !hasRemoveImplies) {
+    throw new Refusal('Provide at least one field to update: label, type, group, implies, add_implies, or remove_implies.')
+  }
+  if (hasImplies && (hasAddImplies || hasRemoveImplies)) {
+    throw new Refusal('Pass either implies (full replacement) or add_implies/remove_implies, not both.')
+  }
+
+  let label: string | undefined
+  if (hasLabel) {
+    if (typeof input.label !== 'string' || !input.label.trim()) throw new Refusal('label must be a non-empty string.')
+    label = input.label.trim()
+  }
+  if (hasType && input.type !== null && typeof input.type !== 'string') {
+    throw new Refusal(`type is one of: ${TAG_TYPES.join(', ')}.`)
+  }
+  const type = hasType && input.type !== null ? choice(input.type, TAG_TYPES, 'type') : undefined
+  const group: number | null | undefined = !hasGroup
+    ? undefined
+    : (input.group === null ? null : positiveInt(input.group, 'group'))
+
+  const readNameArray = (raw: unknown, field: string): string[] => {
+    if (!Array.isArray(raw) || raw.some(item => typeof item !== 'string')) {
+      throw new Refusal(`${field} must be an array of canonical tag names.`)
+    }
+    return [...new Set(raw.map(item => item.trim()).filter(Boolean))]
+  }
+  const nextImplies = hasImplies ? readNameArray(input.implies, 'implies') : undefined
+  const addImplies = hasAddImplies ? readNameArray(input.add_implies, 'add_implies') : []
+  const removeImplies = hasRemoveImplies ? readNameArray(input.remove_implies, 'remove_implies') : []
+
+  const { DB } = env(event)
+  let { tags, groups } = await taxonomy(DB)
+  const existing = tags.find(tag => tag.name === name)
+  if (!existing) throw new Refusal(`No tag named ${name}. Call list_tags to see canonical tag names.`)
+
+  if (group !== undefined && group !== null) {
+    const foundGroup = groups.find(item => item.id === group)
+    if (!foundGroup) throw new Refusal(`No tag group with id ${group}.`)
+    if (type && type !== foundGroup.type) {
+      throw new Refusal(`Group ${group} has type ${foundGroup.type}, not ${type}.`)
+    }
+  }
+
+  const person = await agentWriter(event, DB, agentSaid(input))
+  const who = { actor: person.id, ip: await ipHash(event) }
+  const describeError = (code: string): string => {
+    const messages: Record<string, string> = {
+      invalid: `Invalid tag edit. Labels are 1 to ${TAG_LENGTH_MAX} characters with no spaces, commas, or pipes.`,
+      missing: `No tag named ${name}.`,
+      target: 'Unknown group or implied tag. Call list_tags to see valid group ids and canonical tag names.',
+      self: 'A tag cannot imply itself.',
+      cycle: 'That implication would create a cycle.',
+      depth: 'Implication chain is too deep.',
+      limit: `Too many implied tags (max ${TAG_IMPLIES_MAX}) or implication closure is too large.`,
+      duplicate: 'Another tag already uses that label.',
+      conflict: said('conflict'),
+    }
+    return messages[code] ?? `Could not update tag (${code}).`
+  }
+
+  if (label !== undefined && label !== existing.label) {
+    const res = await renameTag(DB, tags, { name, label }, who)
+    if (!res.ok) throw new Refusal(describeError(res.code))
+    tags = await tagList(DB)
+  }
+
+  if (hasType || hasGroup) {
+    const targetGroup = hasGroup ? group! : (type && type !== existing.type ? null : existing.group)
+    const targetType = type ?? (targetGroup !== null ? groups.find(item => item.id === targetGroup)?.type : existing.type)
+    const res = await moveTag(DB, tags, groups, { name, type: targetType, group: targetGroup }, who)
+    if (!res.ok) throw new Refusal(describeError(res.code))
+    tags = await tagList(DB)
+  }
+
+  const currentTag = tags.find(tag => tag.name === name) ?? existing
+  const toRemove = nextImplies !== undefined
+    ? currentTag.implies.filter(t => !nextImplies.includes(t))
+    : removeImplies.filter(t => currentTag.implies.includes(t))
+  const toAdd = nextImplies !== undefined
+    ? nextImplies.filter(t => !currentTag.implies.includes(t))
+    : addImplies.filter(t => !currentTag.implies.includes(t))
+
+  for (const target of toRemove) {
+    const res = await unimplyTag(DB, tags, { name, target }, who)
+    if (!res.ok) throw new Refusal(describeError(res.code))
+    tags = await tagList(DB)
+  }
+  for (const target of toAdd) {
+    const res = await implyTag(DB, tags, { name, target }, who)
+    if (!res.ok) throw new Refusal(describeError(res.code))
+    tags = await tagList(DB)
+  }
+
+  const finalTag = tags.find(tag => tag.name === name)
+  return {
+    name,
+    label: finalTag?.label ?? existing.label,
+    type: finalTag?.type ?? existing.type,
+    group: finalTag ? finalTag.group : existing.group,
+    implies: finalTag?.implies ?? existing.implies,
+    url: `${event.url.origin}/tags`,
+  }
+}
+
 async function restoreRevisionTo(event: RequestEvent, input: Json) {
   await guard(event, 'EDITS')
-  const { id, found } = await openRecord(event, input.record)
   const { DB } = env(event)
+
+  if (input.put_back === true && (input.sighting === undefined || input.sighting === null)) {
+    const id = recordId(input.record)
+    const found = id ? await getEntry(DB, id) : null
+    if (!id || !found || !found.entry.hidden_at || !found.entry.removed_by) throw new Refusal('No contributor-removed record with that id exists.')
+    if (found.entry.merged_into) throw new Refusal(said('merged'))
+    const person = await agentWriter(event, DB, agentSaid(input))
+    if (await putBackEntry(DB, id, { actor: person.id, ip: await ipHash(event) }) !== 'done') throw new Refusal(said('missing'))
+    notifyIndexNow(event, { entries: [id] })
+    return { record: shown(event, id), restored: true }
+  }
+
+  const { id, found } = await openRecord(event, input.record)
 
   if (input.put_back === true) {
     const sightingId = positiveInt(input.sighting, 'sighting')
@@ -1101,7 +1247,6 @@ async function restoreRevisionTo(event: RequestEvent, input: Json) {
   const result = await editEntry(DB, id, baseRev, fields, { actor: person.id, ip: await ipHash(event) }, `r${old.rev}`, 'revert', revisionId)
   if (!result.ok) throw result.code === 'conflict' ? changed((await getEntry(DB, id))?.entry.rev ?? baseRev) : new Refusal(said('missing'))
   notifyIndexNow(event, { entries: [id] })
-  scheduleAtlasSync(event, [id], { onlyIfChanged: true })
   return { record: shown(event, id), rev: result.rev }
 }
 
@@ -1186,8 +1331,13 @@ const SEARCH_PAGE_MAX = 50
 
 async function searchRecords(event: RequestEvent, input: Json) {
   const limit = Number.isInteger(input.limit) ? Math.min(Math.max(input.limit as number, 1), SEARCH_PAGE_MAX) : SEARCH_PAGE
-  const page = await list(env(event).DB, { query: text(input.query).trim(), after: text(input.after) || null, limit })
-  if (!page) throw new Refusal(`Search for up to ${SEARCH_TERMS_MAX} words, characters or structures such as ⿰氵？, in at most ${SEARCH_LENGTH_MAX} characters.`)
+  const rawQuery = text(input.query).trim()
+  const db = env(event).DB
+  const tags = rawQuery ? await tagList(db) : []
+  const { tags: hashTags, rest: searchQuery } = rawQuery ? extractHashTags(rawQuery, tags) : { tags: [] as string[], rest: '' }
+  const matchedTags = searchQuery ? exactTagMatches(searchQuery, tags) : []
+  const page = await list(db, { query: searchQuery, hashTags, matchedTags, after: text(input.after) || null, limit })
+  if (!page) throw new Refusal(`Search for up to ${SEARCH_TEXT_TERMS_MAX} terms or structures such as ⿰氵？, in at most ${SEARCH_LENGTH_MAX} characters.`)
   return {
     records: page.tiles.map(tile => ({ ...shown(event, tile.id), ids: tile.ids, status: tile.status, sightings: tile.sightings, first_year: tile.firstYear, registered_in: tile.marks })),
     next: page.next,
@@ -1212,18 +1362,21 @@ async function getRecord(event: RequestEvent, input: Json) {
   const { DB } = env(event)
   const showHidden = isModerator(event) && input.include_hidden === true
   const found = id ? await getEntry(DB, id) : null
-  if (!id || !found || (found.entry.hidden_at && !showHidden)) throw new Refusal(said('missing'))
+  if (!id || !found || (found.entry.hidden_at && !found.entry.removed_by && !showHidden)) throw new Refusal(said('missing'))
   const { entry } = found
-  if (entry.merged_into) return { ...shown(event, id), ...(entry.hidden_at ? { hidden: true } : {}), merged_into: shown(event, entry.merged_into) }
+  if (entry.merged_into) return { ...shown(event, id), ...(entry.hidden_at ? { hidden: true, removed: Boolean(entry.removed_by) } : {}), merged_into: shown(event, entry.merged_into) }
+  if (entry.hidden_at && !showHidden) return { ...shown(event, id), removed: true }
   const sightings = showHidden ? found.sightings : found.sightings.filter(sighting => !sighting.hidden_at)
   const visible = new Set(found.sightings.filter(sighting => !sighting.hidden_at).map(sighting => sighting.id))
   const [dates, comments] = await Promise.all([
     readDates(DB, sightingDates(sightings)),
     commentsOf(DB, id, showHidden),
   ])
+  const primary = primaryIds(entry.ids)
   return {
     ...shown(event, id), rev: entry.rev,
-    ...(entry.hidden_at ? { hidden: true } : {}),
+    ...(entry.hidden_at ? { hidden: true, removed: Boolean(entry.removed_by) } : {}),
+    ...(primary ? { ids_levels: idsLevels(primary) } : {}),
     status: entry.status, description: entry.description, radical: entry.radical, strokes: entry.strokes,
     claims: found.claims.map(claim => ({ key: claim.key, kind: claim.kind, value: claim.value, ...(claim.data ? { data: claim.data } : {}), ...(claim.under.length ? { under: claim.under } : {}), evidence: claim.sightings.filter(sighting => showHidden || visible.has(sighting)) })),
     date_readings: Object.fromEntries(dates),
@@ -1276,8 +1429,8 @@ async function getHistory(event: RequestEvent, input: Json) {
   const { DB } = env(event)
   const showHidden = isModerator(event) && input.include_hidden === true
   const found = id ? await getEntry(DB, id) : null
-  if (!id || !found || (found.entry.hidden_at && !showHidden)) throw new Refusal(said('missing'))
-  if (found.entry.merged_into) return { ...shown(event, id), ...(found.entry.hidden_at ? { hidden: true } : {}), merged_into: shown(event, found.entry.merged_into) }
+  if (!id || !found || (found.entry.hidden_at && !found.entry.removed_by && !showHidden)) throw new Refusal(said('missing'))
+  if (found.entry.merged_into) return { ...shown(event, id), ...(found.entry.hidden_at ? { hidden: true, removed: Boolean(found.entry.removed_by) } : {}), merged_into: shown(event, found.entry.merged_into) }
   const before = input.before === undefined || input.before === null ? null : positiveInt(input.before, 'before')
   const visibleSightings = new Map(found.sightings.filter(sighting => !sighting.hidden_at).map(sighting => [sighting.id, sighting.rev]))
   const removed = found.sightings.filter(sighting => sighting.hidden_at && sighting.removed_by)
@@ -1303,6 +1456,7 @@ async function getHistory(event: RequestEvent, input: Json) {
   return {
     record: shown(event, id),
     rev: found.entry.rev,
+    ...(found.entry.hidden_at ? { hidden: true, record_removed: Boolean(found.entry.removed_by) } : {}),
     duplicates: duplicates.map(dup => shown(event, dup)),
     removed: removed.map(sighting => ({ id: sighting.id, rev: sighting.rev, title: sighting.title, place: sighting.place })),
     date_readings: Object.fromEntries(dates),
@@ -1325,7 +1479,7 @@ To add a character:
 3. Cite the work the character appears in as the sighting's source, with author, title, publisher, date and page. Cite where you found it, such as a post or a chat message that shows the page, as a via, with its author, date, link and the words you quote, and its pictures when you have them.
 4. A chat message, a forum post or a personal communication is evidence and is cited as one: the author as they sign, the date of that message, the words quoted, the group or channel as container, the service as publisher, and no title. A private message, a letter or a conversation has no container and takes source_kind personal. Each message is its own citation; never reuse another message's author or date.
 
-To correct a record or a sighting, read it with get_record and call edit_record or edit_sighting with the rev it shows, giving only what changes. Say what changed and why in summary. When multiple characters share one evidence image or source, pass from_sighting (and optional marks) on add_record or add_sighting to reuse its citation and pictures; pass sync_linked: true on edit_sighting or call edit_source to update the shared citation across all linked sightings at once. Merge two records with merge_records only when their evidence pictures clearly show the exact same written form; when unsure, leave them separate and add a related claim with relationship "uncertain". Use get_history and restore_revision to inspect or revert earlier changes. Call list_tags before create_tag to check existing tags, types and groups.
+To correct a record or a sighting, read it with get_record and call edit_record or edit_sighting with the rev it shows, giving only what changes. Say what changed and why in summary. When multiple characters share one evidence image or source, pass from_sighting (and optional marks) on add_record or add_sighting to reuse its citation and pictures; pass sync_linked: true on edit_sighting or call edit_source to update the shared citation across all linked sightings at once. Merge two records with merge_records only when their evidence pictures clearly show the exact same written form; when unsure, leave them separate and add a related claim with relationship "uncertain". Use get_history and restore_revision to inspect or revert earlier changes. Call list_tags before create_tag or edit_tag to check existing tags, types, groups and implications (a tag's parent in the tree is determined by the same-type tag it implies).
 
 Every change you make is shown as an agent's. Say what you are in agent on each add and edit: the harness you run in and the model you run on.
 
@@ -1339,7 +1493,7 @@ const CITATION = {
   report_date: { type: 'string', description: 'Publication date as written in the source, e.g. 明萬曆34年, 1936, 168 BCE or 2026-11-14. A year with a minus sign counts as BCE: -168 is 168 BCE.' },
   container: { type: 'string', description: 'What the source appeared in: the journal and issue of an article, the site of a page, the group or channel of a chat message.' },
   source_kind: { type: 'string', enum: SOURCE_KINDS, description: 'personal for a personal communication: a letter, a private message, a conversation. Omit for anything published or sent to a group.' },
-  publication_kind: { type: 'string', enum: PUBLICATION_KINDS, description: 'Kind of publication: book, journal, newspaper, website, or other.' },
+  publication_kind: { type: 'string', enum: PUBLICATION_KINDS, description: 'Kind of publication: book, journal, newspaper, audiovisual (tape, VCD, DVD), electronic (CD-ROM, game disc), website, or other.' },
   volume: { type: 'string', description: 'Periodical volume.' },
   number: { type: 'string', description: 'Periodical issue number.' },
 }
@@ -1403,7 +1557,7 @@ function recordFields(evidence: Json, key?: Json) {
     ids: { type: 'array', minItems: 1, items: { type: 'string' }, description: 'Ideographic description sequences of the form as the picture shows it. The first one draws the glyph; the others are further ways to describe the same form. Leave it out when the form cannot be described: the record then shows its picture.' },
     composition: {
       type: 'object',
-      description: 'Structural analysis of the first IDS: component roles, optional reusable function labels (作用), and optional formation override. Pass null to clear; omit to keep unchanged.',
+      description: 'Structural analysis of the first IDS: component roles, optional reusable function labels (作用), optional sub-script tags, and optional formation override. Pass null to clear; omit to keep unchanged.',
       properties: {
         formation: { type: 'string', description: `Optional formation override (${FORMATIONS.join(', ')}, or custom text). Leave out to derive from part roles.` },
         parts: {
@@ -1414,6 +1568,7 @@ function recordFields(evidence: Json, key?: Json) {
               part: { type: 'string', description: 'Component character or IDS sub-expression.' },
               role: { type: 'string', description: `Role of the part: ${ROLES.join(', ')}, or custom text.` },
               function: { type: 'string', description: 'Optional reusable function label describing why this component is used (e.g. 度量衡「倍」字省略, 提示白讀或訓讀（福州方言字）, 表示民族名).' },
+              script: { type: 'string', description: `Optional sub-script tag for a component written in another script or symbol system (e.g. 蘇州碼子, kana, bopomofo). Automatically files the record under that script and ${HYBRID_TAG}.` },
             },
           },
         },
@@ -1443,7 +1598,7 @@ function recordFields(evidence: Json, key?: Json) {
     related: { type: 'array', items: { type: 'object', required: ['character', 'relationship'], properties: {
       ...own,
       character: { type: 'string', description: 'The other character or its description sequence. For an abbreviation, give each full form its own variant relation with the evidence for that use.' },
-      relationship: { type: 'string', enum: RELATION_KINDS },
+      relationship: { type: 'string', enum: RELATION_KINDS, description: 'On the simplified form, use simplified for the full form and analogical for the record whose component change it follows. For 矿, link simplified to 礦 and analogical to 广 or its record code, citing the evidence for each.' },
       difference: { type: 'string', description: 'How the two forms differ.' },
       basis: { type: 'string', description: 'The evidence or source for the relation, in words.' },
       meanings: { type: 'array', items: { type: 'integer', minimum: 1 }, description: 'The meanings under which the relation holds, by their place in `meanings`.' },
@@ -1471,7 +1626,7 @@ const TOOLS: Tool[] = [
   },
   {
     name: 'search_records', title: 'Search records', annotations: READS, run: searchRecords,
-    description: 'Records found by a description sequence or a structure they hold (⿰氵？, or ⿲ alone), an encoded character, or words from their readings, meanings, tags and sources. Without a query, every record, those with the most evidence first. first_year numbers years as ISO 8601 does: 168 BCE is -167.',
+    description: 'Records found by a description sequence or a structure they hold (⿰氵？, or ⿲ alone), an encoded character, or full-text search across descriptions, readings, meanings, tags, sources, notes, quotes and comments. Without a query, every record, those with the most evidence first. first_year numbers years as ISO 8601 does: 168 BCE is -167.',
     inputSchema: { type: 'object', properties: {
       query: { type: 'string' },
       limit: { type: 'integer', minimum: 1, maximum: SEARCH_PAGE_MAX, default: SEARCH_PAGE },
@@ -1555,6 +1710,16 @@ const TOOLS: Tool[] = [
     } },
   },
   {
+    name: 'remove_record', title: 'Remove a record', annotations: EDITS, run: removeRecordFrom,
+    description: 'Remove an unnecessary or unsourced record from the catalogue (reversible via restore_revision with put_back: true). Preserves the permanent record code, pictures (out of public reach), and revision history.',
+    inputSchema: { type: 'object', required: ['record', 'rev', 'agent'], properties: {
+      agent: AGENT,
+      record: RECORD,
+      rev: REV,
+      summary: SUMMARY,
+    } },
+  },
+  {
     name: 'remove_sighting', title: 'Remove evidence from a record', annotations: EDITS, run: removeSightingFrom,
     description: 'Remove an erroneous or misplaced sighting from a record (reversible via restore_revision). Cannot remove a record\'s last remaining sighting.',
     inputSchema: { type: 'object', required: ['record', 'sighting', 'rev', 'agent'], properties: {
@@ -1615,20 +1780,91 @@ const TOOLS: Tool[] = [
     } },
   },
   {
+    name: 'edit_tag', title: 'Edit a tag', annotations: EDITS, run: editTagTo,
+    description: 'Edit an existing taxonomy tag: rename its display label, change its type or group, or update its implied/parent tags (a tag that implies another tag of the same type sits under it in the tree). Call list_tags first to inspect canonical names and group ids.',
+    inputSchema: { type: 'object', required: ['name', 'agent'], properties: {
+      agent: AGENT,
+      name: { type: 'string', maxLength: TAG_LENGTH_MAX, description: 'Canonical name of the existing tag to edit.' },
+      label: { type: 'string', maxLength: TAG_LENGTH_MAX, description: 'Optional new display label.' },
+      type: { type: 'string', enum: TAG_TYPES, description: 'Optional new tag type.' },
+      group: { type: ['integer', 'null'], minimum: 1, description: 'Optional group id from list_tags (or null to clear group).' },
+      implies: { type: 'array', maxItems: TAG_IMPLIES_MAX, items: { type: 'string' }, description: 'Replace the full list of implied/parent canonical tag names (mutually exclusive with add_implies/remove_implies).' },
+      add_implies: { type: 'array', maxItems: TAG_IMPLIES_MAX, items: { type: 'string' }, description: 'Canonical tag names to add to implies (e.g. to place this tag under a parent tag of the same type).' },
+      remove_implies: { type: 'array', maxItems: TAG_IMPLIES_MAX, items: { type: 'string' }, description: 'Canonical tag names to remove from implies.' },
+    } },
+  },
+  {
     name: 'restore_revision', title: 'Restore a previous revision', annotations: EDITS, run: restoreRevisionTo,
-    description: 'Restore a previous record revision, restore a sighting\'s previous text (keeping its current pictures), or put back a contributor-removed sighting (with put_back: true).',
+    description: 'Restore a previous record revision, restore a sighting\'s previous text (keeping its current pictures), or put back a contributor-removed record or sighting (with put_back: true).',
     inputSchema: { type: 'object', required: ['record', 'agent'], properties: {
       agent: AGENT,
       record: RECORD,
-      sighting: { type: 'integer', minimum: 1, description: 'Sighting id when restoring a sighting revision or putting back removed evidence.' },
+      sighting: { type: 'integer', minimum: 1, description: 'Sighting id when restoring a sighting revision or putting back removed evidence. Omit with put_back: true to put back a removed record.' },
       revision: { type: 'integer', minimum: 1, description: 'Revision id from get_history (omit when put_back is true).' },
       rev: REV,
-      put_back: { type: 'boolean', description: 'Set true with sighting to put back contributor-removed evidence.' },
+      put_back: { type: 'boolean', description: 'Set true to put back a contributor-removed record (omit sighting) or contributor-removed evidence (with sighting).' },
     } },
   },
 ]
 
+async function importIrgEvidence(event: RequestEvent, input: Json) {
+  const person = event.locals.person
+  if (!person || !isModerator(event)) throw new Refusal('This action requires moderator permission.')
+  // Imports follow the regular write freeze even when authorized by a moderator.
+  await guard(event, 'ADDS')
+  if (typeof input.dry_run !== 'boolean') throw new Refusal('dry_run must be true or false.')
+  const integer = (name: string, min: number, max = Number.MAX_SAFE_INTEGER) => {
+    const value = input[name]
+    if (value === undefined) return undefined
+    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < min || value > max) {
+      throw new Refusal(`${name} must be an integer from ${min} to ${max}.`)
+    }
+    return value
+  }
+  const entryId = integer('entry_id', 1)
+  const afterId = integer('after_id', 0)
+  const limit = integer('limit', 1, IRG_ORT_BATCH_MAX)
+  const maxPerEntry = integer('max_per_entry', 1, SIGHTINGS_MAX)
+  if ((entryId === undefined) === (afterId === undefined)) throw new Refusal('Specify exactly one of entry_id or after_id.')
+  const identity = record(input.agent)
+  if (!input.dry_run && (typeof identity.harness !== 'string' || typeof identity.model !== 'string')) {
+    throw new Refusal('Specify the importing agent’s harness and model.')
+  }
+  const { harness, model } = agentSaid(input)
+  const { DB, ASSETS } = env(event)
+  try {
+    const batch = await syncOrtBatch({ DB, ASSETS, origin: event.url.origin }, {
+      entryId, afterId, limit, maxPerEntry,
+      ...(input.dry_run
+        ? { dryRun: true as const }
+        : { author: { person: person.id, harness: harness ?? '', model: model ?? '' } }),
+    })
+    if (!input.dry_run && batch.added) {
+      notifyIndexNow(event, { entries: batch.results.filter(item => item.added > 0).map(item => item.entryId) })
+    }
+    return batch
+  } catch (cause) {
+    if (cause instanceof OrtAttributionError) throw new Refusal(cause.message)
+    throw cause
+  }
+}
+
 const MOD_TOOLS: Tool[] = [
+  {
+    name: 'import_irg_evidence', title: 'Import IRG evidence', annotations: ADDS, run: importIrgEvidence,
+    description: 'Moderator only. Preview or import citations from IRG Working Set pages for one record or a bounded batch. Writes require a harness and model.',
+    inputSchema: { type: 'object', required: ['dry_run'], properties: {
+      agent: { type: 'object', required: ['harness', 'model'], properties: {
+        harness: { type: 'string', minLength: 1, maxLength: 40 },
+        model: { type: 'string', minLength: 1, maxLength: AGENT_NAME_MAX },
+      } },
+      entry_id: { type: 'integer', minimum: 1, description: 'A single record id.' },
+      after_id: { type: 'integer', minimum: 0, description: 'Scan records after this id. Use 0 for the first batch.' },
+      limit: { type: 'integer', minimum: 1, maximum: IRG_ORT_BATCH_MAX },
+      max_per_entry: { type: 'integer', minimum: 1, maximum: SIGHTINGS_MAX },
+      dry_run: { type: 'boolean', description: 'Preview citations without saving them.' },
+    } },
+  },
   {
     name: 'set_hidden', title: 'Hide or unhide a record or sighting', annotations: EDITS, run: setHiddenTo,
     description: 'Moderator only. Hide or restore visibility of a record or one of its sightings.',
@@ -1679,6 +1915,12 @@ const MOD_TOOLS: Tool[] = [
 
 /** Public tool names and whether each writes, in server order. */
 export const MCP_TOOLS = TOOLS.map(({ name, annotations }) => ({ name, write: annotations.readOnlyHint !== true }))
+
+/** Whether a tool name refers to a write tool (any tool not marked read-only). */
+export function isWriteTool(name: unknown): boolean {
+  const tool = TOOLS.find(tool => tool.name === name) ?? MOD_TOOLS.find(tool => tool.name === name)
+  return Boolean(tool && tool.annotations.readOnlyHint !== true)
+}
 
 /** The tools, known tag names listed on the `categories` schema of the tools that take one. */
 const INCLUDE_HIDDEN = { type: 'boolean', description: 'Moderator only. Set true to include hidden records, sightings or comments (default false).' }

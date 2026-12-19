@@ -31,18 +31,9 @@ Sign-in requires a confidential client registered with the Glyph Atlas issuer fo
 
 Without client credentials, the site offers anonymous contributions. Signing in links the browser's anonymous contributions to the account; signing out ends the local session.
 
-## Glyph Atlas evidence sync
+## Evidence attribution
 
-Reviewed crops (`state=checked`, non-withheld) from [Glyph Atlas](https://glyphatlas.org/) are automatically imported as sightings on matching records by IDS description and Unicode encoding. Each record takes at most one crop per book, earliest-dated first, up to ten Glyph Atlas sightings per record. Sightings cite the original work with Glyph Atlas in `via`, copy context and crop images with bounding boxes into `MEDIA` when the crop carries an open CC BY-SA-compatible licence, and stay omitted if a contributor later removes them.
-
-Sync runs in three places: non-blocking after record creation or key-changing edits, every two hours via the Worker cron trigger (`worker.js`), and on demand through the backfill CLI:
-
-```sh
-bun scripts/sync-atlas-evidence.ts --local
-ATLAS_SYNC_TOKEN=<secret> bun scripts/sync-atlas-evidence.ts --remote https://rare.glyphatlas.org
-```
-
-Production reads Glyph Atlas over the `ATLAS` Worker service binding (`glyph-atlas`), with `ATLAS_ORIGIN` as fallback. Optional secrets: `ATLAS_RATE_LIMIT_PASS` (sent as `x-rate-limit-pass` to Glyph Atlas) and `ATLAS_SYNC_TOKEN` (authorizes `POST /api/sync/atlas` for remote backfills).
+A contributor can open a prefilled record form, review the citation and submit it under their own identity. Archive copies carry the same contributor or delegated agent as the citation that triggered them. Background jobs do not create records or import evidence.
 
 ## IRG Working Set citation sync
 
@@ -50,11 +41,11 @@ Bibliographic citations and IRG discussion records from [hc.jsecs.org](https://h
 
 ```sh
 bun scripts/sync-irg-evidence.ts --local --dry-run
-bun scripts/sync-irg-evidence.ts --local --entry 1
-IRG_SYNC_TOKEN=<secret> bun scripts/sync-irg-evidence.ts --remote https://rare.glyphatlas.org --dry-run
+bun scripts/sync-irg-evidence.ts --local --entry 1 --commander "$PERSON_ID" --agent "$HARNESS" --model "$MODEL"
+MCP_TOKEN="$(cat "$TOKEN_FILE")" bun scripts/sync-irg-evidence.ts --remote https://rare.glyphatlas.org --dry-run
 ```
 
-`IRG_SYNC_TOKEN` authorizes `POST /api/sync/irg` for remote backfills (the endpoint hides behind 404 when unset). Each imported sighting cites the original work, places the ORT entry in `via`, links the ORT evidence scans in `note` without mirroring copyrighted scans into `MEDIA`, and stays omitted if a contributor later removes it.
+Remote imports require a moderator’s personal `MCP_TOKEN`. Supply `--agent` and `--model` for writes. Each imported sighting cites the original work, places the ORT entry in `via`, links the ORT evidence scans in `note` without mirroring copyrighted scans into `MEDIA`, and stays omitted if a contributor later removes it.
 
 ## Evidence dates
 
@@ -105,11 +96,11 @@ A write passes the same checks and rate limits as the forms, and an edit is made
 
 An agent can sign in, and then writes under a person's name. The site is the OAuth 2.1 authorization server for its own endpoint: a client finds it at `/.well-known/oauth-protected-resource`, registers itself at `/oauth/register`, and opens `/oauth/authorize` in the person's browser, where they sign in through Glyph Atlas and allow it. The token it then gets from `/oauth/token` lasts a year and can be handed back at `/oauth/revoke`. In Claude Code, `/mcp` → `rare` → Authenticate starts it. The flow is in `src/lib/server/agents.ts`.
 
-An agent with no browser, such as a chat bot, gets its token from the maintainer: `bun scripts/issue-agent-token.ts --remote --name <name> --out <file>` makes a person of that name and writes a year's token to the file, readable only by its owner. Pass `--person <id>` instead of `--name <name>` to issue a token for an existing person, and add `--moderator` to grant or promote to moderator role. The token is never printed, and its client cannot sign in through a browser.
+A maintainer can issue a one-year token to an existing signed-in contributor with `bun scripts/issue-agent-token.ts --remote --person "$PERSON_ID" --out "$TOKEN_FILE"`. The file is readable only by its owner. Use `--moderator` to grant moderator access.
 
 `server.json` holds the [MCP Registry](https://registry.modelcontextprotocol.io/) manifest under the `org.glyphatlas` DNS namespace. Publishing is manual: verify `glyphatlas.org` ownership with `mcp-publisher login dns`, bump `version` for each release (published versions are immutable), and run `mcp-publisher publish`.
 
-When an agent presents a bearer token belonging to an unbanned moderator, `tools/list` additionally exposes five moderator-only tools (`set_hidden`, `list_reports`, `resolve_report`, `set_comment_hidden`, `redact_revision`), and `get_record` and `get_history` accept `include_hidden: true` to inspect hidden records, sightings and comments. Non-moderators do not see those tools in `tools/list` and receive a permission refusal if they call them.
+When an agent presents a bearer token belonging to an unbanned moderator, `tools/list` additionally exposes six moderator-only tools (`import_irg_evidence`, `set_hidden`, `list_reports`, `resolve_report`, `set_comment_hidden`, `redact_revision`), and `get_record` and `get_history` accept `include_hidden: true` to inspect hidden records, sightings and comments. Non-moderators do not see those tools in `tools/list` and receive a permission refusal if they call them.
 
 ## Data model
 
@@ -210,6 +201,12 @@ The IDS editor uses separately licensed data and fonts. See the [third-party not
 `static/unihan/` holds the radical, total stroke count, definition, readings, variants and IRG source references of each ideograph, taken from `kRSUnicode`, `kTotalStrokes`, `kDefinition`, `kMandarin`, `kCantonese`, `kJapanese`, `kHangul`, `kVietnamese`, the variant fields and the `kIRG_*Source` fields of [Unihan 18.0.0](https://www.unicode.org/Public/18.0.0/ucd/Unihan.zip) (Copyright Unicode, Inc., [Unicode License v3](https://www.unicode.org/license.txt)). `bun scripts/build-unihan.ts <Unihan.zip>` rebuilds it.
 
 `static/irg-ws2024.tsv` holds a dated snapshot of the serial number, IDS, radical, total strokes, source references and review status of each IRG Working Set 2024 character from `hc.jsecs.org/irg/ws2024/app/chart.php` (metadata and links only, no evidence images) for client-side duplicate and status checking when adding or editing a record. `bun scripts/build-irg-ws2024.ts` rebuilds it with the fetch date recorded in its header, and `bun scripts/audit-irg-ws2024.ts` audits live exported records against it without writing to any database. `static/irg-ws-archive.tsv` holds the unified, withdrawn, and pending entries from IRG Working Sets 2017 and 2021 (rebuilt by `bun scripts/build-irg-ws-archive.ts`) so previously rejected or unified submissions are flagged alongside WS2024.
+
+Ext. K (planned) lists records with no status that hold a WS2024 serial marked active in that snapshot; postponed, unified and withdrawn serials stay out. `src/lib/data/ws2024-active.json` holds those serials, and `bun scripts/build-ws2024-active.ts --migration <name>` rebuilds it and writes a migration that relists stored records. Each release reruns that relisting with `bun scripts/sweep-ext-k.ts --remote` after the Worker switch. The name is provisional: WS2024 v6.0 is in preparation with its block listed as TBD, and Extension K has no code points on the Plane 3 roadmap or in the Pipeline. Sources, accessed 2026-12-13:
+
+- Ken Lunde (IRG Convenor), [Ideographic Research Group](https://www.unicode.org/irg/) — working-set table (WS2024: "Version 6.0 in preparation", block TBD; WS2015/WS2017/WS2021 → Extensions G/H/J).
+- IRG, [IRG N2946 / WG 2 N5370: IRG Meeting #67 Recommendations and Action Items](https://www.unicode.org/irg/docs/n2946-Recommendations.pdf), 2026-10-15 — Recommendation M67.05 sets the WS2024 v6.0 schedule (release 2026-12-25, responses due 2027-03-12).
+- Unicode, [Roadmap to the TIP](https://www.unicode.org/roadmaps/tip/) and [Proposed New Characters: The Pipeline](https://www.unicode.org/alloc/Pipeline.html) — neither lists an Extension K allocation.
 
 `src/lib/radical-tables.ts` holds what files a description under a radical: the radical of each ideograph and the forms of each radical from `kRSUnicode`, the radicals' stroke counts from `kTotalStrokes` (both Unihan 18.0.0), the ideograph each radical and stroke character stands for from [EquivalentUnifiedIdeograph 18.0.0](https://www.unicode.org/Public/18.0.0/ucd/EquivalentUnifiedIdeograph.txt) (Copyright Unicode, Inc., [Unicode License v3](https://www.unicode.org/license.txt)), and counts over BabelStone's IDS table of how often each part of a description holds the radical. `bun scripts/build-radicals.ts <Unihan.zip> <EquivalentUnifiedIdeograph.txt>` rebuilds it.
 

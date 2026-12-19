@@ -5,7 +5,6 @@ import { BATCH_ROWS_MAX } from '$lib/limits'
 import { addSighting, citesEvidence, createEntry, getEntryRow, readBoxes, readEntryFields, readSightingFields, SightingLimitError, SIGHTINGS_MAX, validateCiteTargets, type StoredImage } from '$lib/server/entries'
 import { chargeWrites, env, guardWrite, ipHash } from '$lib/server/guard'
 import { archiveCited } from '$lib/server/archive'
-import { scheduleAtlasSync } from '$lib/server/atlas-evidence'
 import { MAX_IMAGE, MAX_THUMB, prepareImage, storeImage } from '$lib/server/image'
 import { notifyIndexNow } from '$lib/server/indexnow'
 import { writer } from '$lib/server/people'
@@ -216,7 +215,6 @@ export const actions: Actions = {
     const person = await writer(event, DB)
     const who = { actor: person.id, ip: await ipHash(event) }
     let first = 0
-    const created: number[] = []
     const touched: number[] = []
     const failed: { row: number; error: 'batchRecord' | 'sightingLimit'; input: { ids: string; record: string; note: string } }[] = []
     for (const [i, row] of rows.entries()) {
@@ -240,14 +238,12 @@ export const actions: Actions = {
       } else {
         const id = await createEntry(DB, row.fields!, sightingFields, rowMedia[i], who)
         first ||= id
-        created.push(id)
         touched.push(id)
       }
     }
     if (!touched.length && failed.length) return reject(400, failed[0].error, values, failed[0].row)
     notifyIndexNow(event, { entries: [...new Set(touched)] })
-    if (created.length) scheduleAtlasSync(event, created)
-    archiveCited(event, [cited])
+    archiveCited(event, person.id, [cited])
     if (failed.length) {
       return fail(409, {
         error: null as string | null,

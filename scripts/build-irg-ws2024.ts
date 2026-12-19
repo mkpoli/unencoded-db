@@ -50,3 +50,6 @@ writeFileSync(outPath, tsv)
 const counts: Record<string, number> = {}
 for (const item of sorted) counts[item.status] = (counts[item.status] ?? 0) + 1
 console.log(`Wrote ${sorted.length} WS2024 entries (${(Buffer.byteLength(tsv) / 1024).toFixed(1)} KiB) to static/irg-ws2024.tsv`, counts)
+
+// Refresh the active-serial snapshot too; add `--migration <name>` to that script to relist stored records.
+await import('./build-ws2024-active')

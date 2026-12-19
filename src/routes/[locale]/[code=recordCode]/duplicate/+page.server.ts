@@ -1,7 +1,7 @@
 import { error, fail, redirect, type RequestEvent } from '@sveltejs/kit'
 import { valuesOf } from '$lib/claims'
 import { recordCode } from '$lib/code'
-import { isRelationKind } from '$lib/related'
+import { isApartKind } from '$lib/related'
 import { claimedBy, getEntry, mergeEntry, relateEntry, tilesOf } from '$lib/server/entries'
 import { tileGlyphs } from '$lib/server/glyphs'
 import { env, guardWrite, ipHash } from '$lib/server/guard'
@@ -56,7 +56,7 @@ export const actions: Actions = {
     const of = recordNamed(String(form.get('of') ?? ''))
     const relationship = form.get('relationship'), difference = String(form.get('difference') ?? '').trim()
     if (!of) return fail(400, { error: 'missing' })
-    if (!isRelationKind(relationship) || difference.length > 5000) return fail(400, { error: 'relatedCharacters' })
+    if (!isApartKind(relationship) || difference.length > 5000) return fail(400, { error: 'relatedCharacters' })
     const db = env(event).DB
     const person = await writer(event, db)
     const later = Math.max(id, of), earlier = Math.min(id, of)

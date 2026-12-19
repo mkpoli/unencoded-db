@@ -37,6 +37,7 @@
   let errorMsg = $state<string | null>(null)
   let newName = $state('')
   let newPlace = $state<string>('general')
+  let newParent = $state('')
   let newImplies = $state('')
   let drafts = $state<Record<string, string>>({})
   let groupDrafts = $state<Record<number, string>>({})
@@ -63,6 +64,26 @@
   // A place as a select's value: a type alone, or a group by its id after `#`.
   const placeValue = (type: TagType, group: number | null) => (group === null ? type : `#${group}`)
   const readPlace = (value: string): { type?: TagType; group: number | null } => value.startsWith('#') ? { group: Number(value.slice(1)) } : { type: value as TagType, group: null }
+  const newPlaceInfo = $derived.by(() => {
+    const parsed = readPlace(newPlace)
+    const type: TagType = parsed.group !== null ? (groupById.get(parsed.group)?.type ?? 'general') : (parsed.type ?? 'general')
+    return { type, group: parsed.group }
+  })
+  const newParentChoices = $derived.by(() => {
+    const section = sections.find(item => item.type === newPlaceInfo.type)
+    if (!section) return []
+    if (newPlaceInfo.group !== null) return section.shelves.find(shelf => shelf.group?.id === newPlaceInfo.group)?.tags ?? []
+    return sectionTags(section)
+  })
+  function onNewPlaceChange() {
+    if (newParent && !newParentChoices.some(item => item.name === newParent)) newParent = ''
+  }
+  function onNewParentChange() {
+    if (!newParent || newPlaceInfo.group !== null) return
+    const section = sections.find(item => item.type === newPlaceInfo.type)
+    const shelf = section?.shelves.find(item => item.group && item.tags.some(tag => tag.name === newParent))
+    if (shelf?.group) newPlace = placeValue(newPlaceInfo.type, shelf.group.id)
+  }
 
   // Which tags are implied by at least one other tag (so they cannot be deleted directly).
   const impliedBy = $derived.by(() => {
@@ -110,20 +131,20 @@
     }
   }
 
-  async function createNew(event: Event) {
-    event.preventDefault()
+  async function createNew() {
     const name = newName.trim()
     if (!name) return
     const place = readPlace(newPlace)
-    const ok = await mutate({ action: 'create', name, ...place, implies: newImplies ? [newImplies] : [] }, 'tag')
+    const implies = [...new Set([newParent, newImplies].filter(Boolean))]
+    const ok = await mutate({ action: 'create', name, ...place, implies }, 'tag')
     if (ok) {
       newName = ''
+      newParent = ''
       newImplies = ''
     }
   }
 
-  async function createGroup(event: Event, type: TagType) {
-    event.preventDefault()
+  async function createGroup(type: TagType) {
     const label = (newGroups[type] ?? '').trim()
     if (!label) return
     if (await mutate({ action: 'group.create', type, label })) newGroups = { ...newGroups, [type]: '' }
@@ -149,8 +170,7 @@
     if (await mutate({ action: 'group.rename', id: group.id, label: next, rev: group.rev })) groupDrafts = without(groupDrafts, group.id)
   }
 
-  async function addAlias(event: Event, tag: Tag) {
-    event.preventDefault()
+  async function addAlias(tag: Tag) {
     const alias = (aliasDrafts[tag.name] ?? '').trim()
     if (alias && await mutate({ action: 'alias', name: tag.name, alias, rev: tag.rev })) aliasDrafts = without(aliasDrafts, tag.name)
   }
@@ -229,11 +249,22 @@
     let x = event.clientX, y = event.clientY, frame = 0, moved = false
     drag = item
     ghost = { x, y }
+    const scroller = (() => {
+      for (let node = board?.parentElement ?? null; node; node = node.parentElement) {
+        const overflow = getComputedStyle(node).overflowY
+        if ((overflow === 'auto' || overflow === 'scroll') && node.scrollHeight > node.clientHeight) return node
+      }
+      return null
+    })()
     const scroll = () => {
       const edge = 72
-      const past = y < edge ? y - edge : y > innerHeight - edge ? y - (innerHeight - edge) : 0
+      const bounds = scroller?.getBoundingClientRect()
+      const top = bounds ? bounds.top : 0
+      const bottom = bounds ? bounds.bottom : innerHeight
+      const past = y < top + edge ? y - (top + edge) : y > bottom - edge ? y - (bottom - edge) : 0
       if (past && moved) {
-        scrollBy({ top: past / 4, behavior: 'instant' })
+        if (scroller) scroller.scrollTop += past / 4
+        else scrollBy({ top: past / 4, behavior: 'instant' })
         drop = target(x, y, item)
       }
       frame = requestAnimationFrame(scroll)
@@ -255,6 +286,7 @@
     }
     const end = (now: PointerEvent | KeyboardEvent) => {
       if (now instanceof KeyboardEvent ? now.key !== 'Escape' : now.pointerId !== event.pointerId) return
+      if (now instanceof KeyboardEvent) now.preventDefault()
       const landing = now.type === 'pointerup' && moved ? drop : null
       stop()
       if (!landing) return
@@ -365,6 +397,7 @@
             maxlength={GROUP_LABEL_MAX}
             value={item.names[code] ?? ''}
             disabled={busy}
+            onkeydown={event => { if (event.key === 'Enter') { event.preventDefault(); event.currentTarget.blur() } }}
             onchange={event => mutate({ action: 'name', subject, ...(subject === 'group' ? { id: key } : { name: key }), locale: code, label: event.currentTarget.value, rev: item.rev })}
           />
         </label>
@@ -493,7 +526,7 @@
     {@render namesEditor('tag', tag.name, own.get(tag.name) ?? tag)}
     {@render notesEditor(own.get(tag.name) ?? tag)}
 
-    <form class="implications" onsubmit={event => addAlias(event, tag)}>
+    <div class="implications">
       <span class="imp-label">{t('tags.aliases')}</span>
       {#each tag.aliases as alias (alias)}
         <span class="alias">
@@ -509,11 +542,12 @@
         aria-label={t('tags.addAlias', { name: tag.label })}
         value={aliasDrafts[tag.name] ?? ''}
         oninput={event => (aliasDrafts = { ...aliasDrafts, [tag.name]: event.currentTarget.value })}
+        onkeydown={event => { if (event.key === 'Enter') { event.preventDefault(); addAlias(tag) } }}
       />
       {#if (aliasDrafts[tag.name] ?? '').trim()}
-        <button class="button" type="submit" disabled={busy}>{t('tags.add')}</button>
+        <button class="button" type="button" disabled={busy} onclick={() => addAlias(tag)}>{t('tags.add')}</button>
       {/if}
-    </form>
+    </div>
 
     <div class="implications">
       <span class="imp-label">{t('tags.carries')}</span>
@@ -577,7 +611,7 @@
 
 <div class="board" class:sorting={drag !== null} bind:this={board}>
   <div class="board-head">
-    <form class="create-bar" onsubmit={createNew}>
+    <div class="create-bar">
       <input
         class="input"
         type="text"
@@ -585,8 +619,9 @@
         placeholder={t('field.tagAdd')}
         aria-label={t('field.tagAdd')}
         bind:value={newName}
+        onkeydown={event => { if (event.key === 'Enter') { event.preventDefault(); createNew() } }}
       />
-      <select class="input" aria-label={t('field.tagPlace')} bind:value={newPlace}>
+      <select class="input" aria-label={t('field.tagPlace')} bind:value={newPlace} onchange={onNewPlaceChange}>
         {#each sections as section (section.type)}
           <optgroup label={t(`tagType.${section.type}`)}>
             <option value={section.type}>{t(`tagType.${section.type}`)}</option>
@@ -596,20 +631,28 @@
           </optgroup>
         {/each}
       </select>
+      {#if newParentChoices.length}
+        <select class="input" aria-label={t('tags.parent')} title={t('tags.parent')} bind:value={newParent} onchange={onNewParentChange}>
+          <option value="">{t('tags.parentNone')}</option>
+          {#each newParentChoices as item (item.name)}
+            <option value={item.name}>{'\u3000'.repeat(depths.get(item.name) ?? 0)}{item.label}</option>
+          {/each}
+        </select>
+      {/if}
       <select class="input" aria-label={t('field.tagImplies')} bind:value={newImplies}>
         <option value="">{t('field.tagImpliesNone')}</option>
         {#each sections as section (section.type)}
           {#if sectionTags(section).length}
             <optgroup label={t(`tagType.${section.type}`)}>
               {#each sectionTags(section) as item (item.name)}
-                <option value={item.name}>{item.label}</option>
+                <option value={item.name}>{'\u3000'.repeat(depths.get(item.name) ?? 0)}{item.label}</option>
               {/each}
             </optgroup>
           {/if}
         {/each}
       </select>
-      <button class="button primary" type="submit" disabled={busy || !newName.trim()}>{t('tags.add')}</button>
-    </form>
+      <button class="button primary" type="button" disabled={busy || !newName.trim()} onclick={createNew}>{t('tags.add')}</button>
+    </div>
     {#if ondone}
       <button class="button" type="button" onclick={ondone}>{t('tags.done')}</button>
     {/if}
@@ -672,7 +715,7 @@
 
       {@render shelfRows(section.type, null, loose.tags)}
 
-      <form class="group-add" onsubmit={event => createGroup(event, section.type)}>
+      <div class="group-add">
         <input
           class="input"
           type="text"
@@ -681,9 +724,10 @@
           aria-label={t('tags.addGroupTo', { type: t(`tagType.${section.type}`) })}
           value={newGroups[section.type] ?? ''}
           oninput={event => (newGroups = { ...newGroups, [section.type]: event.currentTarget.value })}
+          onkeydown={event => { if (event.key === 'Enter') { event.preventDefault(); createGroup(section.type) } }}
         />
-        <button class="button" type="submit" disabled={busy || !(newGroups[section.type] ?? '').trim()}>{t('tags.add')}</button>
-      </form>
+        <button class="button" type="button" disabled={busy || !(newGroups[section.type] ?? '').trim()} onclick={() => createGroup(section.type)}>{t('tags.add')}</button>
+      </div>
     </section>
   {/each}
 

@@ -5,7 +5,8 @@
   import EvidenceDate from '$lib/components/EvidenceDate.svelte'
   import { page } from '$app/state'
   import { claimLabel } from '$lib/claim-label'
-  import { onMount, tick, untrack } from 'svelte'
+  import { afterNavigate } from '$app/navigation'
+  import { onMount, tick, untrack, type Snippet } from 'svelte'
   import Seo from '$lib/components/Seo.svelte'
   import CharacterFields from '$lib/components/CharacterFields.svelte'
   import IdsGlyph from '$lib/components/IdsGlyph.svelte'
@@ -13,6 +14,8 @@
   import GlyphFace from '$lib/components/GlyphFace.svelte'
   import SpellingReport from '$lib/components/SpellingReport.svelte'
   import { GLYPH_STYLES } from '$lib/composer'
+  import EvidenceCuts from '$lib/components/EvidenceCuts.svelte'
+  import EvidenceGroups from '$lib/components/EvidenceGroups.svelte'
   import EvidencePictures from '$lib/components/EvidencePictures.svelte'
   import CopyButton from '$lib/components/CopyButton.svelte'
   import EditLink from '$lib/components/EditLink.svelte'
@@ -20,6 +23,7 @@
   import ShareRecord from '$lib/components/ShareRecord.svelte'
   import { characterLinks, descriptionLinks } from '$lib/links'
   import { cleanIds, encodedCharacter } from '$lib/ids'
+  import { idsLevels } from 'ids-input'
   import { layoutText } from '$lib/layout'
   import { describedTable } from '$lib/encoded'
   import { equivalentSpellings, spellingGroups } from '$lib/ids-variants'
@@ -37,7 +41,7 @@
   import ArchiveLinks from '$lib/components/ArchiveLinks.svelte'
   import type { Fill } from '$lib/encoded'
   import { compositionOf, documentsOf, encodingsOf, idsForms, primaryLayoutOf, supportedBy, valuesOf } from '$lib/claims'
-  import { analyze, partKey, partRoleTones, validPartKey } from '$lib/composition'
+  import { analyze, HYBRID_TAG, indexKey, partRoleTones, validPartKey } from '$lib/composition'
   import { formationLabel, roleLabel, roleTone } from '$lib/composition-labels'
   import { codePage, marksOf, registryLabel } from '$lib/registries'
   import { documentUrl, formatDocumentPage } from '$lib/unicode-docs'
@@ -50,8 +54,9 @@
   import { SITE_ORIGIN, snippet } from '$lib/seo'
   import { recordData } from '$lib/structured-data'
   import type { Sighting, StoredImage } from '$lib/server/entries'
-  import { href, locale, media, t, day, yearName } from '$lib/t'
+  import { href, locale, media, t, day, when, yearName } from '$lib/t'
   import { browseHref } from '$lib/browse-params'
+  import { EXT_K, plannedForExtK } from '$lib/ext-k'
   import { browseReturnHref, canReturnViaHistory, markReturningFrom } from '$lib/browse-return.svelte'
   import { kindName } from '$lib/source-kind'
   import { recordCode, recordName } from '$lib/code'
@@ -66,6 +71,8 @@
   let activeSighting = $state<number | null>(null)
   $effect(() => {
     if (!stemma || typeof IntersectionObserver === 'undefined') { activeSighting = null; return }
+    // Reassigning evidence can move a card to a new group without changing the source graph.
+    void claims
     const cards = [...document.querySelectorAll<HTMLElement>('article[id^="sighting-"]')]
     if (!cards.length) return
     const ratios = new Map<number, number>()
@@ -112,6 +119,25 @@
   let fields = $state<CharacterFields>()
   // The description groups on the page, so each one's report shows its own drawing.
   let formsShown = $state<HTMLElement[]>([])
+  // Repeated fragment clicks and client-side navigation can scroll without
+  // the browser's usual step of opening a closed disclosure first.
+  function reveal(hash: string) {
+    if (!/^#(?:claim|sighting)-/.test(hash)) return
+    const target = document.getElementById(hash.slice(1))
+    const panel = target?.closest('details:not([open])')
+    if (target && panel instanceof HTMLDetailsElement) {
+      panel.open = true
+      target.scrollIntoView({ block: 'start' })
+    }
+  }
+  function revealFragment() { reveal(location.hash) }
+  afterNavigate(revealFragment)
+  function revealRepeated(event: MouseEvent) {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+    const link = (event.target as Element).closest<HTMLAnchorElement>('a[href]')
+    if (link?.href === location.href) reveal(link.hash)
+  }
+
   // The links to a field open the form and focus the field's first control; without scripts the browser
   // opens the form around the fragment target.
   async function edit(event: MouseEvent) {
@@ -192,8 +218,19 @@
   const unicode = $derived(encodings.find(encoding => encoding.charset === 'unicode'))
   const subject = $derived(entry.ids || (unicode && encodedCharacter(unicode.code)))
   const tagsByName = $derived(tagLookup(data.tags))
-  const labels = $derived(tagLabels(localized(data.tags, locale())))
-  const closure = $derived(implicationClosure(valuesOf(claims, 'tag'), data.tags))
+  const localizedTags = $derived(localized(data.tags, locale()))
+  const labels = $derived(tagLabels(localizedTags))
+  const scriptOptions = $derived(localizedTags.filter(tag => tag.type === 'script' && tag.name !== 'han').map(tag => ({ name: tag.name, label: tag.label })))
+  const partScripts = $derived([...new Set((analysis?.parts ?? []).map(part => part.script ?? '').filter(Boolean))])
+  const directScriptTags = $derived(new Set(valuesOf(claims, 'tag').filter(name => tagsByName.get(name)?.type === 'script')))
+  const compositionImplied = $derived.by(() => {
+    const out: { name: string; via: string }[] = []
+    for (const script of partScripts) {
+      if ([...directScriptTags].some(own => own !== script)) out.push({ name: HYBRID_TAG, via: script })
+    }
+    return out
+  })
+  const closure = $derived(implicationClosure(valuesOf(claims, 'tag'), data.tags, compositionImplied))
   const directTags = $derived([...closure.direct].sort((a, b) => TAG_TYPES.indexOf(tagsByName.get(a)?.type ?? 'general') - TAG_TYPES.indexOf(tagsByName.get(b)?.type ?? 'general')))
   const scriptLabels = $derived(directTags.filter(value => tagsByName.get(value)?.type === 'script').map(value => labels.get(value) ?? value))
   const seoTitle = $derived(subject ? `${snippet(subject, 36)} · ${recordLabel}` : recordLabel)
@@ -209,6 +246,7 @@
   const vias = $derived(data.sightings.flatMap(sighting => sighting.vias))
   const structured = $derived(recordData({ locale: locale(), id: entry.id, name: seoTitle, description: seoDescription, siteName: t('app.name'), image: cover && media(cover.image_key), sources, vias, archives: data.archives }))
   const marks = $derived(marksOf(encodings))
+  const extK = $derived(plannedForExtK(entry.status, claims))
   const collections = $derived(COLLECTIONS.filter(collection => valuesOf(claims, 'collection').includes(collection.slug)))
   const brief = (text: string) => [...text].length > 40 ? [...text].slice(0, 39).join('') + '…' : text
   const options = $derived(data.sightings.map(sighting => ({ token: String(sighting.id), value: String(sighting.id), label: `#${sighting.id} ${brief(sighting.place || sighting.title || sighting.url || '')}` })))
@@ -335,11 +373,33 @@
   }
 </script>
 
-<svelte:window onclick={edit} />
+<svelte:window onclick={edit} onclickcapture={revealRepeated} onhashchange={revealFragment} />
+{#if data.removed}
+<Seo noindex title={t('entry.record', { id: recordCode(entry.id) })} />
+<div class="page narrow stack">
+  <div class="row"><a class="text-link back" href={backHref} onclick={returnToBrowse}>← {t('nav.browse')}</a><a class="text-link" href={href(`/${recordCode(entry.id)}/history`)}>{t('entry.history')}</a><a class="text-link" href={href(`/${recordCode(entry.id)}/report`)}>{t('entry.report')}</a></div>
+  <div class="heading"><div class="stack title"><h1><span class="code">{recordCode(entry.id)}</span> <span class="code-name" lang="zh-Hant">{recordName(entry.id)}</span></h1></div></div>
+  <section class="panel stack removed-notice" role="status">
+    <p>{t('entry.removed')}</p>
+    {#if data.removal}
+      <p class="muted small">
+        <a class="text-link" href={href(`/u/${data.removal.by_id}`)}>{data.removal.by_name}</a>
+        {' · '}
+        <time datetime={data.removal.at}>{when(data.removal.at)}</time>
+        {#if data.removal.redacted}{' · '}{t('history.redacted')}{:else if data.removal.summary}{' · '}{data.removal.summary}{/if}
+      </p>
+    {/if}
+    <div class="row">
+      <form method="POST" action="?/putBack"><button class="button" type="submit">{t('entry.putBack')}</button></form>
+      <a class="button" href={href(`/${recordCode(entry.id)}/history`)}>{t('entry.history')}</a>
+    </div>
+  </section>
+</div>
+{:else}
 <Seo data={structured} title={seoTitle} description={seoDescription} image={href(`/${recordCode(entry.id)}/card.png?v=${encodeURIComponent(entry.updated_at)}`)} imageAlt={seoTitle} />
 <div class="page narrow stack">
-  <div class="row"><a class="text-link back" href={backHref} onclick={returnToBrowse}>← {t('nav.browse')}</a><a class="text-link" href={href(`/${recordCode(entry.id)}/history`)}>{t('entry.history')}</a><a class="text-link" href="#discussion">{t('discussion.title')}{#if shownComments}{' '}<span class="count">{shownComments}</span>{/if}</a><a class="text-link" href={href(`/${recordCode(entry.id)}/duplicate`)}>{t('entry.duplicate')}</a><a class="text-link" href={href(`/${recordCode(entry.id)}/report`)}>{t('entry.report')}</a></div>
-  <div class="heading"><div class="stack title"><h1><span class="code">{recordCode(entry.id)}</span> <span class="code-name" lang="zh-Hant">{recordName(entry.id)}</span></h1>{#if entry.status || data.earliest}<div class="row">{#if entry.status}<span class="badge {entry.status}">{t(`status.${entry.status}`)}</span>{/if}{#if data.earliest}<a class="first-seen" href="#sighting-{data.earliest.sighting}" title={t(data.earliest.kind === 'original' ? 'field.originalDate' : 'field.reportDate')}>{t('entry.firstSeen', { year: yearName(Number(data.earliest.year), true) })}</a>{/if}</div>{/if}</div><div class="row"><ShareRecord id={entry.id} /><FavouriteButton id={entry.id} initial={data.favourites.includes(entry.id)} onerror={message => favError = message} /></div></div>
+  <div class="row"><a class="text-link back" href={backHref} onclick={returnToBrowse}>← {t('nav.browse')}</a><a class="text-link" href={href(`/${recordCode(entry.id)}/history`)}>{t('entry.history')}</a><a class="text-link" href="#discussion">{t('discussion.title')}{#if shownComments}{' '}<span class="count">{shownComments}</span>{/if}</a><a class="text-link" href={href(`/${recordCode(entry.id)}/duplicate`)}>{t('entry.duplicate')}</a><a class="text-link" href={href(`/${recordCode(entry.id)}/remove`)}>{t('entry.removeLink')}</a><a class="text-link" href={href(`/${recordCode(entry.id)}/report`)}>{t('entry.report')}</a></div>
+  <div class="heading"><div class="stack title"><h1><span class="code">{recordCode(entry.id)}</span> <span class="code-name" lang="zh-Hant">{recordName(entry.id)}</span></h1>{#if entry.status || extK || data.earliest}<div class="row">{#if entry.status}<span class="badge {entry.status}">{t(`status.${entry.status}`)}</span>{/if}{#if extK}<a class="badge planned" href={browseHref(href(), { block: EXT_K })} title={t('unicodeBlock.plannedNote')}>{t(`unicodeBlock.${EXT_K}`)}</a>{/if}{#if data.earliest}<a class="first-seen" href="#sighting-{data.earliest.sighting}" title={t(data.earliest.kind === 'original' ? 'field.originalDate' : 'field.reportDate')}>{t('entry.firstSeen', { year: yearName(Number(data.earliest.year), true) })}</a>{/if}</div>{/if}</div><div class="row"><ShareRecord id={entry.id} /><FavouriteButton id={entry.id} initial={data.favourites.includes(entry.id)} onerror={message => favError = message} /></div></div>
   {#if favError}<p class="notice bad" role="alert">{favError}</p>{/if}
   {#if entry.hidden_at}<p class="notice bad">{t('entry.hidden')}</p>{/if}
   {#if entry.merged_into}<p class="notice quiet"><a class="text-link" href={href(`/${recordCode(entry.merged_into)}`)}>{t('entry.mergedInto', { id: recordCode(entry.merged_into) })}</a></p>{/if}
@@ -347,13 +407,22 @@
     <div class="head"><h2>{t('entry.structure')}</h2><a class="button small" href="#edit-ids" data-edit="ids" aria-label={t('entry.editField', { field: t('entry.structure') })}>{t('entry.edit')}</a></div>
     {#if sequences.length}
       <div class="identity">
-        <ul class="forms">{#each groups as group, position (group.ids)}<li class="form" bind:this={formsShown[position]}><ul class="styles">{#each GLYPH_STYLES as style (style)}<li><GlyphFace {style}><IdsGlyph ids={group.ids} layout={group.layout} {style} partRoles={group.ids === sequences[0] ? roleColors : null} colorRoles={colorParts} /></GlyphFace></li>{/each}</ul><p class="sequence">{#each group.spellings as spelling, index (spelling)}<span class="ids" class:secondary={index > 0}>{spelling}</span><CopyButton text={spelling} />{/each}</p><SpellingReport record={entry.id} sequence={group.ids} layout={group.layout} drawing={style => formsShown[position]?.querySelector(`.styles > li:nth-child(${GLYPH_STYLES.indexOf(style) + 1}) svg`) ?? null} /></li>{/each}</ul>
+        <ul class="forms">{#each groups as group, position (group.ids)}{@const levels = idsLevels(group.ids)}<li class="form" bind:this={formsShown[position]}><ul class="styles">{#each GLYPH_STYLES as style (style)}<li><GlyphFace {style}><IdsGlyph ids={group.ids} layout={group.layout} {style} partRoles={group.ids === sequences[0] ? roleColors : null} colorRoles={colorParts} /></GlyphFace></li>{/each}</ul><p class="sequence">{#each group.spellings as spelling, index (spelling)}<span class="ids" class:secondary={index > 0}>{spelling}</span><CopyButton text={spelling} />{/each}</p>{#if levels.plain !== levels.detailed || levels.structure !== levels.detailed}<div class="levels">{#if levels.plain !== levels.detailed}<span class="level"><span class="level-label">{t('entry.idsPlain')}</span><span class="ids secondary">{levels.plain}</span><CopyButton text={levels.plain} label={t('entry.idsPlain')} labeled /></span>{/if}{#if levels.structure !== levels.detailed && levels.structure !== levels.plain}<span class="level"><span class="level-label">{t('entry.idsStructure')}</span><span class="ids secondary">{levels.structure}</span><CopyButton text={levels.structure} label={t('entry.idsStructure')} labeled /></span>{/if}</div>{/if}<SpellingReport record={entry.id} sequence={group.ids} layout={group.layout} drawing={style => formsShown[position]?.querySelector(`.styles > li:nth-child(${GLYPH_STYLES.indexOf(style) + 1}) svg`) ?? null} /></li>{/each}</ul>
         <EditLink field="ids" name={t('field.ids')} />
         <div class="others">
           {#each others as spelling (spelling)}<button type="button" class="alt" onclick={() => addIds(spelling)}><span class="ids-text">{spelling}</span><span class="alt-add">+ {t('entry.idsAlternateAdd')}</span></button>{/each}
           <a class="text-link small" href="#edit-ids" onclick={another}>+ {t('entry.idsAnother')}</a>
         </div>
       </div>
+      <EvidenceCuts
+        sightings={data.sightings}
+        dates={data.dates}
+        subject={subject ?? null}
+        recordCode={recordCode(entry.id)}
+        earliestSightingId={data.earliest?.sighting ?? null}
+        preparing={(sightingId, position) => Boolean(preparing[`${sightingId}:${position}`])}
+        ondownload={(sighting, picture, position) => download(sighting, picture, position)}
+      />
       <p class="sites">{#each descriptionLinks(sequences[0], at) as link}<a class="text-link small" href={link.href} target="_blank" rel="noopener" title={link.title}>{link.name} ↗</a>{/each}</p>
     {:else}
       <div class="identity">
@@ -363,7 +432,7 @@
       </div>
     {/if}
     {#if analysis?.tagged}
-      <p class="formation"><span class="label">{t('field.formation')}</span><span class="method">{formationLabel(at, analysis.formation)}</span>{#each analysis.parts.filter(part => part.role || part.func) as part, index (index)}{@const key = partKey(part.part)}{@const tone = roleTone(part.role)}{#if validPartKey(key)}<a class="part part-link" data-role={tone ?? undefined} href={href(`/part/${encodeURIComponent(key)}`)}><span class="part-glyph">{part.part}</span>{#if part.role}<span class="part-role">· {roleLabel(at, part.role)}</span>{/if}{#if part.func}<span class="part-func">{part.func}</span>{/if}</a>{:else}<span class="part" data-role={tone ?? undefined}><span class="part-glyph">{part.part}</span>{#if part.role}<span class="part-role">· {roleLabel(at, part.role)}</span>{/if}{#if part.func}<span class="part-func">{part.func}</span>{/if}</span>{/if}{/each}{#if roleColors}<Switch size="sm" class="color-toggle" checked={colorParts} onchange={value => colorParts = value}><span class="color-swatch" aria-hidden="true"></span><span>{t('entry.colorRoles')}</span></Switch>{/if}<EditLink field="composition" name={t('field.formation')} /></p>
+      <p class="formation"><span class="label">{t('field.formation')}</span><span class="method">{formationLabel(at, analysis.formation)}</span>{#each analysis.parts.filter(part => part.role || part.func || part.script) as part, index (index)}{@const key = indexKey(part.part, part.role)}{@const tone = roleTone(part.role)}{#if validPartKey(key)}<a class="part part-link" data-role={tone ?? undefined} href={href(`/part/${encodeURIComponent(key)}`)}><span class="part-glyph">{part.part}</span>{#if part.role}<span class="part-role">· {roleLabel(at, part.role)}</span>{/if}{#if part.func}<span class="part-func">{part.func}</span>{/if}{#if part.script}<span class="part-script">{labels.get(part.script) ?? part.script}</span>{/if}</a>{:else}<span class="part" data-role={tone ?? undefined}><span class="part-glyph">{part.part}</span>{#if part.role}<span class="part-role">· {roleLabel(at, part.role)}</span>{/if}{#if part.func}<span class="part-func">{part.func}</span>{/if}{#if part.script}<span class="part-script">{labels.get(part.script) ?? part.script}</span>{/if}</span>{/if}{/each}{#if roleColors}<Switch size="sm" class="color-toggle" checked={colorParts} onchange={value => colorParts = value}><span class="color-swatch" aria-hidden="true"></span><span>{t('entry.colorRoles')}</span></Switch>{/if}<EditLink field="composition" name={t('field.formation')} /></p>
     {:else if analysis}
       <p class="formation"><span class="label">{t('field.formation')}</span><EditLink field="composition" name={t('entry.addFormation')} add /></p>
     {/if}
@@ -402,7 +471,7 @@
       <p class="chips">
         {#each directTags as value (value)}
           {@const info = tagsByName.get(value)}
-          <a class="tag-chip" data-tag-type={info?.type ?? 'general'} href={browseHref(href(), { tag: value })}>
+          <a class="tag-chip" data-tag-type={info?.type ?? 'general'} href={href(`/tag/${encodeURIComponent(value)}`)}>
             {labels.get(value) ?? info?.label ?? value}
           </a>
         {/each}
@@ -413,9 +482,18 @@
             class="tag-chip implied"
             data-tag-type={info?.type ?? 'general'}
             title={t('tags.carriedBy', { via: viaNames })}
-            href={browseHref(href(), { tag: implied.name })}
+            href={href(`/tag/${encodeURIComponent(implied.name)}`)}
           >
             {labels.get(implied.name) ?? info?.label ?? implied.name}
+          </a>
+        {/each}
+        {#each partScripts as script (script)}
+          <a
+            class="tag-chip implied"
+            data-tag-type="script"
+            href={browseHref(href(), { contains: script })}
+          >
+            {t('browse.containsChip', { script: labels.get(script) ?? script })}
           </a>
         {/each}
         {#each collections as collection (collection.slug)}<a class="chip-link" href={browseHref(href(), { collection: collection.slug })}>{collection.label}</a>{/each}
@@ -431,7 +509,7 @@
       {#if entry.by_agent}<AgentBadge name={entry.by_agent} model={entry.by_model ?? null} standalone={entry.by_agent === entry.by_name} />{/if}
     </p>
   {/if}
-  <details class="panel" id="edit" bind:open={editOpen}>
+  <details class="panel edit-panel" id="edit" bind:open={editOpen}>
     <summary>{t('entry.edit')}</summary>
     <form class="stack form" method="POST" action="?/edit">
       {#if editing}<p class="notice bad" role="alert">{t(`error.${form?.error}`)}</p>{/if}
@@ -439,7 +517,7 @@
       {#key `${entry.id}:${entry.rev}:${editing}`}
         <CharacterFields bind:this={fields} anchor="edit-ids" exclude={entry.id} encoded={editValues.claims.some(c => c.kind === 'encoding' || (c.kind === 'relation' && c.data?.relationship === 'homograph'))} values={editIds} layout={primaryLayoutOf(editValues.claims)} glyph={editValues.glyph} bind:primary onfill={facts => filled = facts}>
           <div class="sheet">
-            <CompositionField anchor="edit-composition" ids={primary} value={editComposition} />
+            <CompositionField anchor="edit-composition" ids={primary} value={editComposition} scripts={scriptOptions} />
             <IdentityFields anchor="edit-identity" claims={editValues.claims} radical={editValues.radical} strokes={editValues.strokes} fill={filled} ids={primary} />
           </div>
         </CharacterFields>
@@ -451,7 +529,7 @@
         </details>
       {/key}
       <div class="field"><label for="summary">{t('form.summary')}</label><input id="summary" class="input" name="summary" maxlength="500" /></div>
-      {#if editing && form?.error === 'conflict'}<button class="button" type="submit" disabled>{t('form.save')}</button>{:else}<SubmitBar />{/if}
+      <SubmitBar sticky disabled={editing && form?.error === 'conflict'} initialDirty={editing} resetKey={`${entry.id}:${entry.rev}:${editing}`} />
     </form>
   </details>
   {#if entry.status !== 'encoded'}
@@ -468,9 +546,10 @@
   </section>
   {/if}
   <section class="stack">
+    {#snippet heading(toggle: Snippet)}
     <div class="row sightings-head">
-      <div class="row"><h2>{t('entry.sightings')}</h2>{#if derivedCount > 0}<span class="badge">{t('entry.derivedCount', { derived: derivedCount, total: data.sightings.length })}</span>{/if}</div>
-      {#if !stemma && data.sightings.length >= 2}<a class="text-link small" href={href(`/${recordCode(entry.id)}/links`)}>{t('links.edit')}</a>{/if}
+      <div class="row"><h2>{t('entry.sightings')} <span class="count">{data.sightings.length}</span></h2>{#if derivedCount > 0}<span class="badge">{t('entry.derivedCount', { derived: derivedCount, total: data.sightings.length })}</span>{/if}</div>
+      <div class="row">{@render toggle()}{#if !stemma && data.sightings.length >= 2}<a class="text-link small" href={href(`/${recordCode(entry.id)}/links`)}>{t('links.edit')}</a>{/if}</div>
     </div>
     {#if stemma}
       <div class="panel stemma-strip">
@@ -487,7 +566,8 @@
         <StemmaGraph graph={stemma} mode="strip" dates={data.dates} activeSightingId={activeSighting} />
       </div>
     {/if}
-    {#each data.sightings as sighting (sighting.id)}
+    {/snippet}
+    {#snippet card(sighting: Sighting)}
       {@const types = parseSightingTypes(sighting.types)}
       {@const contexts = parseContexts(sighting.contexts)}
       {@const web = sighting.url && /^https?:\/\//i.test(sighting.url) ? sighting.url : null}
@@ -539,19 +619,25 @@
           <a class="text-link small" href={href(`/${recordCode(entry.id)}/report?sighting=${sighting.id}`)}>{t('entry.report')}</a>
         </div>
       </article>
-    {/each}
+    {/snippet}
+    {#key entry.id}
+      <EvidenceGroups {claims} sightings={data.sightings} {heading} {card} />
+    {/key}
     <div class="row"><a class="button primary" href={href(`/${recordCode(entry.id)}/sighting/new`)}>{t('entry.addSighting')}</a></div>
   </section>
   {#if data.related.length}<section class="stack" id="related"><h2>{t('entry.related')}</h2><RelatedRecords records={data.related} /></section>{/if}
   <Discussion entry={entry.id} comments={data.comments} sightings={data.sightings.map(sighting => sighting.id)} about={commenting && form && 'about' in form ? form.about : data.about} moderator={Boolean(data.person?.moderator)} error={commenting ? form?.error : null} draft={commenting && form && 'comment' in form ? form.comment : ''} />
 </div>
+{/if}
 <style>
+  .removed-notice p { margin: 0 }
   .heading { display:flex; flex-wrap:wrap; align-items:flex-start; justify-content:space-between; gap:12px 16px }
   .head { display:flex; align-items:center; justify-content:space-between; gap:12px }
   .line { display:flex; align-items:flex-start; gap:6px } .line .description { margin:0; min-width:0 }
   .senses { position:relative; display:flex; flex-direction:column; gap:8px } .senses > .pen { position:absolute; inset-block-start:-2px; inset-inline-end:0 }
   dt :global(.pencil) { margin-inline-start:4px; vertical-align:-6px }
   summary { cursor:pointer; font-weight:600 } .form { margin-top:18px }
+  .edit-panel { --submit-bar-bg:var(--surface); --submit-bar-bleed-x:20px; --submit-bar-bleed-bottom:20px; --submit-bar-radius:9px }
   .sheet { display:flex; flex-direction:column; gap:10px; padding-top:10px; border-top:1px dashed var(--line) } .filed { margin-top:14px }
   .count { font-variant-numeric:tabular-nums; color:var(--muted) }
   .back { align-self:start; color:var(--muted) } .title { gap:8px } .code { font-variant-numeric:tabular-nums } .code-name { margin-inline-start:6px; font-weight:400; color:var(--muted) } .panel { padding:20px; border:1px solid var(--line); border-radius:10px; background:var(--surface) }
@@ -567,6 +653,10 @@
   .sequence { display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; margin:0; font-size:22px; line-height:1.35 }
   .form + .form .sequence { font-size:16px; color:var(--muted) }
   .sequence .secondary { font-size:16px; color:var(--muted) }
+  .levels { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; margin:0; font-size:15px }
+  .level { display:inline-flex; align-items:center; gap:6px; padding:2px 3px 2px 8px; border:1px solid var(--line); border-radius:8px; background:var(--surface-sunken, var(--surface)) }
+  .level .ids { user-select:text; color:var(--ink) }
+  .level-label { font-size:11.5px; font-weight:500; color:var(--muted) }
   .form :global(.report) { align-self:flex-start }
   .sites { display:flex; flex-wrap:wrap; gap:4px 12px; margin:0 } dd .sites { margin-top:4px }
   .others { display:flex; flex-wrap:wrap; align-items:center; gap:6px 8px; min-width:0 }
@@ -585,6 +675,7 @@
   .part-link:hover, .part-link:focus-visible { border-color:var(--role-ink, var(--accent)); color:var(--role-ink, var(--accent)); box-shadow:inset 0 0 0 1px var(--role-ink, var(--accent)) }
   .part-glyph { color:var(--role-ink, var(--ink)); font-weight:600 }
   .part-func { padding:0 6px; border-radius:999px; background:var(--surface); color:var(--role-ink, var(--accent)); font-size:11.5px }
+  .part-script { padding:0 6px; border-radius:999px; border:1px solid var(--line); color:var(--muted); font-size:11.5px }
   .color-swatch { inline-size:10px; block-size:10px; border-radius:50%; background:linear-gradient(135deg, var(--role-semantic-ink) 50%, var(--role-phonetic-ink) 50%); flex:none }
   :global(.color-toggle[aria-checked="false"]) .color-swatch { background:var(--muted) }
   @media (forced-colors: active) {
@@ -610,10 +701,11 @@
   .button.small { min-height:32px; padding:4px 10px; font-size:12.5px }
   .url { overflow-wrap:anywhere }
   .cited { display:flex; flex-direction:column; align-items:start; gap:4px; min-width:0 }
-  @media(max-width:700px) { .panel { padding:16px } .styles { --face-size:64px; gap:8px } }
+  @media(max-width:700px) { .panel { padding:16px } .edit-panel { --submit-bar-bleed-x:16px; --submit-bar-bleed-bottom:16px } .styles { --face-size:64px; gap:8px } }
   .first-seen { align-self:center; font-size:13px; color:var(--muted); font-variant-numeric:tabular-nums; text-decoration:underline; text-decoration-color:var(--line-strong); text-underline-offset:3px }
   .first-seen:hover { color:var(--ink) }
   .badge.earliest { background:var(--accent-light); color:var(--accent) }
+  .badge.planned { background:none; box-shadow:inset 0 0 0 1px var(--accent); color:var(--accent); text-decoration:none }
   .badge.closeness { background:none; box-shadow:inset 0 0 0 1px var(--line) }
   .attribution { display:flex; flex-wrap:wrap; align-items:center; gap:6px }
   .sightings-head { justify-content:space-between; align-items:baseline }

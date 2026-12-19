@@ -6,11 +6,14 @@
   import { encodedCandidates } from '$lib/candidates'
   import { recordCode } from '$lib/code'
   import { suggest, type Suggested } from '$lib/search-suggestions'
-  import { href, media, t } from '$lib/t'
+  import { matchTags } from '$lib/tag-search'
+  import { localized, type Tag } from '$lib/tags'
+  import { href, locale, media, t } from '$lib/t'
+  import { variantsOf as lookupHanVariants } from '$lib/variants'
   import IdsGlyph from './IdsGlyph.svelte'
   import type { PickedRecord } from './RecordPicker.svelte'
 
-  let { query, onsearch }: { query: string; onsearch: (text: string) => void } = $props()
+  let { query, tags = [], onsearch, ontag }: { query: string; tags?: readonly Tag[]; onsearch: (text: string) => void; ontag?: (name: string) => void } = $props()
 
   const NONE: Suggested = { also: [], written: [], characters: [] }
   let offered = $state.raw<Suggested>(NONE)
@@ -18,10 +21,18 @@
   // The text what is offered answers, so a list for a text since changed is never shown under the new one.
   let answered = $state('')
   const typed = $derived(query.trim())
-  const shown = $derived(answered === typed && (offered.written.length > 0 || offered.characters.length > 0 || records.length > 0))
+  const matchedTags = $derived(ontag && tags.length && typed ? localized(matchTags(typed, tags), locale()) : [])
+  const shown = $derived(matchedTags.length > 0 || (answered === typed && (offered.written.length > 0 || offered.characters.length > 0 || records.length > 0)))
 
   const near = async (ids: string) => (await encodedCandidates(ids)).flatMap(hit => hit.source === 'encoded' ? [{ char: hit.char, ids: hit.ids }] : [])
-  const variantsOf = async (text: string) => [...text].length === 1 ? (await characterFacts(text).catch(() => null))?.variants.map(variant => variant.character) ?? [] : []
+  const variantsOf = async (text: string) => {
+    if ([...text].length !== 1) return []
+    const [han, unihan] = await Promise.all([
+      lookupHanVariants(text, { writtenOnly: true }).then(res => res.links.map(l => l.target), () => [] as string[]),
+      characterFacts(text).then(facts => facts?.variants.map(v => v.character) ?? [], () => [] as string[]),
+    ])
+    return [...new Set([...han, ...unihan])]
+  }
 
   $effect(() => {
     const text = typed
@@ -42,6 +53,21 @@
 
 {#if shown}
   <div class="suggestions" role="group" aria-label={t('search.suggestions')}>
+    {#if matchedTags.length}
+      <section>
+        <h3>{t('nav.tags')}</h3>
+        <ul>
+          {#each matchedTags as item (item.name)}
+            <li>
+              <button type="button" class="pick tag-pick" data-type={item.type} onclick={() => ontag?.(item.name)}>
+                <span class="tag-label">#{item.label}</span>
+                {#if item.n > 0}<span class="tag-count">{item.n}</span>{/if}
+              </button>
+            </li>
+          {/each}
+        </ul>
+      </section>
+    {/if}
     {#if offered.written.length}
       <section>
         <h3>{t('search.written')}</h3>
@@ -54,7 +80,7 @@
     {/if}
     {#if offered.characters.length}
       <section>
-        <h3>{t('status.encoded')}</h3>
+        <h3>{t([...answered].length === 1 ? 'search.variants' : 'status.encoded')}</h3>
         <ul>
           {#each offered.characters as item (item.char)}
             <li><button type="button" class="pick" onclick={() => onsearch(item.char)}><span class="char" lang="zh">{item.char}</span>{#if item.ids}<span class="ids" lang="zh">{item.ids}</span>{/if}</button></li>
@@ -98,5 +124,6 @@
   .plate { display: grid; flex: none; grid-template: 100% / 100%; place-items: center; width: 28px; height: 28px; overflow: hidden; border-radius: 5px; background: var(--surface-tile); color: var(--ink) }
   .plate img { width: 100%; height: 100%; object-fit: contain }
   .code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; font-variant-numeric: tabular-nums }
+  .tag-count { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums }
   @media (max-width: 38rem) { section { grid-template-columns: minmax(0, 1fr) } h3 { padding-block: 0 } }
 </style>

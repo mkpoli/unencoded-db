@@ -276,7 +276,7 @@ export async function agentsOf(db: D1Database, id: string): Promise<AgentIdentit
 }
 
 // A person signs in through Glyph Atlas: this browser's anonymous person, if any, joins the account's.
-export async function joinAtlas(db: D1Database, current: Person | null, sub: string, atlasName: string, session?: string, replacement?: string) {
+export async function joinAtlas(db: D1Database, current: Person | null, sub: string, atlasName: string | undefined, session?: string, replacement?: string) {
   if (current && !current.atlas && !session) throw new Error('Missing session')
   const sessionHash = session ? await hashHex(session) : ''
   const replacementHash = replacement ? await hashHex(replacement) : null
@@ -319,17 +319,120 @@ export const PEOPLE_PAGE = 100
 // Pages past this are refused before the database is read, so an offset stays bounded.
 export const PEOPLE_PAGES = 50
 
-export type Contributor = { id: string; name: string; changes: number; atlas: number }
+export const LEADERBOARD_KINDS = ['all', 'records', 'evidence', 'edits', 'curation', 'streak'] as const
+export type LeaderboardKind = (typeof LEADERBOARD_KINDS)[number]
 
-export function contributorsStatement(db: D1Database, page: number) {
-  // The catalogue's own maintenance and automated Glyph Atlas sync are not human contributors.
-  return db.prepare(`SELECT p.id, p.name, p.changes, p.atlas_sub IS NOT NULL AS atlas FROM people p
-    WHERE p.merged_into IS NULL AND p.changes > 0 AND p.banned_at IS NULL AND p.name NOT IN ('Catalogue maintenance', 'Glyph Atlas')
-    ORDER BY p.changes DESC, p.id LIMIT ? OFFSET ?`).bind(PEOPLE_PAGE + 1, (page - 1) * PEOPLE_PAGE)
+const KIND_COLUMN = {
+  all: 'changes',
+  records: 'records_created',
+  evidence: 'evidence_added',
+  edits: 'edits_made',
+  curation: 'curation_actions',
+  streak: 'streak',
+} as const satisfies Record<LeaderboardKind, string>
+
+export function parseLeaderboardKind(raw: string | null | undefined): LeaderboardKind | null {
+  if (raw === null || raw === undefined || raw === '') return 'all'
+  return (LEADERBOARD_KINDS as readonly string[]).includes(raw) ? (raw as LeaderboardKind) : null
 }
 
-/** Everyone with a change to show, most changes first. */
-export async function contributors(db: D1Database, page: number) {
-  const { results } = await contributorsStatement(db, page).all<Contributor>()
+/** A streak stays active through the following UTC calendar day. */
+export const streakCutoffDay = (nowMs = Date.now()) => new Date(nowMs - 86_400_000).toISOString().slice(0, 10)
+
+export type Contributor = {
+  id: string
+  name: string
+  changes: number
+  records_created: number
+  evidence_added: number
+  edits_made: number
+  curation_actions: number
+  streak: number
+  total: number
+  atlas: number
+}
+
+export type ContributorStanding = {
+  place: number | null
+  total: number
+  changes: number
+  records_created: number
+  evidence_added: number
+  edits_made: number
+  curation_actions: number
+  streak: number
+}
+
+export function contributorsStatement(db: D1Database, page: number, kind: LeaderboardKind = 'all', nowMs = Date.now()) {
+  const col = KIND_COLUMN[kind]
+  const cutoff = streakCutoffDay(nowMs)
+  const totalExpr = kind === 'streak' ? 'CASE WHEN p.last_active_day >= ?1 THEN p.streak ELSE 0 END' : `p.${col}`
+  const streakFilter = kind === 'streak' ? ' AND p.last_active_day >= ?1' : ''
+  return db.prepare(`SELECT p.id, p.name, p.changes, p.records_created, p.evidence_added, p.edits_made, p.curation_actions,
+      CASE WHEN p.last_active_day >= ?1 THEN p.streak ELSE 0 END AS streak,
+      ${totalExpr} AS total,
+      p.atlas_sub IS NOT NULL AS atlas
+    FROM people p
+    WHERE p.merged_into IS NULL AND p.${col} > 0 AND p.banned_at IS NULL${streakFilter}
+    ORDER BY p.${col} DESC, p.id LIMIT ?2 OFFSET ?3`).bind(cutoff, PEOPLE_PAGE + 1, (page - 1) * PEOPLE_PAGE)
+}
+
+/** Everyone with contributions in `kind`, highest count first. */
+export async function contributors(db: D1Database, page: number, kind: LeaderboardKind = 'all', nowMs = Date.now()) {
+  const { results } = await contributorsStatement(db, page, kind, nowMs).all<Contributor>()
   return { people: results.slice(0, PEOPLE_PAGE), next: results.length > PEOPLE_PAGE && page < PEOPLE_PAGES ? page + 1 : null }
+}
+
+/** Indexed rank-position queries for one contributor in `kind`. */
+export function standingPlaceStatements(db: D1Database, kind: LeaderboardKind, value: number, id: string, nowMs = Date.now()) {
+  const col = KIND_COLUMN[kind]
+  const cutoff = streakCutoffDay(nowMs)
+  if (kind === 'streak') {
+    return {
+      ahead: db.prepare(`SELECT COUNT(*) AS n FROM people WHERE merged_into IS NULL AND ${col} > 0 AND ${col} > ?1 AND banned_at IS NULL AND last_active_day >= ?2`).bind(value, cutoff),
+      tied: db.prepare(`SELECT COUNT(*) AS n FROM people WHERE merged_into IS NULL AND ${col} > 0 AND ${col} = ?1 AND id < ?2 AND banned_at IS NULL AND last_active_day >= ?3`).bind(value, id, cutoff),
+    }
+  }
+  return {
+    ahead: db.prepare(`SELECT COUNT(*) AS n FROM people WHERE merged_into IS NULL AND ${col} > 0 AND ${col} > ?1 AND banned_at IS NULL`).bind(value),
+    tied: db.prepare(`SELECT COUNT(*) AS n FROM people WHERE merged_into IS NULL AND ${col} > 0 AND ${col} = ?1 AND id < ?2 AND banned_at IS NULL`).bind(value, id),
+  }
+}
+
+type StandingDbRow = {
+  id: string
+  name: string
+  changes: number
+  records_created: number
+  evidence_added: number
+  edits_made: number
+  curation_actions: number
+  streak: number
+  last_active_day: string | null
+  banned_at: string | null
+  merged_into: string | null
+}
+
+/** One contributor's own standing and 1-based place for `kind`, even outside page 1. */
+export async function contributorStanding(db: D1Database, personId: string, kind: LeaderboardKind = 'all', nowMs = Date.now()): Promise<ContributorStanding | null> {
+  const row = await db.prepare(
+    'SELECT id, name, changes, records_created, evidence_added, edits_made, curation_actions, streak, last_active_day, banned_at, merged_into FROM people WHERE id = ?',
+  ).bind(personId).first<StandingDbRow>()
+  if (!row || row.merged_into || row.banned_at || row.changes <= 0) return null
+  const cutoff = streakCutoffDay(nowMs)
+  const streak = row.last_active_day && row.last_active_day >= cutoff ? row.streak : 0
+  const total = kind === 'streak' ? streak : row[KIND_COLUMN[kind]]
+  const base = {
+    changes: row.changes,
+    records_created: row.records_created,
+    evidence_added: row.evidence_added,
+    edits_made: row.edits_made,
+    curation_actions: row.curation_actions,
+    streak,
+  }
+  if (total <= 0) return { place: null, total: 0, ...base }
+  const { ahead, tied } = standingPlaceStatements(db, kind, total, row.id, nowMs)
+  const [aheadRes, tiedRes] = await db.batch<{ n: number }>([ahead, tied])
+  const place = (aheadRes.results[0]?.n ?? 0) + (tiedRes.results[0]?.n ?? 0) + 1
+  return { place, total, ...base }
 }

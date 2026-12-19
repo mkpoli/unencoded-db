@@ -1,8 +1,9 @@
 import { error, redirect } from '@sveltejs/kit'
-import { FUNCTION_MAX, partKey, validPartKey } from '$lib/composition'
+import { FUNCTION_MAX, partKey, seriesPartners, validPartKey } from '$lib/composition'
 import { parsePath, radicalBase, radicalForms } from '$lib/radicals'
 import { tileGlyphs } from '$lib/server/glyphs'
 import { env } from '$lib/server/guard'
+import { tileCuts } from '$lib/server/tile-cuts'
 import { parsePartCursor, partEntries, partSummary, radicalRecordCount, relatedPartCounts, type PartCursor } from '$lib/server/parts'
 import type { PageServerLoad } from './$types'
 
@@ -37,9 +38,8 @@ export const load: PageServerLoad = async (event) => {
   }
 
   const radical = radicalBase(canonical) ?? parsePath(canonical)
-  const siblingCandidates = radical
-    ? [...new Set(radicalForms(radical).map(partKey))].filter(form => form !== canonical)
-    : []
+  const siblingCandidates = [...new Set([...(radical ? radicalForms(radical).map(partKey) : []), ...seriesPartners(canonical)])]
+    .filter(form => form !== canonical)
 
   const db = env(event).DB
   const [summary, page, radicalCount, related] = await Promise.all([
@@ -48,12 +48,11 @@ export const load: PageServerLoad = async (event) => {
     radical ? radicalRecordCount(db, radical) : Promise.resolve(0),
     siblingCandidates.length ? relatedPartCounts(db, siblingCandidates) : Promise.resolve([]),
   ])
-  const glyphs = await tileGlyphs(
-    event.platform,
-    event.url.origin,
-    page.entries.map(item => item.tile),
-    event.locals.glyphStyle,
-  )
+  const tiles = page.entries.map(item => item.tile)
+  const [glyphs, cuts] = await Promise.all([
+    tileGlyphs(event.platform, event.url.origin, tiles, event.locals.glyphStyle),
+    tileCuts(db, tiles),
+  ])
 
   return {
     part: canonical,
@@ -63,6 +62,7 @@ export const load: PageServerLoad = async (event) => {
     entries: page.entries,
     more: page.more,
     glyphs,
+    cuts,
     radical: radical && radicalCount > 0 ? { path: radical, records: radicalCount } : null,
     related,
   }

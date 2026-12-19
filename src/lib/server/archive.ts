@@ -4,12 +4,6 @@ import { citationHash, tidyCites, tidyVias, type Citation, type SightingFields }
 import { notifyIndexNow } from './indexnow'
 import { editSourceArchive, sourceArchives } from './source-archives'
 
-// A cited web page is copied to the Wayback Machine after the write that cites it, and the copy joins the
-// source's archived copies under the catalogue's maintenance account.
-
-/** Fixed 12-hex person id (matching `PERSON_ID`) of the catalogue's own maintenance, which adds copies. */
-export const ARCHIVER_ID = '00000000a4c1'
-export const ARCHIVER_NAME = 'Catalogue maintenance'
 const WAYBACK = 'https://web.archive.org/'
 
 const ARCHIVE_HOSTS = new Set([
@@ -218,9 +212,6 @@ export async function waybackArchive(url: string, fetchImpl: typeof fetch = fetc
   return null
 }
 
-const ensureArchiver = (db: D1Database) => db.prepare('INSERT OR IGNORE INTO people(id, name, created_at) VALUES (?, ?, ?)')
-  .bind(ARCHIVER_ID, ARCHIVER_NAME, new Date().toISOString()).run()
-
 // The live sources among these that never held a copy. `sqlite_autoindex_sources_1` finds each by its hash,
 // the archive primary key and `source_archive_changes_by_source` check its copies and their history.
 export const UNARCHIVED = `SELECT c.id, c.url FROM sources c WHERE c.hash IN (SELECT value FROM json_each(?1)) AND c.records > 0
@@ -228,31 +219,29 @@ export const UNARCHIVED = `SELECT c.id, c.url FROM sources c WHERE c.hash IN (SE
   AND NOT EXISTS (SELECT 1 FROM source_archive_changes h WHERE h.source_id = c.id)`
 
 /**
- * After a write, copies the web pages its sightings cite to the Wayback Machine and lists each copy on its
+ * Under the citing editor’s identity, copies the web pages its sightings cite to the Wayback Machine and lists each copy on its
  * source, in the background via `waitUntil`. A source that holds or once held a copy is left as it is.
  * No-ops without a `waitUntil` execution context, as in tests.
  */
-export function archiveCited(event: Pick<RequestEvent, 'platform'>, sightings: readonly SightingFields[], fetchImpl: typeof fetch = fetch): void {
+export function archiveCited(event: Pick<RequestEvent, 'platform'>, actor: string, sightings: readonly SightingFields[], fetchImpl: typeof fetch = fetch): void {
   const platform = event.platform
   const db = platform?.env?.DB
   if (!platform?.ctx || !db) return
   const cited: Citation[] = sightings.flatMap(sighting => [sighting, ...tidyVias(sighting.vias), ...tidyCites(sighting.cites)]).filter(citation => archivable(citation.url))
   if (!cited.length) return
-  platform.ctx.waitUntil(archiveSources(event, db, cited, fetchImpl))
+  platform.ctx.waitUntil(archiveSources(event, db, actor, cited, fetchImpl))
 }
 
-export async function archiveSources(event: Pick<RequestEvent, 'platform'>, db: D1Database, cited: readonly Citation[], fetchImpl: typeof fetch = fetch) {
+export async function archiveSources(event: Pick<RequestEvent, 'platform'>, db: D1Database, actor: string, cited: readonly Citation[], fetchImpl: typeof fetch = fetch) {
   try {
     const hashes = [...new Set(await Promise.all(cited.slice(0, MAX_CITED).map(citationHash)))].filter(hash => hash !== null)
     const { results } = await db.prepare(UNARCHIVED).bind(JSON.stringify(hashes)).all<{ id: number; url: string | null }>()
     const added: number[] = []
-    let actor: Promise<unknown> | null = null
     await Promise.allSettled(results.filter(source => archivable(source.url)).slice(0, MAX_BACKGROUND_ARCHIVE).map(async source => {
       const copy = await waybackArchive(source.url!, fetchImpl)
       if (!copy) return
-      await (actor ??= ensureArchiver(db))
       // A copy added or removed by hand meanwhile wins: the add is refused once the source has any copy history.
-      if (await editSourceArchive(db, source.id, copy, false, ARCHIVER_ID, 'first') === 'ok') added.push(source.id)
+      if (await editSourceArchive(db, source.id, copy, false, actor, 'first') === 'ok') added.push(source.id)
     }))
     notifyIndexNow(event, { sources: added })
   } catch (cause) {

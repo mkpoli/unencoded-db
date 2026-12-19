@@ -83,7 +83,7 @@ export const actions: Actions = {
       syncedEntries = synced.updated.map(item => item.entry_id)
     }
     notifyIndexNow(event, { entries: [...new Set([id, ...syncedEntries])], sources: citedBy(sighting) })
-    archiveCited(event, [fields])
+    archiveCited(event, person.id, [fields])
     redirect(303, `/${event.params.locale}/${recordCode(id)}`)
   },
 }

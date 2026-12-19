@@ -222,7 +222,7 @@
       {/each}
       {#if rows.length < BATCH_ROWS_MAX}<div><button type="button" class="button" onclick={() => rows.push(makeRow())}>{t('batch.add')}</button></div>{/if}
     </section>
-    <SubmitBar busy={busy > 0 || sharedBusy || found} label={t('batch.save')} cancel={href()} />
+    <SubmitBar busy={busy > 0 || sharedBusy || found} label={t('batch.save')} cancel={href()} initialDirty={Boolean(form?.error || form?.values)} sticky />
   </form>
 </div>
 <style>

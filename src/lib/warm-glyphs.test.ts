@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
-import { addressesOf, ask, keyOf, KEY_PREFIX, warm, type Addresses } from '../../scripts/warm-glyphs'
+import { addressesOf, ask, HEAD, keyOf, KEY_PREFIX, warm, type Addresses } from '../../scripts/warm-glyphs'
 import { composerDrawing, GLYPH_STYLES } from './composer'
 import { glyphAddress } from './glyph-address'
 
@@ -26,6 +26,17 @@ test('each style has one address for each drawing', () => {
     expect(addresses[style]).toEqual([glyphAddress('⿰山東', null, style), glyphAddress('⿱日木', records[1].layout, style)])
     expect(addresses[style][0]).toContain(encodeURIComponent(composerDrawing(style)))
   }
+})
+
+test('each style is drawn ahead only up to its head, counted in drawings', () => {
+  const many = [records[0], records[0], ...Array.from({ length: 5 }, (_, i) => ({ ids: `⿰木${String.fromCodePoint(0x4e00 + i)}`, layout: null }))]
+  const addresses = addressesOf(many, { sans: 3, serif: 1 })
+  expect(addresses.sans).toEqual([...new Set(many.map(record => glyphAddress(record.ids, record.layout, 'sans')))].slice(0, 3))
+  expect(addresses.serif).toEqual([glyphAddress('⿰山東', null, 'serif')])
+  expect(addresses.woodblock).toHaveLength(6)
+  // Every face covers at least the first page; the default face covers the most.
+  for (const style of GLYPH_STYLES) expect(HEAD[style]).toBeGreaterThanOrEqual(48)
+  expect(Math.max(...Object.values(HEAD))).toBe(HEAD.sans)
 })
 
 test('the key names the set of addresses, whatever their order', () => {
@@ -160,4 +171,24 @@ test('the plan and the run share the folder the settled list is kept in', () => 
   const folder = (command: string) => steps.find(step => step.run?.includes(`warm-glyphs.ts ${command}`))!.run!.split(' ').at(-1)!
   expect(folder('plan')).toBe(folder('warm'))
   expect(steps.find(step => step.uses?.startsWith('actions/cache/save@'))!.with?.path).toBe(`${folder('warm')}/settled.json`)
+})
+
+test('partial progress is saved under a distinct prefix key on failure or cancellation', () => {
+  const saves = steps.filter(step => step.uses?.startsWith('actions/cache/save@'))
+  expect(saves.length).toBe(2)
+  expect(saves[1].if).toContain('failure()')
+  expect(saves[1].if).toContain('cancelled()')
+  expect(saves[1].with?.key?.startsWith(KEY_PREFIX)).toBe(true)
+  expect(saves[1].with?.key).not.toBe(saves[0].with?.key)
+  expect(saves[1].with?.path).toBe(saves[0].with?.path)
+})
+
+test('warm reports incremental settled progress after each style', async () => {
+  const addresses = addressesOf(records)
+  const { options } = site()
+  const snapshots: number[] = []
+  await warm(origin, addresses, [], { ...options, onProgress: s => snapshots.push(s.length) })
+  expect(snapshots.length).toBe(GLYPH_STYLES.length)
+  expect(snapshots[0]).toBe(2)
+  expect(snapshots.at(-1)).toBe(GLYPH_STYLES.length * 2)
 })

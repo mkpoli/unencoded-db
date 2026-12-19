@@ -5,12 +5,13 @@
 import { isDescription, similarStructures } from 'ids-input'
 import type { Descriptions } from './character-tables'
 import { cleanIds } from './ids'
-import { equivalentSpellings, isParts, partSpellings } from './ids-variants'
+import { equivalentSpellings, isParts, lookalikeSpellings, partSpellings, searchSpellings } from './ids-variants'
 
 export const SPELLINGS_SHOWN = 6
 export const CHARACTERS_SHOWN = 8
+export const VARIANTS_SHOWN = 16
 
-export type Written = { text: string; kind: 'description' | 'spelling' | 'similar' }
+export type Written = { text: string; kind: 'description' | 'spelling' | 'lookalike' | 'similar' }
 export type Suggested = {
   /** The other spellings the search is made under, as the browse page sends them. */
   also: string[]
@@ -30,16 +31,17 @@ export async function suggest(text: string, table: Descriptions, near: (ids: str
   if (!typed) return { also: [], written: [], characters: [] }
   if ([...typed].length === 1) {
     const written = descriptionsOf(typed, table).slice(0, SPELLINGS_SHOWN).map(description => ({ text: description, kind: 'description' as const }))
-    return { also: isParts(typed) ? partSpellings(typed, table).slice(1) : [], written, characters: variants.slice(0, CHARACTERS_SHOWN).map(char => ({ char, ids: described(char) })) }
+    return { also: isParts(typed) ? partSpellings(typed, table).slice(1) : [], written, characters: variants.slice(0, VARIANTS_SHOWN).map(char => ({ char, ids: described(char) })) }
   }
   const whole = isDescription(typed)
   // A structure left open and a word are searched as typed.
   if (!whole && !isParts(typed)) return { also: [], written: [], characters: [] }
-  const spellings = (whole ? equivalentSpellings(typed, table) : partSpellings(typed, table)).slice(1)
+  const spellings = whole ? searchSpellings(typed, table) : partSpellings(typed, table).slice(1)
   const characters = (await near(typed)).slice(0, CHARACTERS_SHOWN).map(hit => ({ char: hit.char, ids: hit.ids }))
   // The spellings listed are of the very same form; a part swapped for one IWDS counts with it is searched and not listed.
   const same = whole ? equivalentSpellings(typed, table, undefined, false).slice(1) : spellings
   const written: Written[] = same.slice(0, SPELLINGS_SHOWN).map(spelling => ({ text: spelling, kind: 'spelling' }))
+  if (whole) for (const lookalike of lookalikeSpellings(typed)) written.push({ text: lookalike, kind: 'lookalike' })
   if (whole) for (const similar of similarStructures(typed)) written.push({ text: similar, kind: 'similar' })
   return { also: spellings, written, characters }
 }

@@ -3,7 +3,7 @@
   import RecordPicker from '$lib/components/RecordPicker.svelte'
   import Tile from '$lib/components/Tile.svelte'
   import { recordCode } from '$lib/code'
-  import { RELATION_KINDS } from '$lib/related'
+  import { isApartKind, RELATION_KINDS } from '$lib/related'
   import { href, media, t } from '$lib/t'
   let { data, form } = $props()
   const other = $derived(data.pair?.find(tile => tile.id !== data.id))
@@ -39,7 +39,7 @@
           <label for="relationship">{t('field.relatedRelationship')}</label>
           <select class="input" id="relationship" name="relationship" required>
             <option value="" hidden></option>
-            {#each RELATION_KINDS as kind}<option value={kind}>{t(`relationship.${kind}`)}</option>{/each}
+            {#each RELATION_KINDS.filter(isApartKind) as kind}<option value={kind}>{t(`relationship.${kind}`)}</option>{/each}
           </select>
         </div>
         <div class="field">

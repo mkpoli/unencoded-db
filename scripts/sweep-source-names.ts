@@ -10,7 +10,7 @@ let after = 0, corrected = 0
 for (;;) {
   const query = `SELECT id, hash, coalesce(title, url, author, publisher, report_date, container, '') AS name, name_lookup, records,
       author, container, url, (SELECT json_group_array(json_array(lookup, author)) FROM source_keys WHERE source_id = sources.id) AS keys
-    FROM sources WHERE id > ${after} ORDER BY id LIMIT 500`
+    FROM sources WHERE id > ${after} ORDER BY id LIMIT 250`
   const rows: Row[] = JSON.parse(executeD1(where, '--json', '--command', query))[0].results
   if (!rows.length) break
   const updates = rows.flatMap(row => {

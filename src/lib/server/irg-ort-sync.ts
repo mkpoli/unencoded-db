@@ -8,11 +8,9 @@ import { mapOrtSourceToSighting, parseOrtPage, type OrtWorkingSet } from '$lib/i
 import { irgLinks } from '$lib/irg-ws'
 import { boundedBody } from './body-limit'
 import { addSighting, getEntry, SIGHTINGS_MAX, SightingLimitError, type Sighting } from './entries'
+import { assertAgentActor, cleanAgentName, resolveAgentActor } from './people'
 import { irgSourcesForChecked, type UnihanAssets } from './unihan'
 
-/** Fixed 12-hex person id (matching `PERSON_ID`) for automated IRG Working Set bibliographic imports. */
-export const IRG_ORT_ACTOR_ID = '000000001260'
-export const IRG_ORT_ACTOR_NAME = 'IRG Working Set'
 export const IRG_ORT_SIGHTINGS_MAX = 5
 export const IRG_ORT_BATCH_DEFAULT = 10
 export const IRG_ORT_BATCH_MAX = 50
@@ -54,10 +52,38 @@ export type OrtBatchEnv = {
   fetcher?: OrtFetch
 }
 
-export async function ensureIrgOrtActor(db: D1Database, now = () => Date.now()): Promise<string> {
-  await db.prepare('INSERT OR IGNORE INTO people(id, name, created_at) VALUES (?, ?, ?)')
-    .bind(IRG_ORT_ACTOR_ID, IRG_ORT_ACTOR_NAME, new Date(now()).toISOString()).run()
-  return IRG_ORT_ACTOR_ID
+type OrtMode = { dryRun: true } | { dryRun?: false; author: { person: string; harness: string; model: string } }
+type OrtWriter = { actor: string; ip: null }
+
+export class OrtAttributionError extends Error {}
+
+/** A personal token can name the commander or an agent already bound to that person. */
+async function ortWriter(db: D1Database, options: OrtMode): Promise<OrtWriter | null> {
+  if (options.dryRun === true) return null
+  const author = options.author
+  const agent = cleanAgentName(author?.harness)
+  const model = cleanAgentName(author?.model)
+  if (agent && agent.length > 40) throw new OrtAttributionError('The importing harness name must be at most 40 characters.')
+  if (!author?.person || !agent || !model) {
+    throw new OrtAttributionError('IRG imports require a person, harness and model.')
+  }
+  const owner = await db.prepare(`
+    SELECT p.agent, p.name, p.agent_model FROM people p
+    JOIN people m ON m.id = COALESCE(p.merged_into, p.id)
+    WHERE p.id = ? AND p.banned_at IS NULL AND m.banned_at IS NULL
+      AND m.agent = 0 AND m.merged_into IS NULL AND (p.agent = 1 OR p.id = m.id)
+  `).bind(author.person).first<{ agent: number; name: string; agent_model: string }>()
+  if (!owner || (owner.agent && (owner.name !== agent || owner.agent_model !== model))) {
+    throw new OrtAttributionError('The importing agent must belong to the authorizing person and match the declared harness and model.')
+  }
+  const writer = owner.agent
+    ? { actor: author.person, ip: null }
+    : await resolveAgentActor(db, { commander: author.person, agent, model })
+  if (!owner.agent && await db.prepare('SELECT 1 FROM people WHERE id = ? AND banned_at IS NOT NULL').bind(writer.actor).first()) {
+    throw new OrtAttributionError('This importing agent is banned.')
+  }
+  await assertAgentActor(db, writer.actor)
+  return writer
 }
 
 /** Validates and extracts the working-set slug from an hc.jsecs.org ORT URL, or null. */
@@ -188,21 +214,18 @@ async function fetchOrtHtml(url: string, fetcher: OrtFetch): Promise<string | nu
   }
 }
 
-/**
- * Syncs bibliographic evidence citations from IRG Working Set ORT pages onto one record.
- * Existing sightings (including contributor-removed ones) are never duplicated or restored.
- */
-export async function syncOrtEntry(
-  db: D1Database,
-  entryId: number,
-  options: {
-    unihanSources?: Record<string, readonly string[]>
-    fetcher?: OrtFetch
-    maxPerEntry?: number
-    dryRun?: boolean
-    now?: () => number
-  } = {},
-): Promise<OrtSyncResult> {
+type OrtEntryOptions = {
+  unihanSources?: Record<string, readonly string[]>
+  fetcher?: OrtFetch
+  maxPerEntry?: number
+}
+
+/** Previously attached citations stay excluded even after their sightings have been removed. */
+export async function syncOrtEntry(db: D1Database, entryId: number, options: OrtEntryOptions & OrtMode) {
+  return importOrtEntry(db, entryId, options, await ortWriter(db, options))
+}
+
+async function importOrtEntry(db: D1Database, entryId: number, options: OrtEntryOptions, writer: OrtWriter | null): Promise<OrtSyncResult> {
   const found = await getEntry(db, entryId)
   if (!found || found.entry.hidden_at || found.entry.merged_into) {
     return { entryId, targets: 0, added: 0, skipped: 0, refs: [] }
@@ -215,7 +238,6 @@ export async function syncOrtEntry(
   if (cap <= 0) return { entryId, targets: targets.length, added: 0, skipped: targets.length, refs: [] }
 
   const fetcher: OrtFetch = options.fetcher ?? fetch
-  let actor: string | null = null
   let added = 0
   let skipped = 0
   const refs: string[] = []
@@ -240,11 +262,10 @@ export async function syncOrtEntry(
         continue
       }
 
-      if (!options.dryRun) {
-        actor ??= await ensureIrgOrtActor(db, options.now)
+      if (writer) {
         const fields = mapOrtSourceToSighting(record, source)
         try {
-          await addSighting(db, entryId, fields, [], { actor, ip: null })
+          await addSighting(db, entryId, fields, [], writer)
         } catch (err) {
           if (err instanceof SightingLimitError) {
             return { entryId, targets: targets.length, added, skipped, refs }
@@ -285,10 +306,9 @@ export async function syncOrtBatch(
     limit?: number
     maxPerEntry?: number
     delayMs?: number
-    dryRun?: boolean
-    now?: () => number
-  } = {},
+  } & OrtMode,
 ): Promise<OrtBatchResult> {
+  const writer = await ortWriter(env.DB, options)
   const limit = Math.max(1, Math.min(options.limit ?? IRG_ORT_BATCH_DEFAULT, IRG_ORT_BATCH_MAX))
   const afterId = Math.max(0, options.afterId ?? 0)
   const delayMs = Math.max(
@@ -346,13 +366,11 @@ export async function syncOrtBatch(
       }
       if (!ortTargetsForClaims(claims, unihanSources).length) continue
       if (processed > 0 && delayMs > 0) await new Promise(resolve => setTimeout(resolve, delayMs))
-      const result = await syncOrtEntry(env.DB, row.id, {
+      const result = await importOrtEntry(env.DB, row.id, {
         unihanSources,
         fetcher: env.fetcher,
         maxPerEntry: options.maxPerEntry,
-        dryRun: options.dryRun,
-        now: options.now,
-      })
+      }, writer)
       processed++
       added += result.added
       results.push(result)

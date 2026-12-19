@@ -219,7 +219,7 @@ test('a moderator merges an agent into its commander, keeping agent and model se
   await expect(merging(db, agent.id, { into: commander.id, confirm: commander.id, agent: 'DSH', confirm_agent: 'DSH', model: 'DeepSeek Flash', confirm_model: 'DeepSeek Flash' })).rejects.toMatchObject({ status: 303, location: `/en/u/${commander.id}` })
 
   // All 6 changes roll into the commander, and only the commander appears on /u.
-  expect(await contributors(db, 1)).toEqual({ people: [{ id: commander.id, name: 'Commander', changes: 6, atlas: 1 }], next: null })
+  expect(await contributors(db, 1)).toMatchObject({ people: [{ id: commander.id, name: 'Commander', changes: 6, total: 6, atlas: 1 }], next: null })
   expect(await agentsOf(db, commander.id)).toEqual([
     { name: 'Claude Code', model: null },
     { name: 'Claude Code', model: 'Opus 5.5' },

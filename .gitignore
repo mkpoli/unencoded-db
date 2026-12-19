@@ -9,3 +9,6 @@ shots/
 worktrees/
 tmp/
 .warm-glyphs/
+static/variants/
+static/variants-ids/
+static/variants-meta/

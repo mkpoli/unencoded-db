@@ -1,7 +1,9 @@
 import { describe, expect, test } from 'bun:test'
 import { newClaim, readClaims, type Claim } from '$lib/claims'
-import { analyze, composeValue, parseComposition, partKey, partRoleRowsOf, partRoleTones, roleTone } from '$lib/composition'
+import { analyze, composeValue, HYBRID_TAG, inferPartScript, parseComposition, partKey, partRoleRowsOf, partRoleTones, partScriptsOf, seriesPartners, roleTone } from '$lib/composition'
+import { implicationClosure } from '$lib/tags'
 import { createEntry, editEntry, mergeEntry, setHidden, type EntryFields, type SightingFields } from './entries'
+import { createTag, deleteTag, tagList } from './tags'
 import { listParts, parsePartCursor, partCountsByKeysStatement, partCountsStatement, partEntries, partEntriesStatement, partFunctionCountsStatement, partFunctionSuggestionsStatement, partSuggestions, partSummary, radicalRecordCountStatement, relatedPartsStatement } from './parts'
 import { openTestDb } from './testdb'
 import { load as partPageLoad } from '../../routes/[locale]/part/[part]/+page.server'
@@ -43,6 +45,18 @@ describe('part functions', () => {
       { part: '亻', role: 'semantic', func: '提示白讀或訓讀（福州方言字）' },
       { part: '汝', role: 'phonetic', func: '' },
     ])
+
+    // A merged phonetic component is indexed under the head of its series; other roles keep their own key.
+    expect(partRoleRowsOf('⿰魚𪟽', parseComposition(composeValue('⿰魚𪟽', ['魚', '𪟽'], ['semantic', 'phonetic'], null)))).toEqual([
+      { part: '魚', role: 'semantic', func: '' },
+      { part: '𠤕', role: 'phonetic', func: '' },
+    ])
+    expect(partRoleRowsOf('⿰𪟽魚', parseComposition(composeValue('⿰𪟽魚', ['𪟽', '魚'], ['semantic', 'phonetic'], null)))[0].part).toBe('𪟽')
+    expect(seriesPartners('𠤕')).toEqual(['𪟽'])
+    expect(seriesPartners('𪟽')).toEqual(['𠤕'])
+    expect(seriesPartners('羅')).toEqual(['𪜀', '𱺵'])
+    expect(seriesPartners('𱺵')).toEqual(['羅', '𪜀'])
+    expect(partRoleRowsOf('⿱罒𪜀', parseComposition(composeValue('⿱罒𪜀', ['罒', '𪜀'], ['semantic', 'phonetic'], null)))[1].part).toBe('羅')
 
     // Without functions, `readClaims` omits the `functions` property.
     const form = new FormData()
@@ -296,5 +310,120 @@ describe('part functions', () => {
       .map(row => row.detail)
       .join('\n')
     expect(degraded).toContain('USE TEMP B-TREE FOR ORDER BY')
+  })
+
+  test('component sub-script annotations auto-file under the script and 混種字 without polluting part_function_counts', async () => {
+    const { db, raw } = open()
+    await createTag(db, await tagList(db), { name: '蘇州碼子', type: 'script' }, who)
+
+    // Round-trip composeValue / parseComposition / analyze / partRoleRowsOf / partScriptsOf / readClaims.
+    const compJson = composeValue('⿸十〦', ['十', '〦'], ['semantic', ''], null, ['', ''], ['', '蘇州碼子'])
+    const parsed = parseComposition(compJson)
+    expect(parsed?.scripts).toEqual(['', '蘇州碼子'])
+    expect(partScriptsOf('⿸十〦', parsed)).toEqual(['蘇州碼子'])
+    expect(partRoleRowsOf('⿸十〦', parsed)).toEqual([
+      { part: '十', role: 'semantic', func: '' },
+      { part: '〦', role: '', func: '', script: '蘇州碼子' },
+    ])
+
+    const form = new FormData()
+    form.append('ids', '⿸十〦')
+    form.set('composition', compJson)
+    const claimsFromForm = readClaims(form, []).claims
+    expect(claimsFromForm.find(c => c.kind === 'composition')?.data).toEqual({
+      parts: ['十', '〦'],
+      roles: ['semantic', ''],
+      scripts: ['', '蘇州碼子'],
+      formation: null,
+    })
+
+    // Create record with only `han` tag + component `script: 蘇州碼子`.
+    const id = await createEntry(db, fields([
+      newClaim('ids', '⿸十〦'),
+      newClaim('tag', 'han'),
+      newClaim('composition', '⿸十〦', { parts: ['十', '〦'], roles: ['semantic', ''], scripts: ['', '蘇州碼子'], formation: null }),
+    ]), seen(), [], who)
+
+    const tagsOf = (entryId: number) =>
+      (raw.query("SELECT tag FROM entry_tags WHERE entry_id = ? AND (tag LIKE 't:%' OR tag LIKE 'cs:%') ORDER BY tag").all(entryId) as { tag: string }[]).map(r => r.tag)
+    const countOf = (key: string) =>
+      (raw.query('SELECT n FROM tag_counts WHERE tag = ?').get(key) as { n: number } | null)?.n ?? 0
+
+    // Component script files under `cs:蘇州碼子` + `t:混種字`, keeping `t:蘇州碼子` pure for primary script.
+    expect(tagsOf(id)).toEqual(['cs:蘇州碼子', 't:han', `t:${HYBRID_TAG}`])
+    expect(countOf(`t:${HYBRID_TAG}`)).toBe(1)
+    expect(countOf('cs:蘇州碼子')).toBe(1)
+    expect(countOf('t:蘇州碼子')).toBe(0)
+
+    // Script-only component (`role: '', func: ''`) must NOT pollute part_function_counts with func=''.
+    expect(raw.query("SELECT * FROM part_function_counts WHERE func = ''").all()).toEqual([])
+    expect(raw.query("SELECT n FROM part_counts WHERE part = '〦'").get()).toEqual({ n: 1 })
+
+    // A tag referenced by a component script cannot be deleted while in use.
+    const delRefused = await deleteTag(db, await tagList(db, true), { name: '蘇州碼子' }, who)
+    expect(delRefused).toEqual({ ok: false, code: 'used' })
+
+    // No false positive: Katakana-shaped Han component without script annotation is NOT filed under cs:kana or 混種字.
+    const plainId = await createEntry(db, fields([
+      newClaim('ids', '⿰木ト'),
+      newClaim('tag', 'han'),
+      newClaim('composition', '⿰木ト', { parts: ['木', 'ト'], roles: ['semantic', 'phonetic'], formation: null }),
+    ]), seen(), [], who)
+    expect(tagsOf(plainId)).toEqual(['t:han'])
+
+    // No false positive: component script matching the record's sole script does NOT fire 混種字.
+    const sameScriptId = await createEntry(db, fields([
+      newClaim('ids', '⿰木日'),
+      newClaim('tag', 'han'),
+      newClaim('composition', '⿰木日', { parts: ['木', '日'], roles: ['semantic', 'phonetic'], scripts: ['', 'han'], formation: null }),
+    ]), seen(), [], who)
+    expect(tagsOf(sameScriptId)).toEqual(['cs:han', 't:han'])
+
+    // No region implication leak: a `nom` component on a `han` record does NOT file it under `t:越南` or `t:nom`.
+    const nomPartId = await createEntry(db, fields([
+      newClaim('ids', '⿰木𡨸'),
+      newClaim('tag', 'han'),
+      newClaim('composition', '⿰木𡨸', { parts: ['木', '𡨸'], roles: ['semantic', 'phonetic'], scripts: ['', 'nom'], formation: null }),
+    ]), seen(), [], who)
+    expect(tagsOf(nomPartId)).toEqual(['cs:nom', 't:han', `t:${HYBRID_TAG}`])
+
+    // No false negative: Kanji-styled component explicitly marked `script: kana` IS filed under cs:kana and 混種字.
+    const kanjiKanaId = await createEntry(db, fields([
+      newClaim('ids', '⿰舟力'),
+      newClaim('tag', 'han'),
+      newClaim('composition', '⿰舟力', { parts: ['舟', '力'], roles: ['semantic', 'phonetic'], scripts: ['', 'kana'], formation: null }),
+    ]), seen(), [], who)
+    expect(tagsOf(kanjiKanaId)).toEqual(['cs:kana', 't:han', `t:${HYBRID_TAG}`])
+    expect(countOf(`t:${HYBRID_TAG}`)).toBe(3)
+
+    // Clearing the component script removes cs:蘇州碼子 and decrements 混種字.
+    await editEntry(db, id, 1, fields([
+      newClaim('ids', '⿸十〦'),
+      newClaim('tag', 'han'),
+      newClaim('composition', '⿸十〦', { parts: ['十', '〦'], roles: ['semantic', 'symbol'], formation: null }),
+    ]), who, null)
+    expect(tagsOf(id)).toEqual(['t:han'])
+    expect(countOf('cs:蘇州碼子')).toBe(0)
+    expect(countOf(`t:${HYBRID_TAG}`)).toBe(2)
+
+    // Client-side implicationClosure expands component-derived extra tags + downstream implications.
+    const closure = implicationClosure(
+      ['han'],
+      [
+        { name: 'han', implies: [] },
+        { name: 'nom', implies: ['越南'] },
+        { name: '越南', implies: [] },
+        { name: HYBRID_TAG, implies: [] },
+      ],
+      [{ name: 'nom', via: '𡨸' }, { name: HYBRID_TAG, via: 'nom' }],
+    )
+    expect(closure.direct).toEqual(['han'])
+    // inferPartScript pre-fills common embedded scripts for editor review.
+    expect(inferPartScript('〦')).toBe('蘇州碼子')
+    expect(inferPartScript('〸')).toBe('蘇州碼子')
+    expect(inferPartScript('カ')).toBe('kana')
+    expect(inferPartScript('ま')).toBe('kana')
+    expect(inferPartScript('ㄅ')).toBe('bopomofo')
+    expect(inferPartScript('木')).toBe('')
   })
 })

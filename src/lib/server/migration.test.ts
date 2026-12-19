@@ -184,7 +184,7 @@ test('0005 gives every claim a key, a list of sightings and a scope, in claims a
   expect(journal.filter(row => !versions.some(version => version.id === row.id)).map(row => row.snapshot)).toEqual([sighting, '{}', '{"revision":4}', '{}', '{"from":3}'])
 
   // An old version is restored through the store, with its keys and the sighting it rested on.
-  for (const name of ['0006_registry_tags.sql', '0007_entry_marks.sql', '0010_entry_layout.sql', '0011_no_default_status.sql', '0012_tag_sightings.sql', '0013_tag_shuffle.sql', '0014_source_order.sql', '0019_via_chain.sql', '0016_tag_year.sql', '0018_first_sighting.sql', '0023_categories.sql', '0024_category_rows.sql', '0026_typed_tags.sql', '0027_date_readings.sql', '0028_publishers.sql', '0029_via_quote.sql', '0031_sighting_quotations.sql', '0041_source_container.sql', '0048_source_kind.sql', '0076_source_volume_number.sql', '0045_tag_aliases.sql', '0056_forms.sql', '0055_via_pictures.sql', '0058_agent_attribution.sql', '0060_agent_model.sql', '0065_sighting_cites.sql', '0066_sighting_closeness.sql', '0067_part_functions.sql', '0069_part_role_as_function.sql', '0071_source_citations.sql', '0072_irg_ws_mark.sql', '0073_hand_drawn_glyph.sql', '0074_sighting_location.sql']) raw.exec(migration(name))
+  for (const name of ['0006_registry_tags.sql', '0007_entry_marks.sql', '0010_entry_layout.sql', '0011_no_default_status.sql', '0012_tag_sightings.sql', '0013_tag_shuffle.sql', '0014_source_order.sql', '0019_via_chain.sql', '0016_tag_year.sql', '0018_first_sighting.sql', '0023_categories.sql', '0024_category_rows.sql', '0026_typed_tags.sql', '0027_date_readings.sql', '0028_publishers.sql', '0029_via_quote.sql', '0031_sighting_quotations.sql', '0041_source_container.sql', '0048_source_kind.sql', '0076_source_volume_number.sql', '0045_tag_aliases.sql', '0056_forms.sql', '0055_via_pictures.sql', '0058_agent_attribution.sql', '0060_agent_model.sql', '0065_sighting_cites.sql', '0066_sighting_closeness.sql', '0067_part_functions.sql', '0069_part_role_as_function.sql', '0071_source_citations.sql', '0072_irg_ws_mark.sql', '0073_hand_drawn_glyph.sql', '0074_sighting_location.sql', '0039_comments.sql', '0083_entry_fts.sql', '0084_part_script.sql', '0087_status_of.sql']) raw.exec(migration(name))
   const db = d1Over(raw)
   expect(await revertEntry(db, 1, 1, { actor: 'p', ip: null })).toEqual({ ok: true, rev: 5 })
   expect((await getEntry(db, 1))!.claims).toEqual(first)
@@ -936,4 +936,59 @@ test('0076 backfills u:<status>:<block> tags and counts for live entries', () =>
     { tag: 'u:variant:ext-j', n: 1 },
   ])
   raw.close()
+})
+
+test('0079 lists active WS2024 candidates with no status under the planned Extension K', () => {
+  const all = readdirSync(join(import.meta.dir, '../../../migrations')).filter(name => name.endsWith('.sql')).sort()
+  const raw = new Database(':memory:')
+  raw.exec('PRAGMA foreign_keys = ON')
+  for (const name of all.filter(name => name < '0079')) raw.exec(migration(name))
+  raw.exec("INSERT INTO people(id, name, created_at) VALUES ('p', 'Person', '2026')")
+  raw.exec(`INSERT INTO entries(id, status, sightings, first_year, hidden_at, merged_into, created_by, created_at, updated_at) VALUES
+    (1, NULL,        2, '1930', NULL,   NULL, 'p', '2026', '2026'),
+    (2, NULL,        1, NULL,   NULL,   NULL, 'p', '2026', '2026'),
+    (3, NULL,        1, NULL,   NULL,   NULL, 'p', '2026', '2026'),
+    (4, 'unifiable', 1, NULL,   NULL,   NULL, 'p', '2026', '2026'),
+    (5, NULL,        1, NULL,   '2026', NULL, 'p', '2026', '2026'),
+    (6, NULL,        1, NULL,   NULL,   1,    'p', '2026', '2026'),
+    (7, NULL,        1, NULL,   NULL,   NULL, 'p', '2026', '2026')`)
+  const claim = raw.prepare('INSERT INTO claims(entry_id, position, key, kind, value, data) VALUES (?, ?, ?, ?, ?, ?)')
+  // e1 active (twice), e2 postponed, e3 unified, e4 has a status, e5 hidden, e6 merged, e7 another work's code
+  claim.run(1, 0, 'aaaaaaaa', 'encoding', 'WS2024-00001', '{"charset":"irg-ws"}')
+  claim.run(1, 1, 'aaaaaaab', 'encoding', 'WS2024-00037', '{"charset":"irg-ws"}')
+  claim.run(2, 0, 'bbbbbbbb', 'encoding', 'WS2024-00036', '{"charset":"irg-ws"}')
+  claim.run(3, 0, 'cccccccc', 'encoding', 'WS2024-00082', '{"charset":"irg-ws"}')
+  claim.run(4, 0, 'dddddddd', 'encoding', 'WS2024-00001', '{"charset":"irg-ws"}')
+  claim.run(5, 0, 'eeeeeeee', 'encoding', 'WS2024-00001', '{"charset":"irg-ws"}')
+  claim.run(6, 0, 'ffffffff', 'encoding', 'WS2024-00001', '{"charset":"irg-ws"}')
+  claim.run(7, 0, 'gggggggg', 'encoding', 'WS2024-00001', '{"charset":"mj"}')
+
+  // A later snapshot refresh may relist these records, so stop at 0079.
+  raw.exec(migration('0079_ext_k_planned_tags.sql'))
+
+  expect(raw.query("SELECT tag, entry_id, sightings, year FROM entry_tags WHERE tag = 'u:planned:ext-k'").all()).toEqual([
+    { tag: 'u:planned:ext-k', entry_id: 1, sightings: 2, year: 1930 },
+  ])
+  expect(raw.query("SELECT n FROM tag_counts WHERE tag = 'u:planned:ext-k'").all()).toEqual([{ n: 1 }])
+  raw.close()
+})
+
+test('0082 retires existing service identities without touching namesakes or losing evidence', async () => {
+  const raw = new Database(':memory:')
+  raw.exec('PRAGMA foreign_keys = ON')
+  for (const name of readdirSync(join(import.meta.dir, '../../../migrations')).sort()) {
+    if (name < '0082' || name === '0083_entry_fts.sql' || name === '0084_part_script.sql' || name === '0087_status_of.sql') raw.exec(migration(name))
+  }
+  raw.exec(`INSERT INTO people(id, name, agent, created_at) VALUES
+    ('00000000a71a', 'Shared', 1, '2026'), ('00000000a4c1', 'Archive', 1, '2026'),
+    ('000000001260', 'Job', 1, '2026'), ('person', 'Shared', 0, '2026')`)
+  const db = d1Over(raw)
+  const id = await createEntry(db, { claims: [], description: null, radical: null, strokes: null },
+    { place: 'Book', url: null, title: null, author: null, publisher: null, report_date: null, container: null, source_kind: null, publication_kind: null, volume: null, number: null, vias: [], closeness: null, original_date: null, page: null, contexts: null, style: null, types: null, quotes: null, note: null },
+    [], { actor: '00000000a71a', ip: null })
+  raw.exec(migration('0082_retire_service_accounts.sql'))
+  expect(raw.query('SELECT id FROM people WHERE banned_at IS NULL').all()).toEqual([{ id: 'person' }])
+  expect(raw.query('SELECT created_by FROM sightings WHERE entry_id = ?').get(id)).toEqual({ created_by: '00000000a71a' })
+  expect(raw.query('SELECT actor FROM revisions WHERE entry_id = ?').all(id)).toEqual([{ actor: '00000000a71a' }, { actor: '00000000a71a' }])
+  expect(raw.query('PRAGMA foreign_key_check').all()).toEqual([])
 })

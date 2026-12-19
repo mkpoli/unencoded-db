@@ -36,8 +36,9 @@ jobs:
       - run: bun run build
       - run: bunx wrangler d1 migrations apply DB --remote
       - run: bun scripts/sweep-source-names.ts --remote
-      # File the structure rows the new search reads before it goes live.
+      # File the structure and full-text rows the new search reads before it goes live.
       - run: bun scripts/sweep-structures.ts --remote
+      - run: bun scripts/sweep-fts.ts --remote
       - run: bunx wrangler deploy
       # Reconcile citations entered by the previous Worker during the release.
       - run: bun scripts/sweep-source-names.ts --remote
@@ -47,3 +48,6 @@ jobs:
       - run: bun scripts/sweep-forms.ts --remote
       - run: bun scripts/sweep-structures.ts --remote
       - run: bun scripts/sweep-part-roles.ts --remote
+      - run: bun scripts/sweep-ext-k.ts --remote
+      - run: bun scripts/sweep-status-of.ts --remote
+      - run: bun scripts/sweep-fts.ts --remote

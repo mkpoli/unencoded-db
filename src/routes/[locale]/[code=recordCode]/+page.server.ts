@@ -5,12 +5,11 @@ import { error, fail, redirect, type RequestEvent } from '@sveltejs/kit'
 import { addComment, cleanComment, commentsOf, setCommentHidden } from '$lib/server/comments'
 import { isDescription } from 'ids-input'
 import { cleanIds, encodedCharacter } from '$lib/ids'
-import { earliestSighting, editEntry, evidenceOrder, getEntry, radicalCounts, readEntryFields } from '$lib/server/entries'
+import { earliestSighting, editEntry, evidenceOrder, getEntry, putBackEntry, radicalCounts, readEntryFields } from '$lib/server/entries'
 import { readNewTag } from '$lib/tags'
 import { encodingsOf, newClaim } from '$lib/claims'
 import { filedUnder, radicalPath } from '$lib/radicals'
 import { env, guardWrite, ipHash } from '$lib/server/guard'
-import { scheduleAtlasSync } from '$lib/server/atlas-evidence'
 import { notifyIndexNow } from '$lib/server/indexnow'
 import { writer } from '$lib/server/people'
 import { relatedRecords } from '$lib/server/related-records'
@@ -22,9 +21,34 @@ import type { Actions, PageServerLoad } from './$types'
 export const load: PageServerLoad = async (event) => {
   const id = recordIdParam(event.params.code)
   if (!id) error(404)
-  const found = await getEntry(env(event).DB, id)
-  if (!found || found.entry.hidden_at) error(404)
+  const db = env(event).DB
+  const found = await getEntry(db, id)
+  if (!found || (found.entry.hidden_at && !found.entry.removed_by)) error(404)
   if (found.entry.merged_into) redirect(302, `/${event.params.locale}/${recordCode(found.entry.merged_into)}`)
+  if (found.entry.hidden_at && found.entry.removed_by) {
+    const removal = await db.prepare(`SELECT r.at, CASE WHEN r.redacted_at IS NULL THEN r.summary END AS summary, r.redacted_at IS NOT NULL AS redacted, COALESCE(m.id, p.id) AS by_id, COALESCE(m.name, p.name) AS by_name
+      FROM revisions r JOIN people p ON p.id = r.actor LEFT JOIN people m ON m.id = p.merged_into
+      WHERE r.entry_id = ? AND r.sighting_id IS NULL AND r.kind = 'hide' ORDER BY r.id DESC LIMIT 1`)
+      .bind(id).first<{ at: string; summary: string | null; redacted: number; by_id: string; by_name: string }>()
+    return {
+      removed: true,
+      removal: removal ? { ...removal, redacted: Boolean(removal.redacted) } : null,
+      dates: new Map<string, never>(),
+      archives: new Map<number, never>(),
+      idsAdd: null,
+      related: [],
+      about: null,
+      comments: [],
+      irgSources: {} as Record<string, string[]>,
+      entry: { ...found.entry, description: null, glyph: null, cover_key: null, cover_place: null },
+      claims: [],
+      sightings: [],
+      filed: [],
+      tags: [],
+      groups: [],
+      earliest: null,
+    }
+  }
   // The radicals the record is filed under, from the Kangxi radical down to the branch that holds it.
   const path = radicalPath(found.entry.ids, found.entry.radical)
   const held = path ? await radicalCounts(env(event).DB, path[0]) : null
@@ -55,7 +79,7 @@ export const load: PageServerLoad = async (event) => {
       origin: event.url.origin,
     }),
   ])
-  return { dates, archives, idsAdd, related, about, comments, irgSources, entry: found.entry, claims: found.claims, sightings, filed, ...(await taxonomy(env(event).DB)), earliest: earliest && { year: earliest.text, kind: earliest.kind, sighting: earliest.sighting.id } }
+  return { removed: false, removal: null, dates, archives, idsAdd, related, about, comments, irgSources, entry: found.entry, claims: found.claims, sightings, filed, ...(await taxonomy(env(event).DB)), earliest: earliest && { year: earliest.text, kind: earliest.kind, sighting: earliest.sighting.id } }
 }
 
 async function commentVisibility(event: RequestEvent, hidden: boolean) {
@@ -86,6 +110,18 @@ export const actions: Actions = {
   },
   hideComment: event => commentVisibility(event, true),
   unhideComment: event => commentVisibility(event, false),
+  putBack: async (event) => {
+    await guardWrite(event, 'EDITS')
+    const id = recordIdParam(event.params.code)
+    if (!id) error(404)
+    const { DB } = env(event)
+    const found = await getEntry(DB, id)
+    if (!found || !found.entry.hidden_at || !found.entry.removed_by || found.entry.merged_into) error(404)
+    const person = await writer(event, DB)
+    if (await putBackEntry(DB, id, { actor: person.id, ip: await ipHash(event) }) !== 'done') error(404)
+    notifyIndexNow(event, { entries: [id] })
+    redirect(303, `/${event.params.locale}/${recordCode(id)}`)
+  },
   edit: async (event) => {
     await guardWrite(event, 'EDITS')
     const id = recordIdParam(event.params.code)
@@ -111,7 +147,6 @@ export const actions: Actions = {
     const result = await editEntry(DB, id, rev, values, who, summary)
     if (!result.ok) return fail(result.code === 'conflict' ? 409 : 404, { error: result.code, values })
     notifyIndexNow(event, { entries: [id] })
-    scheduleAtlasSync(event, [id], { onlyIfChanged: true })
     redirect(303, `/${event.params.locale}/${recordCode(id)}`)
   },
 }

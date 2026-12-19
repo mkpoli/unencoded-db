@@ -10,8 +10,9 @@
 // similar to every description that holds all its parts, the nearer the fewer other parts that one has.
 // BabelStone takes most characters down to strokes, so only a part built of components (no ⿻, no stroke) is
 // expanded, until none is. Nothing here touches the network or the page, so it runs in the browser, on the server and in tests.
-import { isNode, parse, type IdsPart } from 'ids-input'
+import { idsAtLevel, isNode, parse, type IdsPart } from 'ids-input'
 import groupData from './data/component-groups.json'
+import { composeKeepingShapes } from './ids'
 import { radicalEquivalent } from './radicals'
 
 export type Tier = 'same' | 'probable' | 'similar'
@@ -53,7 +54,7 @@ export function groupMates(part: string): string[] {
 /** What a part counts as: the smallest group it is in, or itself. */
 export const groupKey = (part: string) => { const first = groupsOf.get(part)?.[0]; return first === undefined ? part : `\u0001${first}` }
 
-const mapRadicals = (text: string) => [...text.normalize('NFC').replace(/\s+/gu, '')].map(radicalEquivalent).join('')
+const mapRadicals = (text: string) => [...composeKeepingShapes(text).replace(/\s+/gu, '')].map(radicalEquivalent).join('')
 const toTree = (part: IdsPart): Tree => typeof part === 'string' ? part : part === null || part === undefined ? '⬚' : { op: part.op, parts: part.parts.map(toTree) }
 
 /** A description as a tree, radical code points as typed, or null when it is no description. */
@@ -143,8 +144,9 @@ export function expandedLeaves(ids: string, data: Data): string[] {
   return tree === null ? [] : leavesOf(tree)
 }
 
-/** NFC with the spaces taken out: the text two descriptions must share to be the same. */
-export const plain = (text: string) => text.normalize('NFC').replace(/\s+/gu, '')
+/** NFC with compatibility ideographs kept as their shapes and the spaces taken out: the text two
+ *  descriptions must share to be the same. */
+export const plain = (text: string) => composeKeepingShapes(text).replace(/\s+/gu, '')
 
 // A part that names no character: a question mark, a box, a circled number, a circle. A letter, an ideograph
 // (〇 included) or a private-use character is a part.
@@ -152,8 +154,34 @@ const PART = /^[\p{L}\p{M}\p{Nl}\p{Co}]/u
 /** Whether a part is a placeholder for one that is unknown. */
 export const isPlaceholder = (leaf: string) => !PART.test(leaf)
 
+const canonicalTree = (tree: Tree): string =>
+  typeof tree === 'string'
+    ? tree
+    : tree.op === '⿻' && tree.parts.length === 2
+      ? `⿻${tree.parts.map(canonicalTree).sort().join('')}`
+      : tree.op + tree.parts.map(canonicalTree).join('')
+const canonicalAbstract = (ids: string) => {
+  const struct = idsAtLevel(ids, 'structure')
+  if (!struct.includes('⿻')) return struct
+  const tree = treeOf(struct)
+  return tree ? canonicalTree(tree) : struct
+}
+
 /** A description read once, for comparing with many. */
-export type Prepared = { text: string; normal: string; grouped: string; shape: string; leaves: string[]; keys: string[]; counts: Map<string, number>; placeholder: boolean }
+export type Prepared = { text: string; normal: string; grouped: string; shape: string; leaves: string[]; keys: string[]; counts: Map<string, number>; placeholder: boolean; _pre?: string; _post?: string }
+
+const preAbstract = (p: Prepared) => (p._pre ??= canonicalAbstract(p.text))
+const postAbstract = (p: Prepared) => (p._post ??= p.normal === p.text ? preAbstract(p) : canonicalAbstract(p.normal))
+const sameIdcOrder = (a: string, b: string) => {
+  let i = 0, j = 0
+  while (true) {
+    while (i < a.length && (a.charCodeAt(i) < 0x2FF0 || a.charCodeAt(i) > 0x2FFF) && a.charCodeAt(i) !== 0x31EF) i++
+    while (j < b.length && (b.charCodeAt(j) < 0x2FF0 || b.charCodeAt(j) > 0x2FFF) && b.charCodeAt(j) !== 0x31EF) j++
+    if (i === a.length || j === b.length) return i === a.length && j === b.length
+    if (a.charCodeAt(i) !== b.charCodeAt(j)) return false
+    i++; j++
+  }
+}
 
 export function prepare(ids: string, data: Data): Prepared | null {
   const tree = expand(ids, data)
@@ -202,6 +230,7 @@ function tierOne(q: Prepared, c: Prepared | null, text: string, data: Data): Hit
   if (open && q.text === text) return { tier: 'same', score: 1 }
   if (!c) return null
   if (open && (q.normal === c.normal || q.grouped === c.grouped)) return { tier: 'probable', score: 1 }
+  if (open && ((sameIdcOrder(q.text, c.text) && preAbstract(q) === preAbstract(c)) || (q.shape === c.shape && postAbstract(q) === postAbstract(c)))) return { tier: 'probable', score: 1 }
   if (sameCounts(q.leaves, c.leaves)) return { tier: 'similar', score: REARRANGED }
   if (sameRemainderStrokes(q, c, data)) return { tier: 'similar', score: STROKE_SPLIT }
   const structured = q.shape !== '*' && q.shape === c.shape

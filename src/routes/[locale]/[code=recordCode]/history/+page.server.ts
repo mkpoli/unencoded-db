@@ -1,6 +1,6 @@
 import { error, fail, redirect } from '@sveltejs/kit'
 import { recordCode } from '$lib/code'
-import { editEntry, citesEvidence, ENTRY_HISTORY_PAGE, getEntry, getEntryRow, history, mergedInto, putBackSighting, redactRevision, restoreSighting, unmergeEntry } from '$lib/server/entries'
+import { editEntry, citesEvidence, ENTRY_HISTORY_PAGE, getEntry, getEntryRow, history, mergedInto, putBackEntry, putBackSighting, redactRevision, restoreSighting, unmergeEntry } from '$lib/server/entries'
 import { env, guardWrite, ipHash } from '$lib/server/guard'
 import { citedBy, notifyIndexNow } from '$lib/server/indexnow'
 import { thank, thankable, thankedOf } from '$lib/server/notifications'
@@ -15,8 +15,9 @@ export const load: PageServerLoad = async (event) => {
   if (!id) error(404)
   const db = env(event).DB
   const found = await getEntry(db, id)
-  if (!found || found.entry.hidden_at) error(404)
+  if (!found || (found.entry.hidden_at && !found.entry.removed_by)) error(404)
   if (found.entry.merged_into) redirect(302, `/${event.params.locale}/${recordCode(found.entry.merged_into)}`)
+  const removedEntry = Boolean(found.entry.hidden_at && found.entry.removed_by)
   const visibleSightings = new Map(found.sightings.filter(sighting => !sighting.hidden_at).map(sighting => [sighting.id, sighting.rev]))
   // Removed evidence keeps its history, with a way back; what a moderator hid shows nothing.
   const removed = found.sightings.filter(sighting => sighting.hidden_at && sighting.removed_by)
@@ -32,10 +33,10 @@ export const load: PageServerLoad = async (event) => {
       id, entry_id, sighting_id, rev, summary, at, by_id, by_name, by_agent, by_model, redacted: Boolean(redacted_at),
       ...revisionFields({ sighting_id, kind, snapshot, redacted_at }),
       sightingRev: sighting_id ? visibleSightings.get(sighting_id) ?? removedRevs.get(sighting_id) : null,
-      removed: sighting_id !== null && removedRevs.has(sighting_id),
+      removed: removedEntry || (sighting_id !== null && removedRevs.has(sighting_id)),
     }))
   const thanked = viewer ? await thankedOf(db, viewer.id, rows.map(row => row.id)) : []
-  return { id, rev: found.entry.rev, updated_at: found.entry.updated_at, rows, duplicates, removed: removed.map(({ id, title, place }) => ({ id, name: title || place })), thanked, dates: await revisionDates(db, rows), next, tags: tags.map(({ name, label, type }) => ({ name, label, type })) }
+  return { id, rev: found.entry.rev, updated_at: found.entry.updated_at, removedEntry, rows, duplicates, removed: removedEntry ? [] : removed.map(({ id, title, place }) => ({ id, name: title || place })), thanked, dates: await revisionDates(db, rows), next, tags: tags.map(({ name, label, type }) => ({ name, label, type })) }
 }
 
 export const actions: Actions = {
@@ -92,16 +93,26 @@ export const actions: Actions = {
     notifyIndexNow(event, { entries: [id, from] })
     redirect(303, `/${event.params.locale}/${recordCode(id)}/history`)
   },
-  // Anyone puts removed evidence back.
+  // Anyone puts a removed record or removed evidence back.
   putBack: async event => {
     await guardWrite(event, 'EDITS')
     const id = recordIdParam(event.params.code)
-    const sightingId = positiveId(String((await event.request.formData()).get('sighting') ?? ''))
-    if (!id || !sightingId) error(404)
+    const form = await event.request.formData()
+    if (!id) error(404)
     const db = env(event).DB
     const found = await getEntry(db, id)
-    const sighting = found?.sightings.find(s => s.id === sightingId && s.hidden_at && s.removed_by)
-    if (!found || found.entry.hidden_at || found.entry.merged_into || !sighting) error(404)
+    if (!found || found.entry.merged_into) error(404)
+    if (!form.has('sighting')) {
+      if (!found.entry.hidden_at || !found.entry.removed_by) error(404)
+      const person = await writer(event, db)
+      if (await putBackEntry(db, id, { actor: person.id, ip: await ipHash(event) }) !== 'done') error(404)
+      notifyIndexNow(event, { entries: [id] })
+      redirect(303, `/${event.params.locale}/${recordCode(id)}`)
+    }
+    const sightingId = positiveId(String(form.get('sighting') ?? ''))
+    if (!sightingId) error(404)
+    const sighting = found.sightings.find(s => s.id === sightingId && s.hidden_at && s.removed_by)
+    if (found.entry.hidden_at || !sighting) error(404)
     const person = await writer(event, db)
     if (await putBackSighting(db, id, sightingId, { actor: person.id, ip: await ipHash(event) }) !== 'done') error(404)
     notifyIndexNow(event, { entries: [id], sources: citedBy(sighting) })
