@@ -2954,10 +2954,8 @@ function sameClauseRange(clause: SearchClause, from: TotalRange): boolean {
     && fFts.length === cFts.length && fFts.every((f, i) => f === cFts[i])
 }
 
-// The records of a range that the search finds, as `d`: at most TOTAL_READ read. When `newest`, each tag or
-// FTS branch of the range is read newest first on its own, an equal share of TOTAL_READ each, since the index
-// gives several of them in no one order and sorting them all would read every row.
-function rangeFound(plan: Plan, from: TotalRange, newest = false) {
+// The conditions every row of a range must pass, and the values they bind after the range's own.
+function foundFilter(plan: Plan, from: TotalRange) {
   const tags = (plan.keys.length ? plan.keys : ['all']).filter(tag => tag !== from.tag)
   // The rows of one clause read alone are known to hold it, unless another spelling could do without it.
   const given = from.tag === undefined && !plan.spelt.length ? plan.words.find(clause => sameClauseRange(clause, from)) : undefined
@@ -2972,20 +2970,19 @@ function rangeFound(plan: Plan, from: TotalRange, newest = false) {
     ...plan.exclude.map(() => 'NOT EXISTS (SELECT 1 FROM entry_tags x WHERE x.tag = ? AND x.entry_id = d.entry_id)'),
     ...yearTest,
   ].join(' AND ') || '1'
+  return { tests, values: [...words.values, ...tags, ...plan.exclude, ...yearValues] }
+}
+
+// The records of a range that the search finds, as `d`: at most TOTAL_READ read.
+function rangeFound(plan: Plan, from: TotalRange) {
+  const { tests, values } = foundFilter(plan, from)
   const tagBranches = from.tag !== undefined ? [from.tag] : [...(from.words ?? [])]
   const ftsBranches = from.tag !== undefined ? [] : [...(from.fts ?? [])]
   const branchCount = tagBranches.length + ftsBranches.length
   const each = Math.ceil(TOTAL_READ / Math.max(1, branchCount))
   let range: string
   let rangeValues: string[]
-  if (newest) {
-    const parts = [
-      ...tagBranches.map(() => `SELECT entry_id FROM (SELECT entry_id FROM entry_tags WHERE tag = ? ORDER BY entry_id DESC LIMIT ${each})`),
-      ...ftsBranches.map(() => `SELECT entry_id FROM (SELECT rowid AS entry_id FROM entry_fts WHERE entry_fts MATCH ? ORDER BY rowid DESC LIMIT ${each})`),
-    ]
-    range = parts.join(' UNION ALL ')
-    rangeValues = [...tagBranches, ...ftsBranches]
-  } else if (!ftsBranches.length) {
+  if (!ftsBranches.length) {
     range = tagBranches.length > 1
       ? `SELECT entry_id FROM entry_tags WHERE tag ${rowsIn(tagBranches.length)} LIMIT ${TOTAL_READ}`
       : `SELECT entry_id FROM entry_tags WHERE tag = ? ORDER BY entry_id LIMIT ${TOTAL_READ}`
@@ -3001,7 +2998,7 @@ function rangeFound(plan: Plan, from: TotalRange, newest = false) {
     range = parts.join(' UNION ALL ')
     rangeValues = [...tagBranches, ...ftsBranches]
   }
-  return { range, tests, values: [...rangeValues, ...words.values, ...tags, ...plan.exclude, ...yearValues] }
+  return { range, tests, values: [...rangeValues, ...values] }
 }
 export function totalStatement(db: D1Database, listing: Listing, from: TotalRange) {
   const plan = listPlan(listing)
@@ -3069,21 +3066,44 @@ export async function searchTotal(db: D1Database, listing: Listing): Promise<{ n
   return { n: counted?.n ?? 0, floor: from.size > TOTAL_READ, pool }
 }
 
-// The newest records a search finds, at most `limit`, read from its shortest range as it is counted, so
-// a record is found however far back it is when that range is short. Hidden and merged records are left out.
-export function foundStatement(db: D1Database, listing: Listing, from: TotalRange, limit: number) {
+// D1 allows at most five terms in a compound SELECT, fewer than the branches a variant search reads.
+export const D1_COMPOUND_TERMS_MAX = 5
+
+// The newest records a search finds, at most `limit` from each statement. Each tag or FTS branch of the
+// range is read newest first on its own, an equal share of TOTAL_READ each, since the index gives several
+// of them in no one order and sorting them all would read every row. D1 caps a compound SELECT at five
+// terms, so the branches are split across statements that `searchFound` batches and merges. Hidden and
+// merged records are left out.
+export function foundStatements(db: D1Database, listing: Listing, from: TotalRange, limit: number) {
   const plan = listPlan(listing)
   if (!plan) return null
-  const { range, tests, values } = rangeFound(plan, from, true)
-  return db.prepare(`SELECT DISTINCT d.entry_id AS id FROM (${range}) d CROSS JOIN entries e ON e.id = d.entry_id WHERE e.hidden_at IS NULL AND e.merged_into IS NULL AND ${tests} ORDER BY d.entry_id DESC LIMIT ?`)
-    .bind(...values, limit)
+  const { tests, values } = foundFilter(plan, from)
+  const tagBranches = from.tag !== undefined ? [from.tag] : [...(from.words ?? [])]
+  const ftsBranches = from.tag !== undefined ? [] : [...(from.fts ?? [])]
+  const each = Math.ceil(TOTAL_READ / Math.max(1, tagBranches.length + ftsBranches.length))
+  const branches = [
+    ...tagBranches.map(tag => ({ sql: `SELECT entry_id FROM (SELECT entry_id FROM entry_tags WHERE tag = ? ORDER BY entry_id DESC LIMIT ${each})`, value: tag })),
+    ...ftsBranches.map(fts => ({ sql: `SELECT entry_id FROM (SELECT rowid AS entry_id FROM entry_fts WHERE entry_fts MATCH ? ORDER BY rowid DESC LIMIT ${each})`, value: fts })),
+  ]
+  const statements: D1PreparedStatement[] = []
+  for (let at = 0; at < branches.length; at += D1_COMPOUND_TERMS_MAX) {
+    const part = branches.slice(at, at + D1_COMPOUND_TERMS_MAX)
+    const range = part.map(branch => branch.sql).join(' UNION ALL ')
+    statements.push(db.prepare(`SELECT DISTINCT d.entry_id AS id FROM (${range}) d CROSS JOIN entries e ON e.id = d.entry_id WHERE e.hidden_at IS NULL AND e.merged_into IS NULL AND ${tests} ORDER BY d.entry_id DESC LIMIT ?`)
+      .bind(...part.map(branch => branch.value), ...values, limit))
+  }
+  return statements
 }
 export async function searchFound(db: D1Database, listing: Listing, limit: number): Promise<number[] | null> {
   const searched = await searchRange(db, listing)
   if (!searched) return null
   if (!searched.from.size) return []
-  const { results } = await foundStatement(db, listing, searched.from, limit)!.all<{ id: number }>()
-  return results.map(row => row.id)
+  const statements = foundStatements(db, listing, searched.from, limit)
+  if (!statements?.length) return []
+  const answers = await db.batch<{ id: number }>(statements)
+  const ids = new Set<number>()
+  for (const { results } of answers) for (const row of results) ids.add(row.id)
+  return [...ids].sort((a, b) => b - a).slice(0, limit)
 }
 
 // The chronology (年表): every dated record in the order of its earliest year, each with the evidence
