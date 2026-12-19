@@ -12,7 +12,7 @@ import { parseRecordCode, recordCode } from '$lib/code'
 import { DOCULECTS } from '$lib/doculects'
 import { cleanTag, COLLECTIONS, DEFAULT_SCRIPT_TAG, TAG_IMPLIES_MAX, TAG_LENGTH_MAX, TAG_TYPES, type Tag } from '$lib/tags'
 import { translate } from '$lib/i18n'
-import { cleanIds, IDS_LENGTH_MAX, primaryIds } from '$lib/ids'
+import { cleanIds, composeKeepingShapes, IDS_LENGTH_MAX, primaryIds } from '$lib/ids'
 import { ADD_SIGHTINGS_MAX, BOXES_MAX, MEDIA_MAX, PICTURES_BODY_MAX } from '$lib/limits'
 import { REGISTRIES } from '$lib/registries'
 import { RELATION_KINDS } from '$lib/related'
@@ -475,7 +475,7 @@ function entryForm(input: Json, tags: readonly string[], cite: (value: unknown) 
         if (row.role !== undefined && typeof row.role !== 'string') throw new Refusal('composition.parts[].role must be a string.')
         if (row.function !== undefined && typeof row.function !== 'string') throw new Refusal('composition.parts[].function must be a string.')
         if (row.script !== undefined && typeof row.script !== 'string') throw new Refusal('composition.parts[].script must be a string.')
-        const part = row.part.normalize('NFC').trim()
+        const part = composeKeepingShapes(row.part).trim()
         const role = (row.role ?? '').normalize('NFC').trim()
         const fn = (row.function ?? '').normalize('NFC').trim()
         const script = (row.script ?? '').normalize('NFC').trim()

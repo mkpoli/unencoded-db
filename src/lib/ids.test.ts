@@ -1,6 +1,8 @@
 import { expect, test } from 'bun:test'
 import { idsLevels } from 'ids-input'
-import { cleanIds, codePointCharacters, encodedCharacter } from './ids'
+import { cleanIds, codePointCharacters, composeKeepingShapes, encodedCharacter } from './ids'
+import { plain } from './similar'
+import { structurePattern } from './structure'
 
 test('cleanIds preserves full-form positional components verbatim', () => {
   expect(cleanIds('⿱竹⿰竹竹')).toBe('⿱竹⿰竹竹')
@@ -29,4 +31,19 @@ test('a text of Unicode codes names its characters', () => {
   expect(codePointCharacters('U+9050 遐')).toBe('')
   expect(codePointCharacters('U+D800')).toBe('')
   expect(codePointCharacters('U+110000')).toBe('')
+})
+
+test('a compatibility ideograph keeps its shape where NFC would fold it', () => {
+  // 䕃 U+4543 U+E0103 (MJ004167) is described with the split grass head 艹 U+FA5E.
+  const split = '⿱\uFA5E隂\u{E0100}', kept = '⿱艹\uFE01隂\u{E0100}'
+  expect(composeKeepingShapes(split)).toBe(kept)
+  expect(cleanIds(split)).toBe(kept)
+  expect(plain(split)).toBe(kept)
+  expect(plain(split)).not.toBe(plain('⿱\u8279隂\u{E0100}'))
+  expect(structurePattern('⿱\uFA5E')).not.toEqual(structurePattern('⿱\u8279'))
+})
+
+test('the rest of a text still composes', () => {
+  expect(composeKeepingShapes('か\u3099')).toBe('が')
+  expect(composeKeepingShapes('⿰亻哥')).toBe('⿰亻哥')
 })

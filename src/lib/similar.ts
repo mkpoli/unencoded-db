@@ -12,6 +12,7 @@
 // expanded, until none is. Nothing here touches the network or the page, so it runs in the browser, on the server and in tests.
 import { idsAtLevel, isNode, parse, type IdsPart } from 'ids-input'
 import groupData from './data/component-groups.json'
+import { composeKeepingShapes } from './ids'
 import { radicalEquivalent } from './radicals'
 
 export type Tier = 'same' | 'probable' | 'similar'
@@ -53,7 +54,7 @@ export function groupMates(part: string): string[] {
 /** What a part counts as: the smallest group it is in, or itself. */
 export const groupKey = (part: string) => { const first = groupsOf.get(part)?.[0]; return first === undefined ? part : `\u0001${first}` }
 
-const mapRadicals = (text: string) => [...text.normalize('NFC').replace(/\s+/gu, '')].map(radicalEquivalent).join('')
+const mapRadicals = (text: string) => [...composeKeepingShapes(text).replace(/\s+/gu, '')].map(radicalEquivalent).join('')
 const toTree = (part: IdsPart): Tree => typeof part === 'string' ? part : part === null || part === undefined ? '⬚' : { op: part.op, parts: part.parts.map(toTree) }
 
 /** A description as a tree, radical code points as typed, or null when it is no description. */
@@ -143,8 +144,9 @@ export function expandedLeaves(ids: string, data: Data): string[] {
   return tree === null ? [] : leavesOf(tree)
 }
 
-/** NFC with the spaces taken out: the text two descriptions must share to be the same. */
-export const plain = (text: string) => text.normalize('NFC').replace(/\s+/gu, '')
+/** NFC with compatibility ideographs kept as their shapes and the spaces taken out: the text two
+ *  descriptions must share to be the same. */
+export const plain = (text: string) => composeKeepingShapes(text).replace(/\s+/gu, '')
 
 // A part that names no character: a question mark, a box, a circled number, a circle. A letter, an ideograph
 // (〇 included) or a private-use character is a part.
