@@ -269,4 +269,56 @@ describe('diffSighting', () => {
     expect(changes).toHaveLength(1)
     expect(changes[0]).toMatchObject({ kind: 'claims', claimKind: 'composition' })
   })
+
+  test('builds before/after layout previews for shared, per-face, and IDS-text edits', () => {
+    const key = '66666666'
+    // Shared flat layout change -> single preview with style: null and moved part name.
+    const sharedBefore: EntryFields = { ...emptyEntry, claims: [newClaim('ids', '⿺⿱𣅀九⿱不出', null, { key })] }
+    const sharedAfter: EntryFields = { ...emptyEntry, claims: [newClaim('ids', '⿺⿱𣅀九⿱不出', { layout: { '1': [1, 0, 0, 1, 20, -10] } }, { key })] }
+    const sharedDiff = diffEntry(sharedBefore, sharedAfter, ctx)
+    expect(sharedDiff[0].kind === 'claims' && sharedDiff[0].items[0].status === 'change' && sharedDiff[0].items[0].layoutPreviews).toEqual([
+      {
+        style: null,
+        beforeIds: '⿺⿱𣅀九⿱不出',
+        afterIds: '⿺⿱𣅀九⿱不出',
+        beforeLayout: null,
+        afterLayout: JSON.stringify({ '1': [1, 0, 0, 1, 20, -10] }),
+        movedParts: ['⿱不出'],
+      },
+    ])
+
+    // Per-face layout change -> preview only for the changed font style.
+    const faceAfter: EntryFields = {
+      ...emptyEntry,
+      claims: [newClaim('ids', '⿺⿱𣅀九⿱不出', { layout: { faces: { serif: { '0.1': [1, 0, 0, 1, 15, 0] } } } }, { key })],
+    }
+    const faceDiff = diffEntry(sharedBefore, faceAfter, ctx)
+    expect(faceDiff[0].kind === 'claims' && faceDiff[0].items[0].status === 'change' && faceDiff[0].items[0].layoutPreviews).toEqual([
+      {
+        style: 'serif',
+        beforeIds: '⿺⿱𣅀九⿱不出',
+        afterIds: '⿺⿱𣅀九⿱不出',
+        beforeLayout: null,
+        afterLayout: JSON.stringify({ faces: { serif: { '0.1': [1, 0, 0, 1, 15, 0] } } }),
+        movedParts: ['九'],
+      },
+    ])
+
+    // Combined IDS text change + serif-only layout override -> preview targets serif explicitly.
+    const combinedAfter: EntryFields = {
+      ...emptyEntry,
+      claims: [newClaim('ids', '⿰木日', { layout: { faces: { serif: { '0': [1, 0, 0, 1, 50, 0] } } } }, { key })],
+    }
+    const combinedDiff = diffEntry(sharedBefore, combinedAfter, ctx)
+    expect(combinedDiff[0].kind === 'claims' && combinedDiff[0].items[0].status === 'change' && combinedDiff[0].items[0].layoutPreviews).toEqual([
+      {
+        style: 'serif',
+        beforeIds: '⿺⿱𣅀九⿱不出',
+        afterIds: '⿰木日',
+        beforeLayout: null,
+        afterLayout: JSON.stringify({ faces: { serif: { '0': [1, 0, 0, 1, 50, 0] } } }),
+        movedParts: [],
+      },
+    ])
+  })
 })

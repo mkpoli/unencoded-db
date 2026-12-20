@@ -1,7 +1,10 @@
+import { isNode, parse, write, type IdsPart } from 'ids-input'
 import { CLAIM_KINDS, claimsOf, compositionOf, layoutOf, scopesOf, type Claim, type ClaimKind } from './claims'
+import { GLYPH_STYLES, type GlyphStyle } from './composer'
 import { analyze } from './composition'
 import { formationLabel, roleLabel } from './composition-labels'
 import { doculectKey } from './doculects'
+import { layoutForStyle, layoutText, pathOf, type Matrices } from './layout'
 import { quotations, type Quotation } from './quotations'
 import { registryLabel } from './registries'
 import { parseContexts, parseSightingTypes, sourceKind } from './scripts'
@@ -160,6 +163,15 @@ export type RelationDiff = {
   evidence: { before: string | null; after: string | null; changed: boolean; spans?: TextSpan[] }
 }
 
+export type LayoutDiffPreview = {
+  style: GlyphStyle | null
+  beforeIds: string
+  afterIds: string
+  beforeLayout: string | null
+  afterLayout: string | null
+  movedParts: string[]
+}
+
 export type ClaimDiffItem =
   | {
       status: 'add' | 'del'
@@ -181,6 +193,7 @@ export type ClaimDiffItem =
       afterText: string
       textSpans?: TextSpan[]
       layout: 'none' | 'same' | 'add' | 'del' | 'change'
+      layoutPreviews?: LayoutDiffPreview[]
       scopes: DiffScopeTag[]
       sightings: DiffSightingRef[]
       tagType?: TagType
@@ -276,6 +289,82 @@ function diffLayout(before: Claim, after: Claim): 'none' | 'same' | 'add' | 'del
   return stableJson(b) === stableJson(a) ? 'same' : 'change'
 }
 
+function partAt(tree: IdsPart, path: readonly number[]): IdsPart | undefined {
+  let part: IdsPart | undefined = tree
+  for (const step of path) {
+    if (!isNode(part)) return undefined
+    part = part.parts[step]
+  }
+  return part
+}
+
+function changedMatrixParts(ids: string, before: Matrices | null, after: Matrices | null): string[] {
+  const places = new Set([...Object.keys(before ?? {}), ...Object.keys(after ?? {})])
+  const changed = [...places].filter(place => stableJson(before?.[place] ?? null) !== stableJson(after?.[place] ?? null)).sort()
+  if (!changed.length) return []
+  const tree = parse(ids, { open: true }).tree
+  if (!tree) return []
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const place of changed) {
+    const label = place === '' ? ids : (() => { const node = partAt(tree, pathOf(place)); return node ? write(node) : '' })()
+    if (label && !seen.has(label)) {
+      seen.add(label)
+      out.push(label)
+    }
+  }
+  return out
+}
+
+function buildLayoutPreviews(before: Claim, after: Claim, textChanged: boolean, layout: 'none' | 'same' | 'add' | 'del' | 'change'): LayoutDiffPreview[] | undefined {
+  if (before.kind !== 'ids') return undefined
+  const layoutChanged = layout === 'add' || layout === 'del' || layout === 'change'
+  if (!textChanged && !layoutChanged) return undefined
+  const bLayout = layoutOf(before)
+  const aLayout = layoutOf(after)
+  const beforeLayout = layoutText(bLayout) || null
+  const afterLayout = layoutText(aLayout) || null
+  if (textChanged) {
+    const faceStyles = GLYPH_STYLES.filter(
+      style =>
+        (bLayout && 'faces' in bLayout && style in bLayout.faces) ||
+        (aLayout && 'faces' in aLayout && style in aLayout.faces),
+    )
+    if (faceStyles.length) {
+      return faceStyles.map(style => ({
+        style,
+        beforeIds: before.value,
+        afterIds: after.value,
+        beforeLayout,
+        afterLayout,
+        movedParts: [],
+      }))
+    }
+    return [{ style: null, beforeIds: before.value, afterIds: after.value, beforeLayout, afterLayout, movedParts: [] }]
+  }
+  const perStyle = GLYPH_STYLES.flatMap(style => {
+    const bMat = layoutForStyle(bLayout, style)
+    const aMat = layoutForStyle(aLayout, style)
+    if (stableJson(bMat) === stableJson(aMat)) return []
+    return [{ style, bKey: stableJson(bMat), aKey: stableJson(aMat), movedParts: changedMatrixParts(after.value, bMat, aMat) }]
+  })
+  if (!perStyle.length) return undefined
+  if (
+    perStyle.length === GLYPH_STYLES.length &&
+    perStyle.every(entry => entry.bKey === perStyle[0].bKey && entry.aKey === perStyle[0].aKey)
+  ) {
+    return [{ style: null, beforeIds: before.value, afterIds: after.value, beforeLayout, afterLayout, movedParts: perStyle[0].movedParts }]
+  }
+  return perStyle.map(entry => ({
+    style: entry.style,
+    beforeIds: before.value,
+    afterIds: after.value,
+    beforeLayout,
+    afterLayout,
+    movedParts: entry.movedParts,
+  }))
+}
+
 function diffMatchedClaim(before: Claim, after: Claim, beforeClaims: Claim[], afterClaims: Claim[], ctx: FormatContext): ClaimDiffItem | null {
   const beforeText = formatClaim(before, beforeClaims, ctx)
   const afterText = formatClaim(after, afterClaims, ctx)
@@ -309,6 +398,8 @@ function diffMatchedClaim(before: Claim, after: Claim, beforeClaims: Claim[], af
   const changed = textChanged || layout === 'add' || layout === 'del' || layout === 'change' || scopes.changed || sightings.changed || relationChanged
   if (!changed) return null
 
+  const layoutPreviews = buildLayoutPreviews(before, after, textChanged, layout)
+
   return {
     status: 'change',
     kind: after.kind,
@@ -319,6 +410,7 @@ function diffMatchedClaim(before: Claim, after: Claim, beforeClaims: Claim[], af
     afterText,
     textSpans: textChanged && INLINE_CLAIM_KINDS.has(after.kind) ? diffText(beforeText, afterText) : undefined,
     layout,
+    layoutPreviews,
     scopes: scopes.list,
     sightings: sightings.list,
     tagType: after.kind === 'tag' ? (ctx.tagTypes?.get(after.value) ?? 'general') : undefined,

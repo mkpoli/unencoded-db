@@ -176,9 +176,9 @@ export async function attachPreviousSnapshots<T extends DiffableRow>(
   db: D1Database,
   rows: T[],
   options: { contiguous?: boolean; hasOlder?: boolean } = {},
-): Promise<(T & { prevFields: EntryFields | null; prevSightingFields: SightingFields | null })[]> {
+): Promise<(T & { prevFields: EntryFields | null; prevSightingFields: SightingFields | null; prevRevisionId: number | null })[]> {
   const { contiguous = false, hasOlder = true } = options
-  const prevByRow = new Map<number, { prevFields: EntryFields | null; prevSightingFields: SightingFields | null }>()
+  const prevByRow = new Map<number, { prevFields: EntryFields | null; prevSightingFields: SightingFields | null; prevRevisionId: number | null }>()
   const missing: { id: number; entry_id: number; sighting_id: number | null }[] = []
 
   for (let i = 0; i < rows.length; i++) {
@@ -192,12 +192,14 @@ export async function attachPreviousSnapshots<T extends DiffableRow>(
       for (let j = i + 1; j < rows.length; j++) {
         const cand = rows[j]
         if (needsEntry && cand.sighting_id === null && isEntrySnapshotKind(cand.kind)) {
-          prevByRow.set(row.id, { prevFields: cand.redacted || cand.redacted_at ? null : cand.fields, prevSightingFields: null })
+          const redacted = Boolean(cand.redacted || cand.redacted_at)
+          prevByRow.set(row.id, { prevFields: redacted ? null : cand.fields, prevSightingFields: null, prevRevisionId: redacted ? null : cand.id })
           found = true
           break
         }
         if (needsSighting && cand.sighting_id === row.sighting_id && isSightingSnapshotKind(cand.kind)) {
-          prevByRow.set(row.id, { prevFields: null, prevSightingFields: cand.redacted || cand.redacted_at ? null : cand.sightingFields })
+          const redacted = Boolean(cand.redacted || cand.redacted_at)
+          prevByRow.set(row.id, { prevFields: null, prevSightingFields: redacted ? null : cand.sightingFields, prevRevisionId: redacted ? null : cand.id })
           found = true
           break
         }
@@ -210,7 +212,7 @@ export async function attachPreviousSnapshots<T extends DiffableRow>(
   if (missing.length) {
     const missingEntries = missing.filter(item => item.sighting_id === null)
     const missingSightings = missing.filter(item => item.sighting_id !== null)
-    type PrevRow = { for_id: number; sighting_id: number | null; kind: string; snapshot: string; redacted_at: string | null }
+    type PrevRow = { for_id: number; id: number; sighting_id: number | null; kind: string; snapshot: string; redacted_at: string | null }
     const batches: Promise<{ results: PrevRow[] }>[] = []
 
     if (missingEntries.length) {
@@ -218,7 +220,7 @@ export async function attachPreviousSnapshots<T extends DiffableRow>(
         db
           .prepare(`
             SELECT CAST(json_extract(q.value, '$.id') AS INTEGER) AS for_id,
-                   p.sighting_id, p.kind, p.snapshot, p.redacted_at
+                   p.id, p.sighting_id, p.kind, p.snapshot, p.redacted_at
             FROM json_each(?) q
             JOIN revisions p ON p.id = (
               SELECT r.id FROM revisions r
@@ -239,7 +241,7 @@ export async function attachPreviousSnapshots<T extends DiffableRow>(
         db
           .prepare(`
             SELECT CAST(json_extract(q.value, '$.id') AS INTEGER) AS for_id,
-                   p.sighting_id, p.kind, p.snapshot, p.redacted_at
+                   p.id, p.sighting_id, p.kind, p.snapshot, p.redacted_at
             FROM json_each(?) q
             JOIN revisions p ON p.id = (
               SELECT r.id FROM revisions r
@@ -259,7 +261,11 @@ export async function attachPreviousSnapshots<T extends DiffableRow>(
     for (const { results } of await Promise.all(batches)) {
       for (const prev of results) {
         const parsed = revisionFields(prev)
-        prevByRow.set(prev.for_id, { prevFields: parsed.fields, prevSightingFields: parsed.sightingFields })
+        prevByRow.set(prev.for_id, {
+          prevFields: parsed.fields,
+          prevSightingFields: parsed.sightingFields,
+          prevRevisionId: prev.redacted_at ? null : prev.id,
+        })
       }
     }
   }
@@ -268,6 +274,7 @@ export async function attachPreviousSnapshots<T extends DiffableRow>(
     ...row,
     prevFields: prevByRow.get(row.id)?.prevFields ?? null,
     prevSightingFields: prevByRow.get(row.id)?.prevSightingFields ?? null,
+    prevRevisionId: prevByRow.get(row.id)?.prevRevisionId ?? null,
   }))
 }
 

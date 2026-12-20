@@ -1,5 +1,6 @@
 <script lang="ts">
   import EvidenceDate from './EvidenceDate.svelte'
+  import IdsGlyph from './IdsGlyph.svelte'
   import RelationCharacter from './RelationCharacter.svelte'
   import type { DateReading } from '$lib/dates'
   import { KIND_LABELS, type EntryFieldChange, type SightingFieldChange, type TextSpan } from '$lib/revision-diff'
@@ -9,10 +10,14 @@
     entryChanges = null,
     sightingChanges = null,
     dates,
+    revisionId = null,
+    prevRevisionId = null,
   }: {
     entryChanges?: EntryFieldChange[] | null
     sightingChanges?: SightingFieldChange[] | null
     dates?: Map<string, DateReading | null>
+    revisionId?: number | null
+    prevRevisionId?: number | null
   } = $props()
 
   const changes = $derived(entryChanges ?? sightingChanges ?? [])
@@ -160,6 +165,31 @@
                               {:else}<span class="basis">#{ref.id}</span>{/if}
                             {/each}
                           </div>
+                          {#if item.layoutPreviews?.length}
+                            <div class="layout-previews">
+                              {#each item.layoutPreviews as preview, pi (preview.style ?? pi)}
+                                <div class="layout-compare">
+                                  {#if preview.style || preview.movedParts.length}
+                                    <div class="layout-compare-meta">
+                                      {#if preview.style}<span class="layout-style">{t(`glyphStyle.${preview.style}`)}</span>{/if}
+                                      {#each preview.movedParts as part (part)}<span class="moved-part">{part}</span>{/each}
+                                    </div>
+                                  {/if}
+                                  <div class="layout-pair">
+                                    <div class="glyph-box del">
+                                      <span class="glyph-tag" aria-hidden="true">−</span>
+                                      <IdsGlyph ids={preview.beforeIds} layout={preview.beforeLayout} style={preview.style} rev={prevRevisionId} />
+                                    </div>
+                                    <span class="arrow" aria-hidden="true">→</span>
+                                    <div class="glyph-box ins">
+                                      <span class="glyph-tag" aria-hidden="true">+</span>
+                                      <IdsGlyph ids={preview.afterIds} layout={preview.afterLayout} style={preview.style} rev={revisionId} />
+                                    </div>
+                                  </div>
+                                </div>
+                              {/each}
+                            </div>
+                          {/if}
                         {/if}
                       </li>
                     {/if}
@@ -283,7 +313,7 @@
   .diff-row { display: flex; align-items: baseline; gap: 7px; padding: 5px 10px; border-radius: 6px; min-width: 0 }
   .diff-row.add { background: var(--good-light); color: var(--good) }
   .diff-row.del { background: var(--wrong-light); color: var(--wrong) }
-  .diff-row.change { padding: 4px 0; background: none }
+  .diff-row.change { flex-direction: column; align-items: stretch; gap: 8px; padding: 4px 0; background: none }
   .diff-row-body { display: flex; flex-wrap: wrap; align-items: baseline; gap: 5px 8px; min-width: 0; text-decoration: none; overflow-wrap: anywhere }
   .diff-row.del > .diff-row-body { text-decoration: line-through }
   .ids-glyph { font-size: 20px; line-height: 1.35 }
@@ -311,4 +341,17 @@
   .quote-body { flex-direction: column; gap: 2px }
   .quote-locator { color: var(--muted); font-size: 11.5px; font-weight: 500 }
   .url { font-size: 12.5px; overflow-wrap: anywhere }
+  .layout-previews { display: flex; flex-wrap: wrap; gap: 12px 16px; margin-top: 2px }
+  .layout-compare { display: flex; flex-direction: column; gap: 5px }
+  .layout-compare-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; font-size: 11.5px }
+  .layout-style { color: var(--muted); font-weight: 500 }
+  .moved-part { padding: 0 5px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); color: var(--ink); font-size: 12px; line-height: 1.45 }
+  .layout-pair { display: inline-flex; align-items: center; gap: 8px }
+  .glyph-box { position: relative; width: 88px; height: 88px; padding: 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); overflow: hidden }
+  .glyph-box :global(.sequence) { font-size: 13px; line-height: 1.25 }
+  .glyph-box.del { border-color: color-mix(in srgb, var(--wrong) 45%, var(--line)); background: color-mix(in srgb, var(--wrong-light) 55%, var(--surface)) }
+  .glyph-box.ins { border-color: color-mix(in srgb, var(--good) 45%, var(--line)); background: color-mix(in srgb, var(--good-light) 55%, var(--surface)) }
+  .glyph-tag { position: absolute; top: 3px; left: 5px; font-size: 11px; font-weight: 700; line-height: 1; pointer-events: none; z-index: 1 }
+  .glyph-box.del .glyph-tag { color: var(--wrong) }
+  .glyph-box.ins .glyph-tag { color: var(--good) }
 </style>

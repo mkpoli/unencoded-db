@@ -1,10 +1,12 @@
 import { json, type RequestEvent } from '@sveltejs/kit'
 import { isDescription } from 'ids-input'
+import { claimsOf, layoutOf } from '$lib/claims'
 import { composerDrawing, glyphStyleOf } from '$lib/composer'
 import { cleanIds } from '$lib/ids'
-import { cleanMatrices, layoutText } from '$lib/layout'
+import { cleanMatrices, layoutForStyle, layoutText } from '$lib/layout'
 import { env } from '$lib/server/guard'
 import { drawGlyph, UndrawableError } from '$lib/server/glyphs'
+import { entrySnapshot } from '$lib/server/revisions'
 import type { RequestHandler } from './$types'
 
 // How long a description the composer cannot draw is remembered, here and in the browser. It is short,
@@ -38,6 +40,9 @@ export const GET: RequestHandler = async (event) => {
   const rawParts = event.url.searchParams.get('parts')
   if (rawParts !== null && rawParts !== '1') return new Response(null, { status: 404 })
   const parts = rawParts === '1'
+  const rawRev = event.url.searchParams.get('rev')
+  const rev = rawRev === null ? null : /^[1-9]\d{0,15}$/.test(rawRev) ? Number(rawRev) : NaN
+  if (Number.isNaN(rev)) return new Response(null, { status: 404 })
   const asked = event.url.searchParams.get('style'), style = glyphStyleOf(asked)
   if (asked !== null && asked !== style) return new Response(null, { status: 404 })
   const ids = cleanIds(raw)
@@ -61,7 +66,22 @@ export const GET: RequestHandler = async (event) => {
       END IS ?
     LIMIT 1
   `).bind(ids, facePath, facePath, layout).first()
-  if (!visible) return new Response(null, { status: 404 })
+  let authorized = Boolean(visible)
+  if (!authorized && rev !== null) {
+    const past = await bindings.DB.prepare(`
+      SELECT r.snapshot FROM revisions r JOIN entries e ON e.id = r.entry_id
+      WHERE r.id = ? AND r.sighting_id IS NULL AND r.redacted_at IS NULL
+        AND (e.hidden_at IS NULL OR e.removed_by IS NOT NULL) AND e.merged_into IS NULL
+      LIMIT 1
+    `).bind(rev).first<{ snapshot: string }>()
+    const snapshot = past && entrySnapshot(past.snapshot)
+    if (snapshot) {
+      authorized = claimsOf(snapshot.claims, 'ids').some(
+        claim => claim.value === ids && (layoutText(layoutForStyle(layoutOf(claim), style)) || null) === layout,
+      )
+    }
+  }
+  if (!authorized) return new Response(null, { status: 404 })
   let path
   try {
     path = await drawGlyph(bindings.MEDIA, { ids, layout, parts }, { assets: bindings.ASSETS, origin: event.url.origin, style })
@@ -70,5 +90,7 @@ export const GET: RequestHandler = async (event) => {
     return new Response(null, { status: 503, headers: { 'cache-control': 'no-store' } })
   }
   if (!path) return undrawable(event)
-  return json({ d: path }, { headers: { 'cache-control': 'public, max-age=31536000, immutable' } })
+  // Revision-only drawings bypass the edge cache so redacting a revision takes effect immediately.
+  const cacheControl = visible ? 'public, max-age=31536000, immutable' : 'no-store'
+  return json({ d: path }, { headers: { 'cache-control': cacheControl } })
 }
