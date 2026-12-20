@@ -13,7 +13,7 @@
   type Row = {
     id: number; entry_id: number; sighting_id: number | null; kind: string; rev: number
     summary: string | null; at: string; by_id: string; by_name: string; by_agent?: string | null; by_model?: string | null; ids?: string | null
-    fields: EntryFields | null; prevFields?: EntryFields | null
+    fields: EntryFields | null; prevFields?: EntryFields | null; prevRevisionId?: number | null
     sightingFields: SightingFields | null; prevSightingFields?: SightingFields | null; sightingRev?: number | null
     redacted?: boolean; redacted_at?: string | null; removed?: boolean | number
     merge?: { from: number } | { into: number } | null
@@ -190,7 +190,7 @@
               </div>
             {/if}
             {#if diff}
-              <RevisionDiff entryChanges={diff.entryChanges} sightingChanges={diff.sightingChanges} {dates} />
+              <RevisionDiff entryChanges={diff.entryChanges} sightingChanges={diff.sightingChanges} {dates} revisionId={row.id} prevRevisionId={row.prevRevisionId ?? null} />
               <details class="full-version">
                 <summary>{t('history.fullVersion')}</summary>
                 <div class="full-version-body">

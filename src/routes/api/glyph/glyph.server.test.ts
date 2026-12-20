@@ -166,3 +166,22 @@ test('an answer that is no drawing and no failure to draw is not remembered', as
   expect(drawn.headers.get('cache-control')).toBe('public, max-age=31536000, immutable')
   expect([...kept.keys()].filter(url => !url.includes('/r2-kept/'))).toEqual([])
 })
+
+test('a historical revision authorizes its own ids and layout, unless redacted', async () => {
+  const { event, raw, cache } = fixture()
+  const oldLayout = '{"0":[1,0,0,1,-20,0]}'
+  const snapshot = JSON.stringify({
+    description: null,
+    radical: null,
+    strokes: null,
+    claims: [{ key: 'ids00002', kind: 'ids', value: second, data: { layout: JSON.parse(oldLayout) }, sightings: [], under: [] }],
+  })
+  raw.prepare("INSERT INTO revisions(id, entry_id, sighting_id, kind, rev, snapshot, actor, at) VALUES(99, 2, NULL, 'edit', 1, ?, 'a', '2026-01-01')").run(snapshot)
+  await cache(`${second}\n${oldLayout}`)
+  expect((await glyph(event(ask(second, oldLayout)))).status).toBe(404)
+  expect((await glyph(event(`${ask(second, oldLayout)}&rev=99`))).status).toBe(200)
+  expect((await glyph(event(`${ask(second, '{"0":[1,0,0,1,-99,0]}')}&rev=99`))).status).toBe(404)
+  expect((await glyph(event(`${ask(second, oldLayout)}&rev=bad`))).status).toBe(404)
+  raw.exec("UPDATE revisions SET redacted_at = '2026-01-02' WHERE id = 99")
+  expect((await glyph(event(`${ask(second, oldLayout)}&rev=99`))).status).toBe(404)
+})
