@@ -211,3 +211,61 @@ test('thanking for a change tells its writer and marks it thanked for the reader
   expect((await seen(writer)).thanked).toEqual([])
   expect((await db.prepare('SELECT COUNT(*) AS n FROM notifications WHERE person = ? AND thank_id IS NOT NULL').bind(writer.id).first<{ n: number }>())!.n).toBe(1)
 })
+
+test('edited revisions carry their previous snapshot unless the predecessor was redacted', async () => {
+  const { db } = openTestDb()
+  const who = { actor: (await createPerson(db)).id, ip: null }
+  const id = await createEntry(db, { ...fields, description: 'v1' }, sighting, [], who)
+  const seen = (await getEntry(db, id))!.sightings[0]
+  await editEntry(db, id, 1, { ...fields, description: 'v2' }, who, 'edit entry')
+  await editSighting(db, seen.id, 1, { ...sighting, place: 'Updated place' }, [], who, 'edit sighting', id)
+
+  const loadEvent = { params: { locale: 'en', code: recordCode(id) }, platform: { env: { DB: db } } } as any
+  const rows = (await load(loadEvent) as any).rows
+  const sightingEdit = rows.find((r: any) => r.kind === 'sighting_edit')
+  const entryEdit = rows.find((r: any) => r.kind === 'edit')
+  const entryCreate = rows.find((r: any) => r.kind === 'create')
+
+  expect(entryCreate.prevFields).toBeNull()
+  expect(entryEdit.prevFields).toEqual({ ...fields, description: 'v1' })
+  expect(sightingEdit.prevSightingFields).toEqual(sighting)
+
+  // Redacting r1 prevents r2 from exposing r1 as prevFields.
+  await redactRevision(db, id, entryCreate.id, who, 'removed')
+  const afterRedact = (await load(loadEvent) as any).rows
+  expect(afterRedact.find((r: any) => r.id === entryEdit.id).prevFields).toBeNull()
+})
+
+test('EXPLAIN QUERY PLAN verifies previous-snapshot lookup uses revisions_by_entry', async () => {
+  const { db, raw } = openTestDb()
+  const who = { actor: (await createPerson(db)).id, ip: null }
+  const id = await createEntry(db, { ...fields, description: 'v1' }, sighting, [], who)
+  await editEntry(db, id, 1, { ...fields, description: 'v2' }, who, null)
+
+  const sql = `
+    SELECT CAST(json_extract(q.value, '$.id') AS INTEGER) AS for_id,
+           p.sighting_id, p.kind, p.snapshot, p.redacted_at
+    FROM json_each(?) q
+    JOIN revisions p ON p.id = (
+      SELECT r.id FROM revisions r
+      WHERE r.entry_id = CAST(json_extract(q.value, '$.entry_id') AS INTEGER)
+        AND r.id < CAST(json_extract(q.value, '$.id') AS INTEGER)
+        AND (
+          (json_extract(q.value, '$.sighting_id') IS NULL AND r.sighting_id IS NULL AND r.kind IN ('create','edit','revert','merge','unmerge'))
+          OR (json_extract(q.value, '$.sighting_id') IS NOT NULL AND r.sighting_id = CAST(json_extract(q.value, '$.sighting_id') AS INTEGER) AND r.kind IN ('sighting','sighting_edit'))
+        )
+      ORDER BY r.id DESC LIMIT 1
+    )
+  `
+  const param = JSON.stringify([{ id: 3, entry_id: id, sighting_id: null }])
+  const plan = (raw.query(`EXPLAIN QUERY PLAN ${sql}`).all(param) as { detail: string }[]).map(r => r.detail).join('\n')
+  expect(plan).toContain('USING INDEX revisions_by_entry')
+  expect(plan).not.toMatch(/\bSCAN r\b/)
+  expect(plan).not.toMatch(/USE TEMP B-TREE/)
+
+  // Guard proof: dropping revisions_by_entry degrades the plan.
+  const missing = openTestDb()
+  missing.raw.exec('DROP INDEX revisions_by_entry')
+  const degraded = (missing.raw.query(`EXPLAIN QUERY PLAN ${sql}`).all(param) as { detail: string }[]).map(r => r.detail).join('\n')
+  expect(degraded).not.toContain('USING INDEX revisions_by_entry')
+})

@@ -154,8 +154,91 @@ function mergeSnapshot(raw: string): { from: number } | { into: number } | null 
   } catch { return null }
 }
 
-export const revisionDates = (db: D1Database, rows: { sightingFields: SightingFields | null }[]) =>
-  readDates(db, sightingDates(rows.flatMap(row => row.sightingFields ? [row.sightingFields] : [])))
+export const revisionDates = (db: D1Database, rows: { sightingFields: SightingFields | null; prevSightingFields?: SightingFields | null }[]) =>
+  readDates(db, sightingDates(rows.flatMap(row => [row.sightingFields, row.prevSightingFields].filter((s): s is SightingFields => Boolean(s)))))
+
+type DiffableRow = {
+  id: number
+  entry_id: number
+  sighting_id: number | null
+  kind: string
+  redacted?: boolean
+  redacted_at?: string | null
+  fields: EntryFields | null
+  sightingFields: SightingFields | null
+}
+
+const isEntrySnapshotKind = (kind: string) => ENTRY_KINDS.includes(kind) || kind === 'move'
+const isSightingSnapshotKind = (kind: string) => SIGHTING_KINDS.includes(kind)
+
+/** Attach each edited revision's immediately preceding snapshot so the history UI can render a diff. */
+export async function attachPreviousSnapshots<T extends DiffableRow>(
+  db: D1Database,
+  rows: T[],
+  options: { contiguous?: boolean; hasOlder?: boolean } = {},
+): Promise<(T & { prevFields: EntryFields | null; prevSightingFields: SightingFields | null })[]> {
+  const { contiguous = false, hasOlder = true } = options
+  const prevByRow = new Map<number, { prevFields: EntryFields | null; prevSightingFields: SightingFields | null }>()
+  const missing: { id: number; entry_id: number; sighting_id: number | null }[] = []
+
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i]
+    const needsEntry = row.fields !== null && row.kind !== 'create'
+    const needsSighting = row.sightingFields !== null && row.kind !== 'sighting'
+    if (!needsEntry && !needsSighting) continue
+
+    if (contiguous) {
+      let found = false
+      for (let j = i + 1; j < rows.length; j++) {
+        const cand = rows[j]
+        if (needsEntry && cand.sighting_id === null && isEntrySnapshotKind(cand.kind)) {
+          prevByRow.set(row.id, { prevFields: cand.redacted || cand.redacted_at ? null : cand.fields, prevSightingFields: null })
+          found = true
+          break
+        }
+        if (needsSighting && cand.sighting_id === row.sighting_id && isSightingSnapshotKind(cand.kind)) {
+          prevByRow.set(row.id, { prevFields: null, prevSightingFields: cand.redacted || cand.redacted_at ? null : cand.sightingFields })
+          found = true
+          break
+        }
+      }
+      if (found || !hasOlder) continue
+    }
+    missing.push({ id: row.id, entry_id: row.entry_id, sighting_id: needsSighting ? row.sighting_id : null })
+  }
+
+  if (missing.length) {
+    const { results } = await db
+      .prepare(`
+        SELECT CAST(json_extract(q.value, '$.id') AS INTEGER) AS for_id,
+               p.sighting_id, p.kind, p.snapshot, p.redacted_at
+        FROM json_each(?) q
+        JOIN revisions p ON p.id = (
+          SELECT r.id FROM revisions r
+          WHERE r.entry_id = CAST(json_extract(q.value, '$.entry_id') AS INTEGER)
+            AND r.id < CAST(json_extract(q.value, '$.id') AS INTEGER)
+            AND (
+              (json_extract(q.value, '$.sighting_id') IS NULL AND r.sighting_id IS NULL AND r.kind IN ('create','edit','revert','merge','unmerge'))
+              OR (json_extract(q.value, '$.sighting_id') IS NOT NULL AND r.sighting_id = CAST(json_extract(q.value, '$.sighting_id') AS INTEGER) AND r.kind IN ('sighting','sighting_edit'))
+            )
+          ORDER BY r.id DESC LIMIT 1
+        )
+      `)
+      .bind(JSON.stringify(missing))
+      .all<{ for_id: number; sighting_id: number | null; kind: string; snapshot: string; redacted_at: string | null }>()
+
+    for (const prev of results) {
+      const parsed = revisionFields(prev)
+      prevByRow.set(prev.for_id, { prevFields: parsed.fields, prevSightingFields: parsed.sightingFields })
+    }
+  }
+
+  return rows.map(row => ({
+    ...row,
+    prevFields: prevByRow.get(row.id)?.prevFields ?? null,
+    prevSightingFields: prevByRow.get(row.id)?.prevSightingFields ?? null,
+  }))
+}
 
 /** The cursor a history page's address names, or undefined when it names one badly. */
 export function feedCursor(url: URL): FeedCursor | undefined {
@@ -174,11 +257,13 @@ export function feedCursor(url: URL): FeedCursor | undefined {
 /** A page of the history as a page shows it: each single change with what it holds, each run as it is. */
 export async function feedPage(db: D1Database, scope: FeedScope, cursor: FeedCursor) {
   const feed = await historyFeed(db, scope, cursor)
-  const items = feed.items.map(item => {
+  const rawItems = feed.items.map(item => {
     if ('run' in item) return item
     const { snapshot, sighting_rev, ...row } = item
     return { ...row, sightingRev: sighting_rev ?? null, ...revisionFields({ sighting_id: row.sighting_id, kind: row.kind, snapshot, redacted_at: row.redacted_at }) }
   })
-  const rows = items.flatMap(item => 'run' in item ? [] : [item])
+  const rows = await attachPreviousSnapshots(db, rawItems.flatMap(item => 'run' in item ? [] : [item]))
+  const byId = new Map(rows.map(row => [row.id, row]))
+  const items = rawItems.map(item => ('run' in item ? item : byId.get(item.id)!))
   return { items, dates: await revisionDates(db, rows), older: feed.older, newer: feed.newer, paged: cursor.before != null || cursor.after != null, flat: Boolean(cursor.flat) }
 }
