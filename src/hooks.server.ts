@@ -7,6 +7,7 @@ import { agentToken, loopback, personOf, sessionName } from '$lib/server/people'
 import { bearerOf, tokenPerson } from '$lib/server/agents'
 import { limitWriteBody, MAX_AGENT_BODY, MAX_PICTURES_BODY } from '$lib/server/body-limit'
 import { guardWrite, moderationAction, writeLimitFor } from '$lib/server/guard'
+import { limited } from '$lib/server/request-limit'
 import { isCacheablePageResponse, matchCachedPage, pageCacheKey, storeCachedPage } from '$lib/server/page-cache'
 import { TILE_SIZE_COOKIE, tileSizeOf } from '$lib/tile-size'
 
@@ -44,6 +45,8 @@ export const handle: Handle = async ({ event, resolve }) => {
     redirect(308, secure.href)
   }
   if (foreignForm(event)) return new Response(`Cross-site ${event.request.method} form submissions are forbidden`, { status: 403 })
+  const refused = await limited(event.request, event.platform?.env)
+  if (refused) return refused
   const first = pathname.split('/')[1]
   if (!isLocale(first) && !UNPREFIXED.test(pathname) && event.route.id !== '/[short=shortRecord]') {
     const locale = negotiate(event.cookies.get(LOCALE_COOKIE), event.request.headers.get('accept-language'))

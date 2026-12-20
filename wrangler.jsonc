@@ -33,8 +33,10 @@
     { "binding": "ATLAS", "service": "glyph-atlas" }
   ],
   // An open upload needs a ceiling: each address gets this many writes a minute.
+  // REQUESTS bounds data-reading pages and APIs per address (`src/lib/server/request-limit.ts`).
   "ratelimits": [
     { "name": "ADDS", "namespace_id": "5101", "simple": { "limit": 10, "period": 60 } },
-    { "name": "EDITS", "namespace_id": "5102", "simple": { "limit": 30, "period": 60 } }
+    { "name": "EDITS", "namespace_id": "5102", "simple": { "limit": 30, "period": 60 } },
+    { "name": "REQUESTS", "namespace_id": "5103", "simple": { "limit": 600, "period": 60 } }
   ]
 }
