@@ -208,28 +208,59 @@ export async function attachPreviousSnapshots<T extends DiffableRow>(
   }
 
   if (missing.length) {
-    const { results } = await db
-      .prepare(`
-        SELECT CAST(json_extract(q.value, '$.id') AS INTEGER) AS for_id,
-               p.sighting_id, p.kind, p.snapshot, p.redacted_at
-        FROM json_each(?) q
-        JOIN revisions p ON p.id = (
-          SELECT r.id FROM revisions r
-          WHERE r.entry_id = CAST(json_extract(q.value, '$.entry_id') AS INTEGER)
-            AND r.id < CAST(json_extract(q.value, '$.id') AS INTEGER)
-            AND (
-              (json_extract(q.value, '$.sighting_id') IS NULL AND r.sighting_id IS NULL AND r.kind IN ('create','edit','revert','merge','unmerge'))
-              OR (json_extract(q.value, '$.sighting_id') IS NOT NULL AND r.sighting_id = CAST(json_extract(q.value, '$.sighting_id') AS INTEGER) AND r.kind IN ('sighting','sighting_edit'))
-            )
-          ORDER BY r.id DESC LIMIT 1
-        )
-      `)
-      .bind(JSON.stringify(missing))
-      .all<{ for_id: number; sighting_id: number | null; kind: string; snapshot: string; redacted_at: string | null }>()
+    const missingEntries = missing.filter(item => item.sighting_id === null)
+    const missingSightings = missing.filter(item => item.sighting_id !== null)
+    type PrevRow = { for_id: number; sighting_id: number | null; kind: string; snapshot: string; redacted_at: string | null }
+    const batches: Promise<{ results: PrevRow[] }>[] = []
 
-    for (const prev of results) {
-      const parsed = revisionFields(prev)
-      prevByRow.set(prev.for_id, { prevFields: parsed.fields, prevSightingFields: parsed.sightingFields })
+    if (missingEntries.length) {
+      batches.push(
+        db
+          .prepare(`
+            SELECT CAST(json_extract(q.value, '$.id') AS INTEGER) AS for_id,
+                   p.sighting_id, p.kind, p.snapshot, p.redacted_at
+            FROM json_each(?) q
+            JOIN revisions p ON p.id = (
+              SELECT r.id FROM revisions r
+              WHERE r.entry_id = CAST(json_extract(q.value, '$.entry_id') AS INTEGER)
+                AND r.id < CAST(json_extract(q.value, '$.id') AS INTEGER)
+                AND r.sighting_id IS NULL
+                AND r.kind IN ('create','edit','revert','merge','unmerge')
+              ORDER BY r.id DESC LIMIT 1
+            )
+          `)
+          .bind(JSON.stringify(missingEntries))
+          .all<PrevRow>(),
+      )
+    }
+
+    if (missingSightings.length) {
+      batches.push(
+        db
+          .prepare(`
+            SELECT CAST(json_extract(q.value, '$.id') AS INTEGER) AS for_id,
+                   p.sighting_id, p.kind, p.snapshot, p.redacted_at
+            FROM json_each(?) q
+            JOIN revisions p ON p.id = (
+              SELECT r.id FROM revisions r
+              WHERE r.entry_id = CAST(json_extract(q.value, '$.entry_id') AS INTEGER)
+                AND r.sighting_id = CAST(json_extract(q.value, '$.sighting_id') AS INTEGER)
+                AND r.id < CAST(json_extract(q.value, '$.id') AS INTEGER)
+                AND r.sighting_id IS NOT NULL
+                AND r.kind IN ('sighting','sighting_edit')
+              ORDER BY r.id DESC LIMIT 1
+            )
+          `)
+          .bind(JSON.stringify(missingSightings))
+          .all<PrevRow>(),
+      )
+    }
+
+    for (const { results } of await Promise.all(batches)) {
+      for (const prev of results) {
+        const parsed = revisionFields(prev)
+        prevByRow.set(prev.for_id, { prevFields: parsed.fields, prevSightingFields: parsed.sightingFields })
+      }
     }
   }
 

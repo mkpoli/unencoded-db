@@ -54,15 +54,16 @@ export function formatClaim(claim: Claim, claims: Claim[], { locale, t, labels }
       return doculect ? `${key ? t(key) : doculect} ${claim.value}` : claim.value
     }
     case 'composition': {
-      const analysis = analyze(claim.value, compositionOf(claims))
-      return analysis
-        ? [
-            formationLabel(locale, analysis.formation),
-            ...analysis.parts
-              .filter(part => part.role || part.func)
-              .map(part => [part.part, part.role && roleLabel(locale, part.role), part.func].filter(Boolean).join(' · ')),
-          ].join(', ')
-        : claim.value
+      const comp = compositionOf(claims)
+      const analysis = analyze(claim.value, comp)
+      if (!analysis) return claim.value
+      const hasCustomParts = Boolean(comp?.parts?.length)
+      return [
+        formationLabel(locale, analysis.formation),
+        ...analysis.parts
+          .filter(part => hasCustomParts || part.role || part.func || part.script)
+          .map(part => [part.part, part.role && roleLabel(locale, part.role), part.func, part.script && (labels?.get(part.script) ?? part.script)].filter(Boolean).join(' · ')),
+      ].join(', ')
     }
     default:
       return claim.value
@@ -521,14 +522,31 @@ const SIGHTING_TEXT_FIELDS: readonly {
   { key: 'closeness', label: 'field.closeness', format: (value, t) => t(`closeness.${value}`) },
 ]
 
+function formatCitationMeta(item: Pick<Via, 'title' | 'author' | 'container' | 'publisher' | 'volume' | 'number' | 'report_date' | 'url' | 'source_kind' | 'publication_kind'>, t: Translate): string {
+  const kind = sourceKind(item.source_kind)
+  const parts = [
+    item.title,
+    item.author,
+    item.container,
+    kind ? t(`sourceKind.${kind}`) : null,
+    item.publication_kind ? t(`publicationKind.${item.publication_kind}`) : null,
+    item.publisher,
+    item.volume ? `${t('field.volume')} ${item.volume}` : null,
+    item.number ? `${t('field.number')} ${item.number}` : null,
+    item.report_date,
+    item.url,
+  ].filter(Boolean)
+  return parts.length ? parts.join(' · ') : sourceName(item, t).text
+}
+
 function formatVia(via: Via, t: Translate): string {
-  const parts = [sourceName(via, t).text, via.url, via.quote].filter(Boolean)
-  return parts.join(' · ')
+  return [formatCitationMeta(via, t), via.quote].filter(Boolean).join(' — ')
 }
 
 function formatCite(cite: Cite, t: Translate): string {
-  const named = cite.title || cite.url || cite.author || cite.publisher || cite.report_date || cite.container ? sourceName(cite, t).text : null
-  const head = [t(`cite.kind.${cite.kind}`), cite.sighting ? `#${cite.sighting}` : null, named].filter(Boolean).join(' · ')
+  const hasMeta = Boolean(cite.title || cite.url || cite.author || cite.publisher || cite.report_date || cite.container || cite.volume || cite.number || cite.source_kind || cite.publication_kind)
+  const meta = hasMeta ? formatCitationMeta(cite, t) : null
+  const head = [t(`cite.kind.${cite.kind}`), cite.sighting ? `#${cite.sighting}` : null, meta].filter(Boolean).join(' · ')
   return [head, cite.quote, cite.note].filter(Boolean).join(' — ')
 }
 
@@ -633,27 +651,21 @@ export function diffSighting(before: SightingFields, after: SightingFields, ctx:
     if (items.length) changes.push({ kind: 'cites', labelKey: 'field.cites', items })
   }
 
-  // Vias
+  // Vias (ordered provenance chain: position changes matter)
   const bVias = before.vias ?? []
   const aVias = after.vias ?? []
   if (stableJson(bVias) !== stableJson(aVias)) {
-    const usedB = new Set<number>()
-    const usedA = new Set<number>()
-    aVias.forEach((a, ai) => {
-      const sig = stableJson(a)
-      const bi = bVias.findIndex((b, idx) => !usedB.has(idx) && stableJson(b) === sig)
-      if (bi !== -1) {
-        usedB.add(bi)
-        usedA.add(ai)
-      }
-    })
     const items: { status: 'add' | 'del'; via: Via; label: string }[] = []
-    bVias.forEach((b, bi) => {
-      if (!usedB.has(bi)) items.push({ status: 'del', via: b, label: formatVia(b, ctx.t) })
-    })
-    aVias.forEach((a, ai) => {
-      if (!usedA.has(ai)) items.push({ status: 'add', via: a, label: formatVia(a, ctx.t) })
-    })
+    let start = 0
+    while (start < bVias.length && start < aVias.length && stableJson(bVias[start]) === stableJson(aVias[start])) start++
+    let endB = bVias.length
+    let endA = aVias.length
+    while (endB > start && endA > start && stableJson(bVias[endB - 1]) === stableJson(aVias[endA - 1])) {
+      endB--
+      endA--
+    }
+    for (let i = start; i < endB; i++) items.push({ status: 'del', via: bVias[i], label: formatVia(bVias[i], ctx.t) })
+    for (let i = start; i < endA; i++) items.push({ status: 'add', via: aVias[i], label: formatVia(aVias[i], ctx.t) })
     if (items.length) changes.push({ kind: 'vias', labelKey: 'field.via', items })
   }
 

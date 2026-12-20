@@ -236,13 +236,15 @@ test('edited revisions carry their previous snapshot unless the predecessor was 
   expect(afterRedact.find((r: any) => r.id === entryEdit.id).prevFields).toBeNull()
 })
 
-test('EXPLAIN QUERY PLAN verifies previous-snapshot lookup uses revisions_by_entry', async () => {
+test('EXPLAIN QUERY PLAN verifies previous-snapshot lookups use partial snapshot indexes', async () => {
   const { db, raw } = openTestDb()
   const who = { actor: (await createPerson(db)).id, ip: null }
   const id = await createEntry(db, { ...fields, description: 'v1' }, sighting, [], who)
+  const seen = (await getEntry(db, id))!.sightings[0]
   await editEntry(db, id, 1, { ...fields, description: 'v2' }, who, null)
+  await editSighting(db, seen.id, 1, { ...sighting, place: 'v2' }, [], who, null, id)
 
-  const sql = `
+  const entrySql = `
     SELECT CAST(json_extract(q.value, '$.id') AS INTEGER) AS for_id,
            p.sighting_id, p.kind, p.snapshot, p.redacted_at
     FROM json_each(?) q
@@ -250,22 +252,43 @@ test('EXPLAIN QUERY PLAN verifies previous-snapshot lookup uses revisions_by_ent
       SELECT r.id FROM revisions r
       WHERE r.entry_id = CAST(json_extract(q.value, '$.entry_id') AS INTEGER)
         AND r.id < CAST(json_extract(q.value, '$.id') AS INTEGER)
-        AND (
-          (json_extract(q.value, '$.sighting_id') IS NULL AND r.sighting_id IS NULL AND r.kind IN ('create','edit','revert','merge','unmerge'))
-          OR (json_extract(q.value, '$.sighting_id') IS NOT NULL AND r.sighting_id = CAST(json_extract(q.value, '$.sighting_id') AS INTEGER) AND r.kind IN ('sighting','sighting_edit'))
-        )
+        AND r.sighting_id IS NULL
+        AND r.kind IN ('create','edit','revert','merge','unmerge')
       ORDER BY r.id DESC LIMIT 1
     )
   `
-  const param = JSON.stringify([{ id: 3, entry_id: id, sighting_id: null }])
-  const plan = (raw.query(`EXPLAIN QUERY PLAN ${sql}`).all(param) as { detail: string }[]).map(r => r.detail).join('\n')
-  expect(plan).toContain('USING INDEX revisions_by_entry')
-  expect(plan).not.toMatch(/\bSCAN r\b/)
-  expect(plan).not.toMatch(/USE TEMP B-TREE/)
+  const sightingSql = `
+    SELECT CAST(json_extract(q.value, '$.id') AS INTEGER) AS for_id,
+           p.sighting_id, p.kind, p.snapshot, p.redacted_at
+    FROM json_each(?) q
+    JOIN revisions p ON p.id = (
+      SELECT r.id FROM revisions r
+      WHERE r.entry_id = CAST(json_extract(q.value, '$.entry_id') AS INTEGER)
+        AND r.sighting_id = CAST(json_extract(q.value, '$.sighting_id') AS INTEGER)
+        AND r.id < CAST(json_extract(q.value, '$.id') AS INTEGER)
+        AND r.sighting_id IS NOT NULL
+        AND r.kind IN ('sighting','sighting_edit')
+      ORDER BY r.id DESC LIMIT 1
+    )
+  `
+  const entryParam = JSON.stringify([{ id: 3, entry_id: id, sighting_id: null }])
+  const sightingParam = JSON.stringify([{ id: 4, entry_id: id, sighting_id: seen.id }])
 
-  // Guard proof: dropping revisions_by_entry degrades the plan.
+  const entryPlan = (raw.query(`EXPLAIN QUERY PLAN ${entrySql}`).all(entryParam) as { detail: string }[]).map(r => r.detail).join('\n')
+  expect(entryPlan).toContain('USING INDEX revisions_entry_snapshots')
+  expect(entryPlan).not.toMatch(/\bSCAN r\b/)
+  expect(entryPlan).not.toMatch(/USE TEMP B-TREE/)
+
+  const sightingPlan = (raw.query(`EXPLAIN QUERY PLAN ${sightingSql}`).all(sightingParam) as { detail: string }[]).map(r => r.detail).join('\n')
+  expect(sightingPlan).toContain('USING INDEX revisions_sighting_snapshots')
+  expect(sightingPlan).not.toMatch(/\bSCAN r\b/)
+  expect(sightingPlan).not.toMatch(/USE TEMP B-TREE/)
+
+  // Guard proof: dropping each partial index degrades the respective plan.
   const missing = openTestDb()
-  missing.raw.exec('DROP INDEX revisions_by_entry')
-  const degraded = (missing.raw.query(`EXPLAIN QUERY PLAN ${sql}`).all(param) as { detail: string }[]).map(r => r.detail).join('\n')
-  expect(degraded).not.toContain('USING INDEX revisions_by_entry')
+  missing.raw.exec('DROP INDEX revisions_entry_snapshots; DROP INDEX revisions_sighting_snapshots')
+  const degradedEntry = (missing.raw.query(`EXPLAIN QUERY PLAN ${entrySql}`).all(entryParam) as { detail: string }[]).map(r => r.detail).join('\n')
+  const degradedSighting = (missing.raw.query(`EXPLAIN QUERY PLAN ${sightingSql}`).all(sightingParam) as { detail: string }[]).map(r => r.detail).join('\n')
+  expect(degradedEntry).not.toContain('revisions_entry_snapshots')
+  expect(degradedSighting).not.toContain('revisions_sighting_snapshots')
 })

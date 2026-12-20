@@ -239,4 +239,34 @@ describe('diffSighting', () => {
   test('returns empty array for identical sighting snapshots', () => {
     expect(diffSighting(emptySighting, emptySighting, ctx)).toEqual([])
   })
+
+  test('detects via chain reordering and renders citation metadata changes (date/volume)', () => {
+    const viaA = { url: null, title: 'Book A', author: null, container: null, source_kind: null, publication_kind: null, publisher: null, volume: null, number: null, report_date: '1900', quote: null }
+    const viaB = { ...viaA, title: 'Book B', report_date: '1950' }
+
+    // Swapping [A, B] -> [B, A] must surface a change.
+    const reordered = diffSighting({ ...emptySighting, vias: [viaA, viaB] }, { ...emptySighting, vias: [viaB, viaA] }, ctx)
+    expect(reordered).toHaveLength(1)
+    expect(reordered[0]).toMatchObject({ kind: 'vias' })
+
+    // Changing only report_date on a titled via must show distinct before/after labels.
+    const dated = diffSighting({ ...emptySighting, vias: [viaA] }, { ...emptySighting, vias: [{ ...viaA, report_date: '2000' }] }, ctx)
+    expect(dated).toHaveLength(1)
+    expect(dated[0].kind === 'vias' && dated[0].items.map(i => i.label)).toEqual(['Book A · 1900', 'Book A · 2000'])
+  })
+
+  test('detects composition sub-script-only edits', () => {
+    const key = '55555555'
+    const before: EntryFields = {
+      ...emptyEntry,
+      claims: [newClaim('composition', '⿰木木', { roles: ['', ''], formation: null }, { key })],
+    }
+    const after: EntryFields = {
+      ...emptyEntry,
+      claims: [newClaim('composition', '⿰木木', { roles: ['', ''], scripts: ['', 'hanzi'], formation: null }, { key })],
+    }
+    const changes = diffEntry(before, after, ctx)
+    expect(changes).toHaveLength(1)
+    expect(changes[0]).toMatchObject({ kind: 'claims', claimKind: 'composition' })
+  })
 })
