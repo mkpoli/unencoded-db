@@ -39,7 +39,7 @@ test('fetches missing composer shards from upstream and caches them in R2', asyn
   const version = composerVersion('serif')
   const payload = new Uint8Array([1, 2, 3, 4])
   globalThis.fetch = (async (input: RequestInfo | URL) => {
-    expect(String(input)).toBe(`https://ids-input-composer.mkpoli.workers.dev/${version}/g/00.bin`)
+    expect(String(input)).toBe(`https://composer.glyphatlas.org/${version}/g/00.bin`)
     return new Response(payload, { status: 200 })
   }) as any
 
