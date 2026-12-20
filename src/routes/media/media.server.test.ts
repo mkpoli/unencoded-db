@@ -32,7 +32,7 @@ test('media follows live sightings and entries, including shared and merged refe
   for (const key of [image, thumb]) {
     const response = await request(db, key, calls)
     expect(response.status).toBe(200)
-    expect(response.headers.get('cache-control')).toBe('public, max-age=300, stale-while-revalidate=600')
+    expect(response.headers.get('cache-control')).toBe('public, max-age=3600, stale-while-revalidate=86400')
     expect(response.headers.get('content-type')).toBe(key === image ? 'image/png' : 'image/webp')
     expect(response.headers.get('x-content-type-options')).toBe('nosniff')
   }
@@ -102,7 +102,7 @@ test('matching If-None-Match returns 304 via head without streaming body, while 
   } as any)
   expect(hit.status).toBe(304)
   expect(hit.headers.get('etag')).toBe('"etag"')
-  expect(hit.headers.get('cache-control')).toBe('public, max-age=300, stale-while-revalidate=600')
+  expect(hit.headers.get('cache-control')).toBe('public, max-age=3600, stale-while-revalidate=86400')
   expect(heads).toEqual([image])
   expect(gets).toEqual([])
 
