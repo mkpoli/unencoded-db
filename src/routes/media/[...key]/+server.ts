@@ -4,7 +4,7 @@ import { TYPE_OF_EXTENSION } from '$lib/server/image'
 import type { RequestHandler } from './$types'
 
 const NOT_FOUND = () => new Response(null, { status: 404, headers: { 'cache-control': 'no-store' } })
-const MEDIA_CACHE_CONTROL = 'public, max-age=300, stale-while-revalidate=600'
+const MEDIA_CACHE_CONTROL = 'public, max-age=3600, stale-while-revalidate=86400'
 
 function matchesEtag(header: string | null, etag: string) {
   if (!header) return false
