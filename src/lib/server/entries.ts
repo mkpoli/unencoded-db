@@ -569,11 +569,18 @@ export function ftsDocument(
   }
 }
 
-function ftsRows(db: D1Database, id: number, doc: FtsDocument | null) {
+function sameFts(a: FtsDocument | null | undefined, b: FtsDocument | null) {
+  if (!a && !b) return true
+  if (!a || !b) return false
+  return a.description === b.description && a.claims === b.claims && a.sources === b.sources && a.mentions === b.mentions && a.comments === b.comments
+}
+
+function ftsRows(db: D1Database, id: number, doc: FtsDocument | null, existing?: FtsDocument | null) {
+  if (existing !== undefined && sameFts(existing, doc)) return []
   const remove = db.prepare('DELETE FROM entry_fts WHERE rowid = ?').bind(id)
-  return doc
-    ? [remove, db.prepare('INSERT INTO entry_fts(rowid, description, claims, sources, mentions, comments) VALUES(?, ?, ?, ?, ?, ?)').bind(id, doc.description, doc.claims, doc.sources, doc.mentions, doc.comments)]
-    : [remove]
+  if (!doc) return [remove]
+  const insert = db.prepare('INSERT INTO entry_fts(rowid, description, claims, sources, mentions, comments) VALUES(?, ?, ?, ?, ?, ?)').bind(id, doc.description, doc.claims, doc.sources, doc.mentions, doc.comments)
+  return existing === null ? [insert] : [remove, insert]
 }
 
 export { partsOf }
@@ -663,12 +670,19 @@ const TAG_ROWS = "tag >= 't:' AND tag < 't;'"
  * the batch. `owner` is as for `owned`.
  */
 function tagRows(db: D1Database, owner: number | string) {
-  const { sql, values } = owned(owner)
+  if (typeof owner === 'string') {
+    const { sql, values } = owned(owner)
+    return [
+      db.prepare(`WITH RECURSIVE ${filedUnder(`= ${sql}`)} ${FILE_ROWS} WHERE e.merged_into IS NULL AND e.hidden_at IS NULL`).bind(...values, ...values),
+      db.prepare(`INSERT INTO tag_counts(tag, n) SELECT tag, 1 FROM entry_tags WHERE entry_id = ${sql} AND ${TAG_ROWS} ON CONFLICT(tag) DO UPDATE SET n = n + 1`).bind(...values),
+    ]
+  }
+  const wanted = `WITH RECURSIVE ${filedUnder('= ?1')}, wanted(tag) AS (SELECT 't:' || up.name FROM up CROSS JOIN entries e ON e.id = up.entry_id WHERE e.merged_into IS NULL AND e.hidden_at IS NULL)`
   return [
-    db.prepare(`UPDATE tag_counts SET n = n - 1 WHERE tag IN (SELECT tag FROM entry_tags WHERE entry_id = ${sql} AND ${TAG_ROWS})`).bind(...values),
-    db.prepare(`DELETE FROM entry_tags WHERE entry_id = ${sql} AND ${TAG_ROWS}`).bind(...values),
-    db.prepare(`WITH RECURSIVE ${filedUnder(`= ${sql}`)} ${FILE_ROWS} WHERE e.merged_into IS NULL AND e.hidden_at IS NULL`).bind(...values, ...values),
-    db.prepare(`INSERT INTO tag_counts(tag, n) SELECT tag, 1 FROM entry_tags WHERE entry_id = ${sql} AND ${TAG_ROWS} ON CONFLICT(tag) DO UPDATE SET n = n + 1`).bind(...values),
+    db.prepare(`${wanted} UPDATE tag_counts SET n = n - 1 WHERE tag IN (SELECT tag FROM entry_tags WHERE entry_id = ?1 AND ${TAG_ROWS} AND tag NOT IN (SELECT tag FROM wanted))`).bind(owner),
+    db.prepare(`${wanted} DELETE FROM entry_tags WHERE entry_id = ?1 AND ${TAG_ROWS} AND tag NOT IN (SELECT tag FROM wanted)`).bind(owner),
+    db.prepare(`${wanted} INSERT INTO tag_counts(tag, n) SELECT tag, 1 FROM wanted WHERE NOT EXISTS (SELECT 1 FROM entry_tags cur WHERE cur.entry_id = ?1 AND cur.tag = wanted.tag) ON CONFLICT(tag) DO UPDATE SET n = n + 1`).bind(owner),
+    db.prepare(`WITH RECURSIVE ${filedUnder('= ?1')} ${FILE_ROWS} WHERE e.merged_into IS NULL AND e.hidden_at IS NULL AND NOT EXISTS (SELECT 1 FROM entry_tags cur WHERE cur.entry_id = up.entry_id AND cur.tag = 't:' || up.name)`).bind(owner),
   ]
 }
 // Word and part rows are looked up by key and are no list of their own: they keep no count, year or tag count.
@@ -713,25 +727,28 @@ async function reindex(db: D1Database, id: number, entry: Entry, claims: readonl
   const summary = summarize(sightings, dates)
   const live = !entry.merged_into && !entry.hidden_at
   const next = live ? tagsOf(entry, claims, summary) : []
-  const [{ results }, commentRows] = await Promise.all([
+  const [{ results }, commentRows, existingFts] = await Promise.all([
     db.prepare(`SELECT tag FROM entry_tags WHERE entry_id = ? AND NOT (${TAG_ROWS})`).bind(id).all<{ tag: string }>(),
     live && comments === undefined
       ? db.prepare('SELECT body FROM comments WHERE entry_id = ? AND hidden_at IS NULL ORDER BY id').bind(id).all<{ body: string }>()
       : Promise.resolve({ results: [] as { body: string }[] }),
+    db.prepare('SELECT description, claims, sources, mentions, comments FROM entry_fts WHERE rowid = ?').bind(id).first<FtsDocument>(),
   ])
   const commentBodies = comments ?? commentRows.results.map(row => row.body)
   const fts = live ? ftsDocument(entry, claims, summary.visible, commentBodies) : null
   const current = new Set(results.map(row => row.tag)), wanted = new Set(next)
   const gone = [...current].filter(tag => !wanted.has(tag)), added = [...wanted].filter(tag => !current.has(tag))
+  const goneFacets = gone.filter(facet), addedFacets = added.filter(facet)
+  const sightingsCount = summary.visible.length, firstYear = yearOf(summary.first_year)
   return [
     db.prepare(`UPDATE entries SET ${SUMMARY_SET} WHERE id = ?`).bind(...summaryValues(claims, summary), id),
-    db.prepare('DELETE FROM entry_tags WHERE entry_id = ? AND tag IN (SELECT value FROM json_each(?))').bind(id, JSON.stringify(gone)),
-    db.prepare('INSERT OR IGNORE INTO entry_tags(tag, entry_id) SELECT value, ? FROM json_each(?)').bind(id, JSON.stringify(added)),
+    ...(gone.length ? [db.prepare('DELETE FROM entry_tags WHERE entry_id = ? AND tag IN (SELECT value FROM json_each(?))').bind(id, JSON.stringify(gone))] : []),
+    ...(added.length ? [db.prepare("INSERT OR IGNORE INTO entry_tags(tag, entry_id, sightings, year) SELECT value, ?, CASE WHEN value GLOB '[wp]:*' THEN 0 ELSE ? END, CASE WHEN value GLOB '[wp]:*' THEN NULL ELSE ? END FROM json_each(?)").bind(id, sightingsCount, firstYear, JSON.stringify(added))] : []),
     // Word rows are only looked up by key, never read in order, so they keep no count.
-    db.prepare("UPDATE entry_tags SET sightings = ?1, year = ?2 WHERE entry_id = ?3 AND (sightings != ?1 OR year IS NOT ?2) AND tag NOT GLOB '[wp]:*'").bind(summary.visible.length, yearOf(summary.first_year), id),
-    db.prepare('UPDATE tag_counts SET n = n - 1 WHERE tag IN (SELECT value FROM json_each(?))').bind(JSON.stringify(gone.filter(facet))),
-    db.prepare('INSERT INTO tag_counts(tag, n) SELECT value, 1 FROM json_each(?) WHERE true ON CONFLICT(tag) DO UPDATE SET n = n + 1').bind(JSON.stringify(added.filter(facet))),
-    ...ftsRows(db, id, fts),
+    db.prepare("UPDATE entry_tags SET sightings = ?1, year = ?2 WHERE entry_id = ?3 AND (sightings != ?1 OR year IS NOT ?2) AND tag NOT GLOB '[wp]:*'").bind(sightingsCount, firstYear, id),
+    ...(goneFacets.length ? [db.prepare('UPDATE tag_counts SET n = n - 1 WHERE tag IN (SELECT value FROM json_each(?))').bind(JSON.stringify(goneFacets))] : []),
+    ...(addedFacets.length ? [db.prepare('INSERT INTO tag_counts(tag, n) SELECT value, 1 FROM json_each(?) WHERE true ON CONFLICT(tag) DO UPDATE SET n = n + 1').bind(JSON.stringify(addedFacets))] : []),
+    ...ftsRows(db, id, fts, existingFts),
     ...partRoleRows(db, id, live ? partRoleRowsOf(primaryIdsOf(claims), compositionOf(claims)) : []),
     ...tagRows(db, id),
     ...formRows(db, id, live ? formsOf(claims) : []),
