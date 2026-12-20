@@ -86,7 +86,7 @@
 
 <Seo title={t('nav.fonts')} />
 <div class="page fonts" style:--preview={family}>
-  <div class="heading"><h1>{t('nav.fonts')}</h1><FontDownload /></div>
+  <div class="heading"><h1>{t('nav.fonts')}</h1><FontDownload bundle={data.catalogue.bundle} /></div>
   <section class="tester">
     <div class="toolbar">
       <h2><label for="font-sample">{t('fonts.tester')}</label></h2>
