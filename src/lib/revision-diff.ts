@@ -325,6 +325,21 @@ function buildLayoutPreviews(before: Claim, after: Claim, textChanged: boolean, 
   const beforeLayout = layoutText(bLayout) || null
   const afterLayout = layoutText(aLayout) || null
   if (textChanged) {
+    const faceStyles = GLYPH_STYLES.filter(
+      style =>
+        (bLayout && 'faces' in bLayout && style in bLayout.faces) ||
+        (aLayout && 'faces' in aLayout && style in aLayout.faces),
+    )
+    if (faceStyles.length) {
+      return faceStyles.map(style => ({
+        style,
+        beforeIds: before.value,
+        afterIds: after.value,
+        beforeLayout,
+        afterLayout,
+        movedParts: [],
+      }))
+    }
     return [{ style: null, beforeIds: before.value, afterIds: after.value, beforeLayout, afterLayout, movedParts: [] }]
   }
   const perStyle = GLYPH_STYLES.flatMap(style => {

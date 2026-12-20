@@ -303,5 +303,22 @@ describe('diffSighting', () => {
         movedParts: ['九'],
       },
     ])
+
+    // Combined IDS text change + serif-only layout override -> preview targets serif explicitly.
+    const combinedAfter: EntryFields = {
+      ...emptyEntry,
+      claims: [newClaim('ids', '⿰木日', { layout: { faces: { serif: { '0': [1, 0, 0, 1, 50, 0] } } } }, { key })],
+    }
+    const combinedDiff = diffEntry(sharedBefore, combinedAfter, ctx)
+    expect(combinedDiff[0].kind === 'claims' && combinedDiff[0].items[0].status === 'change' && combinedDiff[0].items[0].layoutPreviews).toEqual([
+      {
+        style: 'serif',
+        beforeIds: '⿺⿱𣅀九⿱不出',
+        afterIds: '⿰木日',
+        beforeLayout: null,
+        afterLayout: JSON.stringify({ faces: { serif: { '0': [1, 0, 0, 1, 50, 0] } } }),
+        movedParts: [],
+      },
+    ])
   })
 })

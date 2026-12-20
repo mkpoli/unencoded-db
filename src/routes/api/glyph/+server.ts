@@ -90,5 +90,7 @@ export const GET: RequestHandler = async (event) => {
     return new Response(null, { status: 503, headers: { 'cache-control': 'no-store' } })
   }
   if (!path) return undrawable(event)
-  return json({ d: path }, { headers: { 'cache-control': 'public, max-age=31536000, immutable' } })
+  // Revision-only drawings bypass the edge cache so redacting a revision takes effect immediately.
+  const cacheControl = visible ? 'public, max-age=31536000, immutable' : 'no-store'
+  return json({ d: path }, { headers: { 'cache-control': cacheControl } })
 }
