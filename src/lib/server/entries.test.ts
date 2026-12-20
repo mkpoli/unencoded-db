@@ -18,7 +18,7 @@ import { decadeOf } from '$lib/dates'
 import { WS2024_ACTIVE } from '$lib/ext-k'
 import { recordCode } from '$lib/code'
 import { readDates, sightingDates } from './date-readings'
-import { type Via, evidenceOrder, addSighting, moveSighting, getSighting, claimedBy, counts, countsStatement, creatorCounts, creatorCountsStatement, createEntry, cursorOf, pageCount, pageCursor, pageOf, PAGES_MAX, PAGED_MAX, entryScriptTags, entryScriptTagsStatement, facetTag, editEntry, editSighting, entryFieldsOf, exportPage, getEntry, history, list, listStatement, mediaVisible, mergeEntry, mergedInto, readBoxes, redactRevision, readEntryFields, readSightingFields, refresh, restoreSighting, revertEntry, SEARCH_WINDOW, searchTotal, TOTAL_READ, totalStatement, wordSize, searchProblem, alsoSearchIds, alsoSearchParts, PART_ALSO_MAX, searchParts, ALSO_MAX, earliestSighting, CHRONICLE_PAGE, chronicleBackStatement, chroniclePlace, chronicleStatement, chronology, decadeCountsStatement, parseSourceCursor, radicalCounts, radicalCountsStatement, shuffleRanges, sourceList, sourcePage, SOURCES_PAGE, setHidden, SightingLimitError, terms, unmergeEntry, searchFound, foundStatement, allUnicodeBlockCounts, allUnicodeBlockCountsStatement, unicodeBlockCounts, unicodeBlockCountsStatement, type EntryFields, type SightingFields, type StoredImage } from './entries'
+import { type Via, evidenceOrder, addSighting, moveSighting, getSighting, claimedBy, counts, countsStatement, creatorCounts, creatorCountsStatement, createEntry, cursorOf, pageCount, pageCursor, pageOf, PAGES_MAX, PAGED_MAX, entryScriptTags, entryScriptTagsStatement, facetTag, editEntry, editSighting, entryFieldsOf, exportPage, getEntry, history, list, listStatement, mediaVisible, mergeEntry, mergedInto, readBoxes, redactRevision, readEntryFields, readSightingFields, refresh, restoreSighting, revertEntry, SEARCH_WINDOW, searchTotal, TOTAL_READ, totalStatement, wordSize, searchProblem, alsoSearchIds, alsoSearchParts, PART_ALSO_MAX, searchParts, ALSO_MAX, earliestSighting, CHRONICLE_PAGE, chronicleBackStatement, chroniclePlace, chronicleStatement, chronology, decadeCountsStatement, parseSourceCursor, radicalCounts, radicalCountsStatement, shuffleRanges, sourceList, sourcePage, SOURCES_PAGE, setHidden, SightingLimitError, terms, unmergeEntry, searchFound, foundStatements, D1_COMPOUND_TERMS_MAX, allUnicodeBlockCounts, allUnicodeBlockCountsStatement, unicodeBlockCounts, unicodeBlockCountsStatement, type EntryFields, type SightingFields, type StoredImage } from './entries'
 import { PAGE, PAGE_SIZES, pageSizeOf } from '$lib/order'
 import { joinAtlas, createPerson, personOf, startSession } from './people'
 import { addComment, setCommentHidden } from './comments'
@@ -1524,12 +1524,23 @@ describe('records a search finds', () => {
     expect(await searchFound(db, { query: '⿱艹時', also: ['⿱艹⿰日寺'] }, 5)).toEqual([ids[2], ids[0]])
     const ranges = [{ words: ['w:口', 'p:口'] }, { words: ['p:⿱艹時', 'p:⿱艹⿰日寺'] }, { tag: 'w:口' }, { words: ['p:⿰木口'] }] as const
     for (const from of ranges) {
-      const statement = foundStatement(db, { query: '口' }, from as never, 5) as unknown as { sql: string; values: unknown[] }
-      const details = (raw.query(`EXPLAIN QUERY PLAN ${statement.sql}`).all(...(statement.values as never[])) as { detail: string }[]).map(row => row.detail)
-      // Each tag or spelling is read along its index; only the few records found are sorted, after the reads.
-      const reads = details.includes('SCAN d') ? details.slice(0, details.indexOf('SCAN d')) : details
-      expect(reads.join('\n')).not.toMatch(/TEMP B-TREE/)
-      expect(details.join('\n')).not.toMatch(/SCAN (entry_tags|claims)/)
+      for (const statement of foundStatements(db, { query: '口' }, from as never, 5)!) {
+        const { sql, values } = statement as unknown as { sql: string; values: unknown[] }
+        const details = (raw.query(`EXPLAIN QUERY PLAN ${sql}`).all(...(values as never[])) as { detail: string }[]).map(row => row.detail)
+        // Each tag or spelling is read along its index; only the few records found are sorted, after the reads.
+        const reads = details.includes('SCAN d') ? details.slice(0, details.indexOf('SCAN d')) : details
+        expect(reads.join('\n')).not.toMatch(/TEMP B-TREE/)
+        expect(details.join('\n')).not.toMatch(/SCAN (entry_tags|claims)/)
+      }
+    }
+    // A variant search reads more branches than D1 allows in one compound SELECT: it batches statements of at most five.
+    const many = { words: ['w:一', 'w:二', 'w:三', 'w:四', 'w:五', 'w:六', 'w:七'] } as const
+    const statements = foundStatements(db, { query: '口' }, many as never, 5)!
+    expect(statements.length).toBe(2)
+    for (const statement of statements) {
+      const { sql, values } = statement as unknown as { sql: string; values: unknown[] }
+      expect(sql.split(' UNION ALL ').length).toBeLessThanOrEqual(D1_COMPOUND_TERMS_MAX)
+      expect(values.length).toBeLessThanOrEqual(100)
     }
   })
 })
@@ -3153,9 +3164,11 @@ describe('full-text search', () => {
     expect(totalPlan.join('\n')).not.toMatch(/TEMP B-TREE/)
     expect(totalPlan.some(d => /entry_fts VIRTUAL TABLE INDEX \d+:M/.test(d))).toBe(true)
 
-    const foundStmt = foundStatement(db, { query: '日本漢字百科大事典' }, { fts: ['"日 本 漢 字 百 科 大 事 典"'] }, 8) as unknown as { sql: string; values: unknown[] }
-    const foundPlan = plan(foundStmt.sql, foundStmt.values)
-    expect(foundPlan.join('\n')).not.toMatch(/TEMP B-TREE FOR ORDER BY/)
-    expect(foundPlan.some(d => /entry_fts VIRTUAL TABLE INDEX \d+:M/.test(d))).toBe(true)
+    for (const statement of foundStatements(db, { query: '日本漢字百科大事典' }, { fts: ['"日 本 漢 字 百 科 大 事 典"'] }, 8)!) {
+      const { sql, values } = statement as unknown as { sql: string; values: unknown[] }
+      const foundPlan = plan(sql, values)
+      expect(foundPlan.join('\n')).not.toMatch(/TEMP B-TREE FOR ORDER BY/)
+      expect(foundPlan.some(d => /entry_fts VIRTUAL TABLE INDEX \d+:M/.test(d))).toBe(true)
+    }
   })
 })
