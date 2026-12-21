@@ -169,7 +169,10 @@
           <span class="menu-label">{t('nav.theme')}</span>
           {#each ['system', 'light', 'dark'] as theme}<button type="button" onclick={() => setTheme(theme)}>{t(`theme.${theme}`)}</button>{/each}
         </div>
-        <div class="menu-group"><a href="https://ko-fi.com/mkpoli" target="_blank" rel="noopener">{t('nav.sponsor')} ↗</a></div>
+        <div class="menu-group">
+          <button type="button" data-feedback-open data-feedback-label onclick={() => { if (menu) menu.open = false }}>Feedback</button>
+          <a href="https://ko-fi.com/mkpoli" target="_blank" rel="noopener">{t('nav.sponsor')} ↗</a>
+        </div>
       </div>
     </details>
   </div>
