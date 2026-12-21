@@ -11,7 +11,7 @@ import { authorKeys, nameKey, nameLabel, sourceKeys, sourceNameKey } from '../na
 // Each list reads one range of `entry_tags`, so its cost does not grow with the table, and a record is
 // in a list only while it holds that list's tag.
 import { CITES_MAX, closenessOf, closenessRank, CONTEXTS, datesOriginal, datingOriginal, isCiteKind, NEEDS, publicationKind, sourceKind, parseContexts, parseSightingTypes, SIGHTING_TYPES, STATUSES, storeChosen, STYLES, VIAS_MAX, type CiteKind, type Context, type Need, type SightingType, type Status } from '$lib/scripts'
-import { cleanIds, codePoints, encodedCharacter } from '$lib/ids'
+import { cleanIds, codePoints, encodedCharacter, idsSpellingVariants } from '$lib/ids'
 import { idsAtLevel, isDescription } from 'ids-input'
 import { referenceComplete } from '$lib/readiness'
 import { statusClaim, statusOf } from '$lib/status'
@@ -3486,8 +3486,15 @@ export async function encodedAs(db: D1Database, char: string, limit = 6) {
   return [...records.values()].sort((a, b) => a.id - b.id).slice(0, limit)
 }
 
-// Records already described by exactly this sequence, offered while someone is adding one.
-export const sameIds = (db: D1Database, ids: string, limit = 6) => claimedBy(db, 'ids', ids, limit)
+// Records already described by this sequence (or a known alternate spelling), offered while someone is adding one.
+export async function sameIds(db: D1Database, ids: string, limit = 6) {
+  const variants = idsSpellingVariants(ids)
+  if (variants.length === 1) return claimedBy(db, 'ids', variants[0], limit)
+  const read = (value: string) => db.prepare('SELECT e.id, e.ids, e.layout, e.cover_key FROM claims k CROSS JOIN entries e ON e.id = k.entry_id WHERE k.kind = ? AND k.value = ? AND e.merged_into IS NULL AND e.hidden_at IS NULL ORDER BY k.entry_id LIMIT ?').bind('ids', value, limit)
+  const found = await db.batch<{ id: number; ids: string | null; layout: string | null; cover_key: string | null }>(variants.map(read))
+  const records = new Map(found.flatMap(({ results }) => results).map(record => [record.id, record]))
+  return [...records.values()].sort((a, b) => a.id - b.id).slice(0, limit)
+}
 
 export type Bearing = { encoded?: string; relations?: { character: string; relationship: string }[] }
 

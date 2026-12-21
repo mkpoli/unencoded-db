@@ -18,7 +18,7 @@ import { decadeOf } from '$lib/dates'
 import { WS2024_ACTIVE } from '$lib/ext-k'
 import { recordCode } from '$lib/code'
 import { readDates, sightingDates } from './date-readings'
-import { type Via, evidenceOrder, addSighting, moveSighting, getSighting, claimedBy, counts, countsStatement, creatorCounts, creatorCountsStatement, createEntry, cursorOf, pageCount, pageCursor, pageOf, PAGES_MAX, PAGED_MAX, entryScriptTags, entryScriptTagsStatement, facetTag, editEntry, editSighting, entryFieldsOf, exportPage, getEntry, history, list, listStatement, mediaVisible, mergeEntry, mergedInto, readBoxes, redactRevision, readEntryFields, readSightingFields, refresh, restoreSighting, revertEntry, SEARCH_WINDOW, searchTotal, TOTAL_READ, totalStatement, wordSize, searchProblem, alsoSearchIds, alsoSearchParts, PART_ALSO_MAX, searchParts, ALSO_MAX, earliestSighting, CHRONICLE_PAGE, chronicleBackStatement, chroniclePlace, chronicleStatement, chronology, decadeCountsStatement, parseSourceCursor, radicalCounts, radicalCountsStatement, shuffleRanges, sourceList, sourcePage, SOURCES_PAGE, setHidden, SightingLimitError, terms, unmergeEntry, searchFound, foundStatements, D1_COMPOUND_TERMS_MAX, allUnicodeBlockCounts, allUnicodeBlockCountsStatement, unicodeBlockCounts, unicodeBlockCountsStatement, type EntryFields, type SightingFields, type StoredImage } from './entries'
+import { type Via, evidenceOrder, addSighting, moveSighting, getSighting, claimedBy, counts, countsStatement, creatorCounts, creatorCountsStatement, createEntry, cursorOf, pageCount, pageCursor, pageOf, PAGES_MAX, PAGED_MAX, entryScriptTags, entryScriptTagsStatement, facetTag, editEntry, editSighting, entryFieldsOf, exportPage, getEntry, history, list, listStatement, mediaVisible, mergeEntry, mergedInto, readBoxes, redactRevision, readEntryFields, readSightingFields, refresh, restoreSighting, revertEntry, SEARCH_WINDOW, searchTotal, TOTAL_READ, totalStatement, wordSize, searchProblem, alsoSearchIds, alsoSearchParts, PART_ALSO_MAX, searchParts, ALSO_MAX, earliestSighting, CHRONICLE_PAGE, chronicleBackStatement, chroniclePlace, chronicleStatement, chronology, decadeCountsStatement, parseSourceCursor, radicalCounts, radicalCountsStatement, shuffleRanges, sourceList, sourcePage, SOURCES_PAGE, setHidden, SightingLimitError, terms, unmergeEntry, searchFound, foundStatements, D1_COMPOUND_TERMS_MAX, sameIds, allUnicodeBlockCounts, allUnicodeBlockCountsStatement, unicodeBlockCounts, unicodeBlockCountsStatement, type EntryFields, type SightingFields, type StoredImage } from './entries'
 import { PAGE, PAGE_SIZES, pageSizeOf } from '$lib/order'
 import { joinAtlas, createPerson, personOf, startSession } from './people'
 import { addComment, setCommentHidden } from './comments'
@@ -3171,4 +3171,25 @@ describe('full-text search', () => {
       expect(foundPlan.some(d => /entry_fts VIRTUAL TABLE INDEX \d+:M/.test(d))).toBe(true)
     }
   })
+})
+
+test('headless 鬼 normalises on write and matches either spelling on search and sameIds', async () => {
+  const form = new FormData()
+  form.set('ids', '⿰云⿱田⿺儿厶')
+  const { fields: read, error } = readEntryFields(form, [])
+  expect(error).toBeNull()
+  const canonical = await createEntry(db, read, seen(), [], who)
+  expect((await getEntry(db, canonical))!.entry.ids).toBe('⿰云⿷⿱田儿厶')
+
+  // Even a legacy row storing the un-migrated alternate spelling is found by either spelling.
+  const legacy = await createEntry(db, fields({ claims: [newClaim('ids', '⿰木木')] }), seen(), [], who)
+  raw.prepare("UPDATE entries SET ids = '⿰云⿱田⿺儿厶' WHERE id = ?").run(legacy)
+  raw.prepare("UPDATE claims SET value = '⿰云⿱田⿺儿厶' WHERE entry_id = ? AND kind = 'ids'").run(legacy)
+  // The derived tags are built from the claims on write; rebuild them after this raw legacy edit.
+  await refresh(db, legacy)
+
+  for (const query of ['⿰云⿷⿱田儿厶', '⿰云⿱田⿺儿厶']) {
+    expect((await list(db, { query }))!.tiles.map(tile => tile.id).sort((a, b) => a - b)).toEqual([canonical, legacy])
+    expect((await sameIds(db, query)).map(record => record.id)).toEqual([canonical, legacy])
+  }
 })

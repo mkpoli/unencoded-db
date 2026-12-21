@@ -4,7 +4,7 @@ import { compatibilitySequences } from 'ids-input'
 // The parsed parts are a starting point: an editor may replace them, type a role outside the
 // standard ones, tag a function for pie-chart analysis, and name a formation the roles cannot express.
 import { isNode, parse, write, type IdsPart } from 'ids-input'
-import { IDS_LENGTH_MAX, splitIds } from './ids'
+import { canonicalizeIds, IDS_LENGTH_MAX, splitIds } from './ids'
 import { radicalEquivalent } from './radicals'
 
 import { FORMATIONS, FORMATION_MAX, ROLES, ROLE_MAX, roleTone, type Formation, type Role, type RoleTone } from './composition-labels'
@@ -97,7 +97,7 @@ export function parseComposition(value: unknown): Composition | null {
   try { data = JSON.parse(value) } catch { return null }
   if (!data || typeof data !== 'object') return null
   const stored = data as { ids?: unknown; parts?: unknown; roles?: unknown; functions?: unknown; scripts?: unknown; formation?: unknown }
-  const partText = (value: unknown, max: number) => typeof value === 'string' ? clean(compatibilitySequences(value), max) : ''
+  const partText = (value: unknown, max: number) => typeof value === 'string' ? clean(canonicalizeIds(compatibilitySequences(value)), max) : ''
   const ids = partText(stored.ids, IDS_LENGTH_MAX)
   if (!ids) return null
   const roles = cleanList(stored.roles, ROLE_MAX) ?? []
