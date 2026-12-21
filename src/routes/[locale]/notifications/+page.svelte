@@ -1,7 +1,9 @@
 <script lang="ts">
+  import RevisionDiff from '$lib/components/RevisionDiff.svelte'
   import RevisionFields from '$lib/components/RevisionFields.svelte'
   import Seo from '$lib/components/Seo.svelte'
   import { recordCode } from '$lib/code'
+  import { changedEntryLabels, changedSightingLabels, diffEntry, diffSighting, type EntryFieldChange, type SightingFieldChange } from '$lib/revision-diff'
   import { href, locale, t, when } from '$lib/t'
   import { localized, tagLabels } from '$lib/tags'
   let { data, form } = $props()
@@ -12,6 +14,21 @@
   const unread = $derived(!form?.read && data.unread > 0 && data.latest > 0)
   const labels = $derived(tagLabels(localized(data.tags, locale())))
   const tagTypes = $derived(new Map(data.tags.map(tag => [tag.name, tag.type])))
+  type NoticeDiff = { entryChanges: EntryFieldChange[] | null; sightingChanges: SightingFieldChange[] | null; fieldKeys: `${string}.${string}`[] }
+  const diffs = $derived.by(() => {
+    const ctx = { locale: locale(), t, labels, tagTypes }
+    const map = new Map<number, NoticeDiff>()
+    for (const notification of data.notifications) {
+      if (notification.fields && notification.prevFields) {
+        const entryChanges = diffEntry(notification.prevFields, notification.fields, ctx)
+        map.set(notification.id, { entryChanges, sightingChanges: null, fieldKeys: changedEntryLabels(entryChanges) })
+      } else if (notification.sightingFields && notification.prevSightingFields) {
+        const sightingChanges = diffSighting(notification.prevSightingFields, notification.sightingFields, ctx)
+        map.set(notification.id, { entryChanges: null, sightingChanges, fieldKeys: changedSightingLabels(sightingChanges) })
+      }
+    }
+    return map
+  })
   const stop = (event: MouseEvent) => event.stopPropagation()
   let sent = 0
   $effect(() => {
@@ -25,12 +42,19 @@
 </script>
 
 {#snippet line(notification: (typeof data.notifications)[number])}
+  {@const changed = diffs.get(notification.id)?.fieldKeys}
   <div class="words">
     <div class="meta">
       {#if notification.by_name}<a class="text-link" href={href(`/u/${notification.by_id}`)} onclick={stop}>{notification.by_name}</a>{/if}
       <span>{t(notification.kind === 'comment' ? 'discussion.comment' : notification.kind === 'thank' ? 'notifications.thank' : `history.kind.${notification.kind}`)}</span>
       <a class="text-link record" href={target(notification)} onclick={stop}>{notification.ids || recordCode(notification.entry_id)}</a>
       {#if notification.kind === 'comment' && notification.sighting_id}<span class="badge">{t('discussion.about', { id: notification.sighting_id })}</span>{/if}
+      {#if changed?.length}
+        <span class="notice-changed">
+          {#each changed.slice(0, 3) as key (key)}<span class="changed-field">{t(key)}</span>{/each}
+          {#if changed.length > 3}<span class="changed-field">+{changed.length - 3}</span>{/if}
+        </span>
+      {/if}
       <time datetime={notification.at}>{when(notification.at)}</time>
     </div>
     {#if notification.text}<p class="body">{notification.text}</p>{/if}
@@ -47,11 +71,23 @@
       {#each data.notifications as notification (notification.id)}
         <li class:unread={!notification.read_at && !form?.read}>
           {#if notification.fields || notification.sightingFields}
+            {@const diff = diffs.get(notification.id)}
             <details>
               <summary class="row">{@render line(notification)}<span class="toggle" aria-hidden="true"></span></summary>
               <div class="held">
-                {#if notification.fields}<RevisionFields fields={notification.fields} {labels} {tagTypes} />{/if}
-                {#if notification.sightingFields}<RevisionFields fields={notification.sightingFields} dates={data.dates} sighting />{/if}
+                {#if diff}
+                  <RevisionDiff entryChanges={diff.entryChanges} sightingChanges={diff.sightingChanges} dates={data.dates} revisionId={notification.revisionId} prevRevisionId={notification.prevRevisionId} />
+                  <details class="full-version">
+                    <summary>{t('history.fullVersion')}</summary>
+                    <div class="full-version-body">
+                      {#if notification.fields}<RevisionFields fields={notification.fields} {labels} {tagTypes} />{/if}
+                      {#if notification.sightingFields}<RevisionFields fields={notification.sightingFields} dates={data.dates} sighting />{/if}
+                    </div>
+                  </details>
+                {:else}
+                  {#if notification.fields}<RevisionFields fields={notification.fields} {labels} {tagTypes} />{/if}
+                  {#if notification.sightingFields}<RevisionFields fields={notification.sightingFields} dates={data.dates} sighting />{/if}
+                {/if}
               </div>
             </details>
           {:else}
@@ -75,6 +111,15 @@
   .toggle::before { content: '+' }
   details[open] .toggle::before { content: '−' }
   .held { padding: 18px 20px 20px; border-top: 1px solid var(--line); background: var(--surface-sunken) }
+  .notice-changed { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px }
+  .changed-field { padding: 0 6px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--muted); font-size: 11px; line-height: 1.55; white-space: nowrap }
+  .full-version { margin-top: 16px; padding-top: 12px; border-top: 1px dashed var(--line) }
+  .full-version > summary { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; font-weight: 500; cursor: pointer; list-style: none }
+  .full-version > summary::-webkit-details-marker { display: none }
+  .full-version > summary:hover { color: var(--ink) }
+  .full-version > summary::before { content: '▸'; content: '▸' / ''; font-size: 10px }
+  .full-version[open] > summary::before { content: '▾'; content: '▾' / '' }
+  .full-version-body { margin-top: 14px }
   .notices li + li { border-top: 1px solid var(--line) }
   .notices li.unread { border-inline-start-color: var(--accent); background: var(--accent-light) }
   .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 12.5px; color: var(--muted) }
