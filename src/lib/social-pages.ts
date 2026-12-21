@@ -21,6 +21,7 @@ export const SOCIAL_PAGES = {
   'record-history': { path: '/[code=recordCode]/history', title: 'entry.history', publicTitle: true },
   duplicate: { path: '/[code=recordCode]/duplicate', title: 'duplicate.title' },
   duplicates: { path: '/duplicates', title: 'duplicates.title', publicTitle: true },
+  homographs: { path: '/homographs', title: 'homographs.title', publicTitle: true },
   report: { path: '/[code=recordCode]/report', title: 'report.title' },
   'remove-record': { path: '/[code=recordCode]/remove', title: 'entry.removeLink' },
   'edit-evidence': { path: '/[code=recordCode]/sighting/[sighting]/edit', title: 'sighting.edit' },
