@@ -7,6 +7,7 @@
   "workers_dev": false,
   "preview_urls": false,
   "assets": { "binding": "ASSETS", "directory": ".svelte-kit/cloudflare" },
+  "placement": { "mode": "smart" },
   "observability": { "enabled": true },
   // An origin of its own, so a visitor's upload never shares one with Glyph Atlas's session cookie.
   "routes": [{ "pattern": "rare.glyphatlas.org", "custom_domain": true }],
@@ -32,8 +33,10 @@
     { "binding": "ATLAS", "service": "glyph-atlas" }
   ],
   // An open upload needs a ceiling: each address gets this many writes a minute.
+  // REQUESTS bounds data-reading pages and APIs per address (`src/lib/server/request-limit.ts`).
   "ratelimits": [
     { "name": "ADDS", "namespace_id": "5101", "simple": { "limit": 10, "period": 60 } },
-    { "name": "EDITS", "namespace_id": "5102", "simple": { "limit": 30, "period": 60 } }
+    { "name": "EDITS", "namespace_id": "5102", "simple": { "limit": 30, "period": 60 } },
+    { "name": "REQUESTS", "namespace_id": "5103", "simple": { "limit": 600, "period": 60 } }
   ]
 }
