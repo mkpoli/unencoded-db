@@ -185,6 +185,7 @@
     · <a class="text-link" href={`https://writing-fails.mkpo.li/${locale() === 'en' ? '' : `${locale()}/`}`} target="_blank" rel="noopener">{t('footer.writingFails')}</a>
     · <a class="text-link" href={href('/data')}>{t('footer.data')}</a>
     · <a class="text-link" href={href('/mcp')}>{t('footer.mcp')}</a>
+    · <button type="button" class="text-link" data-feedback-open data-feedback-label>Feedback</button>
   </p>
   <p><ChatLinks /></p>
 </footer>
