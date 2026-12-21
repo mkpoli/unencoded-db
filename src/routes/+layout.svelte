@@ -160,6 +160,7 @@
           <a href={href('/blocks')} class:on={section === 'blocks'} aria-current={section === 'blocks' ? 'page' : undefined} onclick={() => { if (menu) menu.open = false }}>{t('unicodeBlock.title')}</a>
           <a href={href('/data')} class:on={section === 'data'} aria-current={section === 'data' ? 'page' : undefined} onclick={() => { if (menu) menu.open = false }}>{t('data.title')}</a>
           <a href={href('/mcp')} class:on={section === 'mcp'} aria-current={section === 'mcp' ? 'page' : undefined} onclick={() => { if (menu) menu.open = false }}>{t('mcp.title')}</a>
+          <button type="button" data-feedback-open data-feedback-label onclick={() => { if (menu) menu.open = false }}>Feedback</button>
         </div>
         <div class="menu-group">
           <span class="menu-label">{t('nav.language')}</span>
@@ -169,10 +170,7 @@
           <span class="menu-label">{t('nav.theme')}</span>
           {#each ['system', 'light', 'dark'] as theme}<button type="button" onclick={() => setTheme(theme)}>{t(`theme.${theme}`)}</button>{/each}
         </div>
-        <div class="menu-group">
-          <button type="button" data-feedback-open data-feedback-label onclick={() => { if (menu) menu.open = false }}>Feedback</button>
-          <a href="https://ko-fi.com/mkpoli" target="_blank" rel="noopener">{t('nav.sponsor')} ↗</a>
-        </div>
+        <div class="menu-group"><a href="https://ko-fi.com/mkpoli" target="_blank" rel="noopener">{t('nav.sponsor')} ↗</a></div>
       </div>
     </details>
   </div>
@@ -188,7 +186,7 @@
     · <a class="text-link" href={`https://writing-fails.mkpo.li/${locale() === 'en' ? '' : `${locale()}/`}`} target="_blank" rel="noopener">{t('footer.writingFails')}</a>
     · <a class="text-link" href={href('/data')}>{t('footer.data')}</a>
     · <a class="text-link" href={href('/mcp')}>{t('footer.mcp')}</a>
-    · <button type="button" class="text-link" data-feedback-open data-feedback-label>Feedback</button>
+    · <a class="text-link" href="#feedback" data-feedback-open data-feedback-label>Feedback</a>
   </p>
   <p><ChatLinks /></p>
 </footer>
