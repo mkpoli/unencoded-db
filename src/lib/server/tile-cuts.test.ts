@@ -53,9 +53,23 @@ describe('tileCuts', () => {
     expect(morePlan).not.toContain('USE TEMP B-TREE')
     expect(morePlan).toContain('sightings_visible_export')
 
+    const moreUncroppedPlan = (raw.query(`EXPLAIN QUERY PLAN SELECT s.id AS sighting_id, x.position, x.image_key, x.image_w, x.image_h, x.thumb_key, x.box
+      FROM sightings s
+      JOIN sighting_media x ON x.sighting_id = s.id AND x.position = 0
+      WHERE s.entry_id = 1 AND s.hidden_at IS NULL AND s.id > 0
+        AND (x.box IS NULL OR x.box = '' OR x.box = '[]')
+        AND EXISTS (SELECT 1 FROM entries e WHERE e.id = s.entry_id AND e.hidden_at IS NULL AND e.merged_into IS NULL)
+      ORDER BY s.id
+      LIMIT ${TILE_CUTS_MORE_LIMIT + 1}`).all() as { detail: string }[])
+      .map(r => r.detail).join('\n')
+    expect(moreUncroppedPlan).not.toMatch(/SCAN (?:sightings|sighting_media|entries)\b/)
+    expect(moreUncroppedPlan).not.toContain('USE TEMP B-TREE')
+    expect(moreUncroppedPlan).toContain('sightings_visible_export')
+
     expect(await tileCutsStatement(db, [1, 2]).all()).toBeTruthy()
     expect(await tileUncroppedCountsStatement(db, [1, 2]).all()).toBeTruthy()
     expect(await moreTileCutsStatement(db, 1, { sightingId: 0, boxOffset: 0 }).all()).toBeTruthy()
+    expect(await moreTileCutsStatement(db, 1, { sightingId: 0, boxOffset: 0 }, TILE_CUTS_MORE_LIMIT, 'uncropped').all()).toBeTruthy()
   })
 
   test('returns only cropped cuts per entry with uncropped count and lossless cursor pagination', async () => {
@@ -170,6 +184,12 @@ describe('tileCuts', () => {
     const ok = await call('?entry=1&after=0')
     expect(ok.status).toBe(200)
     expect(await ok.json()).toMatchObject({ items: [{ srcKey: 'img1.png' }], hasMore: false, nextAfter: null })
+
+    const uncropped = await call('?entry=1&after=0&kind=uncropped')
+    expect(uncropped.status).toBe(200)
+    expect(await uncropped.json()).toMatchObject({ items: [{ srcKey: 'img3.png', crop: null }], hasMore: false, nextAfter: null })
+
+    expect((await call('?entry=1&after=0&kind=bogus')).status).toBe(400)
 
     const hidden = await call('?entry=2&after=0')
     expect(hidden.status).toBe(200)
