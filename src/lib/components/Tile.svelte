@@ -121,6 +121,7 @@
     <span class="meta">
       {#if tile.firstYear}<svelte:element this={Number(tile.firstYear) > 0 ? 'time' : 'span'} datetime={Number(tile.firstYear) > 0 ? tile.firstYear : undefined} title={t(tile.firstYearKind === 'original' ? 'field.originalDate' : 'field.reportDate')}>{yearName(Number(tile.firstYear))}</svelte:element><span aria-hidden="true">·</span>{/if}
       <span class="sightings">{t(tile.sightings === 1 ? 'browse.sighting' : 'browse.sightings', { n: tile.sightings })}</span>
+      {#if showCutsWrap && uncroppedLabel}<span class="sr-only">{uncroppedLabel}</span>{/if}
     </span>
   </a>
   {#if showCutsWrap}
@@ -159,7 +160,7 @@
                 {@render cutCell(cut)}
               {/each}
               {#if uncroppedCount > 0 && !hasMoreRemote}
-                <span class="cut cut-uncropped" title={uncroppedLabel}>+{uncroppedDisplay}</span>
+                <span class="cut cut-uncropped" title={uncroppedLabel} aria-label={uncroppedLabel}>+{uncroppedDisplay}</span>
               {/if}
             </a>
             {#if hasMoreRemote}
@@ -172,7 +173,7 @@
           </div>
         {/if}
         {#if uncroppedOverflow}
-          <span class="cuts-uncropped-note" title={uncroppedLabel}>+{uncroppedDisplay}</span>
+          <span class="cuts-uncropped-note" title={uncroppedLabel} aria-hidden="true">+{uncroppedDisplay}</span>
         {/if}
       </div>
     </div>
