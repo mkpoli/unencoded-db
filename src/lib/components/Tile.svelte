@@ -5,6 +5,7 @@
   import { recordCode } from '$lib/code'
   import type { Tile } from '$lib/server/entries'
   import type { TileCut, TileCutsPage } from '$lib/server/tile-cuts'
+  import { tileStripState } from '$lib/tile-strip'
   import type { SightingType } from '$lib/scripts'
   import { MARKED } from '$lib/registries'
   import { fallbackText } from '$lib/fallback'
@@ -23,7 +24,7 @@
   const relationMark = $derived(tile.status && tile.status_of ? RELATION_MARKS[tile.status] ?? null : null)
 
   let popoverEl = $state<HTMLDivElement>()
-  let uncroppedBtn = $state<HTMLButtonElement>()
+  let overflowBtn = $state<HTMLButtonElement>()
   let popoverOpen = $state(false)
   let extra = $state<TileCut[]>([])
   let cursor = $state<string | null>(null)
@@ -56,23 +57,18 @@
   })
 
   const rawCuts = $derived(cuts?.items ?? [])
-  const uncroppedCount = $derived(cuts?.uncropped ?? 0)
-  const uncroppedDisplay = $derived(uncroppedCount > 99 ? '99+' : String(uncroppedCount))
+  const strip = $derived(tileStripState(cuts, hasGlyphPlate))
+  const uncroppedCount = $derived(strip.uncroppedCount)
+  const uncroppedDisplay = $derived(strip.uncroppedDisplay)
   const uncroppedLabel = $derived(uncroppedCount > 0 ? t('browse.uncroppedCuts', { n: uncroppedDisplay }) : '')
-  const showCutsWrap = $derived(
-    rawCuts.length > 0
-      ? (hasGlyphPlate || rawCuts.length > 1 || Boolean(cuts?.hasMore) || uncroppedCount > 0)
-      : (uncroppedCount > 0 && (hasGlyphPlate || uncroppedCount > 1))
-  )
-  // Always render +n as a single dashed cell at the end of the 4-slot strip; when uncropped > 0
-  // and 4 cropped cuts arrived, reserve the 4th slot for +n and keep the 4th cut in the popover.
-  const visibleCuts = $derived(uncroppedCount > 0 ? rawCuts.slice(0, 3) : rawCuts)
-  const hiddenInitial = $derived(rawCuts.length > visibleCuts.length)
+  const showCutsWrap = $derived(strip.showWrap)
+  const visibleCuts = $derived(strip.visibleCuts)
+  const overflow = $derived(strip.overflow)
+  const overflowLabel = $derived(overflow === 'uncropped' ? uncroppedLabel : t('browse.showMoreCuts'))
   const allCuts = $derived(extra.length ? [...rawCuts, ...extra] : rawCuts)
   const hasMoreRemote = $derived(moreAvailable ?? Boolean(cuts?.hasMore))
   const hasMoreUncropped = $derived(moreUncropped ?? uncroppedCount > 0)
-  const hasMoreTrigger = $derived(hiddenInitial || Boolean(cuts?.hasMore) || extra.length > 0)
-  const hasPopover = $derived(hasMoreTrigger || uncroppedCount > 0)
+  const hasPopover = $derived(overflow !== null)
 
   async function loadMoreCuts() {
     if (loadingMore || !hasMoreRemote) return
@@ -135,7 +131,7 @@
     openTimer = setTimeout(() => {
       if (!popoverEl || popoverEl.matches(':popover-open')) return
       try {
-        ;(popoverEl as unknown as { showPopover(opts?: { source?: HTMLElement }): void }).showPopover(uncroppedBtn ? { source: uncroppedBtn } : undefined)
+        ;(popoverEl as unknown as { showPopover(opts?: { source?: HTMLElement }): void }).showPopover(overflowBtn ? { source: overflowBtn } : undefined)
       } catch {
         try { popoverEl.showPopover() } catch { /* ignore unsupported */ }
       }
@@ -215,19 +211,21 @@
             {@render cutInner(cut)}
           </a>
         {/each}
-        {#if uncroppedCount > 0}
+        {#if overflow}
           <button
             type="button"
-            bind:this={uncroppedBtn}
-            class="cut cut-uncropped"
+            bind:this={overflowBtn}
+            class="cut cut-overflow"
+            class:cut-uncropped={overflow === 'uncropped'}
+            class:cut-more={overflow === 'more'}
             popovertarget={popoverId}
             aria-expanded={popoverOpen}
-            aria-label={uncroppedLabel}
-            title={uncroppedLabel}
+            aria-label={overflowLabel}
+            title={overflowLabel}
             onclick={ensureLoaded}
             onpointerenter={scheduleHoverOpen}
             onpointerleave={scheduleHoverClose}
-          >+{uncroppedDisplay}</button>
+          >{overflow === 'uncropped' ? `+${uncroppedDisplay}` : '⋯'}</button>
         {/if}
       </div>
       {#if hasPopover}
@@ -289,19 +287,6 @@
           {/if}
         </div>
       {/if}
-      <div class="cuts-actions">
-        {#if hasMoreTrigger}
-          <button
-            type="button"
-            class="cuts-more"
-            popovertarget={popoverId}
-            aria-expanded={popoverOpen}
-            onclick={ensureLoaded}
-          >
-            {t('browse.showMoreCuts')}
-          </button>
-        {/if}
-      </div>
     </div>
   {/if}
 </div>
@@ -329,14 +314,15 @@
   .cuts-wrap { display: flex; flex-direction: column; gap: 4px; margin-top: auto; padding-top: 6px }
   .cuts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px }
   .cut { display: grid; place-items: center; aspect-ratio: 1; overflow: hidden; border: 1px solid var(--line); border-radius: 4px; background: var(--surface-tile); padding: 0; text-decoration: none }
-  .cut-uncropped { border-style: dashed; background: var(--surface-sunken); color: var(--muted); font: inherit; font-size: 11px; font-weight: 550; font-variant-numeric: tabular-nums; cursor: pointer }
-  .cut-uncropped:hover, .cut-uncropped[aria-expanded="true"] { border-color: var(--accent); color: var(--accent); background: var(--accent-light) }
-  .cut-uncropped:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px }
+  .cut-overflow { background: var(--surface-sunken); color: var(--muted); font: inherit; font-size: 11px; font-weight: 550; font-variant-numeric: tabular-nums; cursor: pointer }
+  .cut-uncropped { border-style: dashed }
+  .cut-more { font-size: 13px; letter-spacing: .04em }
+  .cut-overflow:hover, .cut-overflow[aria-expanded="true"] { border-color: var(--accent); color: var(--accent); background: var(--accent-light) }
+  .cut-overflow:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px }
   .crop-frame { position: relative; display: block; overflow: hidden }
   .crop-frame.wide { width: 100%; height: auto }
   .crop-frame:not(.wide) { height: 100%; width: auto }
   .crop-img { position: absolute; max-width: none; max-height: none; display: block }
-  .cuts-actions { display: flex; align-items: center; min-block-size: 16px }
   .cuts-more { padding: 0; border: 0; background: none; font: inherit; font-size: 11px; line-height: 1.3; color: var(--muted); cursor: pointer }
   .cuts-more:hover:not(:disabled) { color: var(--accent) }
   .cuts-more:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; border-radius: 3px }
