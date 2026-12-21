@@ -83,8 +83,10 @@ export const GET: RequestHandler = async (event) => {
   }
   if (!authorized) return new Response(null, { status: 404 })
   let path
+  const ctx = event.platform?.ctx
+  const later = ctx ? (work: Promise<unknown>) => ctx.waitUntil(work) : undefined
   try {
-    path = await drawGlyph(bindings.MEDIA, { ids, layout, parts }, { assets: bindings.ASSETS, origin: event.url.origin, style })
+    path = await drawGlyph(bindings.MEDIA, { ids, layout, parts }, { assets: bindings.ASSETS, origin: event.url.origin, style, later })
   } catch (error) {
     if (error instanceof UndrawableError) return undrawable(event)
     return new Response(null, { status: 503, headers: { 'cache-control': 'no-store' } })
