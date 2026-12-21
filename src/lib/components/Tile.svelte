@@ -64,7 +64,11 @@
   const showCutsWrap = $derived(strip.showWrap)
   const visibleCuts = $derived(strip.visibleCuts)
   const overflow = $derived(strip.overflow)
-  const overflowLabel = $derived(overflow === 'uncropped' ? uncroppedLabel : t('browse.showMoreCuts'))
+  const overflowLabel = $derived(
+    overflow === 'uncropped'
+      ? uncroppedLabel
+      : uncroppedLabel ? `${t('browse.showMoreCuts')} · ${uncroppedLabel}` : t('browse.showMoreCuts')
+  )
   const allCuts = $derived(extra.length ? [...rawCuts, ...extra] : rawCuts)
   const hasMoreRemote = $derived(moreAvailable ?? Boolean(cuts?.hasMore))
   const hasMoreUncropped = $derived(moreUncropped ?? uncroppedCount > 0)
@@ -217,7 +221,7 @@
             bind:this={overflowBtn}
             class="cut cut-overflow"
             class:cut-uncropped={overflow === 'uncropped'}
-            class:cut-more={overflow === 'more'}
+            class:cut-crops={overflow === 'crops'}
             popovertarget={popoverId}
             popovertargetaction="show"
             aria-expanded={popoverOpen}
@@ -226,7 +230,7 @@
             onclick={ensureLoaded}
             onpointerenter={scheduleHoverOpen}
             onpointerleave={scheduleHoverClose}
-          >{overflow === 'uncropped' ? `+${uncroppedDisplay}` : '⋯'}</button>
+          >{overflow === 'crops' ? `+${strip.extraCroppedDisplay}` : '⋯'}</button>
         {/if}
       </div>
       {#if hasPopover}
@@ -316,8 +320,7 @@
   .cuts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px }
   .cut { display: grid; place-items: center; aspect-ratio: 1; overflow: hidden; border: 1px solid var(--line); border-radius: 4px; background: var(--surface-tile); padding: 0; text-decoration: none }
   .cut-overflow { background: var(--surface-sunken); color: var(--muted); font: inherit; font-size: 11px; font-weight: 550; font-variant-numeric: tabular-nums; cursor: pointer }
-  .cut-uncropped { border-style: dashed }
-  .cut-more { font-size: 13px; letter-spacing: .04em }
+  .cut-uncropped { border-style: dashed; font-size: 13px; letter-spacing: .04em }
   .cut-overflow:hover, .cut-overflow[aria-expanded="true"] { border-color: var(--accent); color: var(--accent); background: var(--accent-light) }
   .cut-overflow:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px }
   .crop-frame { position: relative; display: block; overflow: hidden }
