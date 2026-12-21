@@ -97,13 +97,13 @@
 
   function down(event: PointerEvent) {
     if (disabled || event.button !== 0 || (event.target as Element).closest('.tools')) return
-    if (marking) {
-      if (!onstart?.(event)) return
+    if (onstart?.(event)) {
       event.preventDefault()
       marked = event.pointerId
       frame!.setPointerCapture(event.pointerId)
       return
     }
+    if (marking) return
     if (event.pointerType !== 'mouse') {
       pointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
       // A pen has no capture of its own: without one, lifting it outside the frame would leave it counted.
@@ -154,7 +154,7 @@
   }
 
   function dblclick(event: MouseEvent) {
-    if (disabled || marking || (event.target as Element).closest('.tools')) return
+    if (disabled || marking || (event.target as Element).closest('.tools, .box')) return
     if (zoom > 1.05) { reset(); return }
     const fitted = pictureSize(), natural = naturalSize()
     const native = fitted.width > 0 && natural.width > 0 ? Math.max(natural.width / fitted.width, natural.height / fitted.height) : 2.5
