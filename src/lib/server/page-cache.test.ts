@@ -93,7 +93,7 @@ test('isCacheablePageResponse and store/match preserve edge/client cache headers
   // Edge store strips Vary: Cookie so Cloudflare Cache API can store the synthetic-keyed entry.
   const stored = cache.map.get(key.url)!
   expect(stored.headers.get('vary')).toBeNull()
-  expect(stored.headers.get('cache-control')).toBe('public, max-age=60')
+  expect(stored.headers.get('cache-control')).toBe('public, max-age=300')
 
   const hit = await matchCachedPage(key, cache)
   expect(hit).not.toBeNull()
