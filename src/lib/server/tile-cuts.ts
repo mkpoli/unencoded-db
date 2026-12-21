@@ -156,24 +156,40 @@ export async function tileCuts(db: D1Database, tiles: readonly Pick<Tile, 'id' |
   return byEntry
 }
 
-export const moreTileCutsStatement = (db: D1Database, entryId: number, cursor: TileCutCursor, limit = TILE_CUTS_MORE_LIMIT) => {
+export type TileCutKind = 'cropped' | 'uncropped'
+
+export const moreTileCutsStatement = (db: D1Database, entryId: number, cursor: TileCutCursor, limit = TILE_CUTS_MORE_LIMIT, kind: TileCutKind = 'cropped') => {
   const capped = Math.max(1, Math.min(TILE_CUTS_MORE_LIMIT, Math.trunc(limit)))
-  const op = cursor.boxOffset > 0 ? '>=' : '>'
+  const op = kind === 'cropped' && cursor.boxOffset > 0 ? '>=' : '>'
+  const boxFilter = kind === 'uncropped'
+    ? `(x.box IS NULL OR x.box = '' OR x.box = '[]')`
+    : `x.box IS NOT NULL AND x.box != '' AND x.box != '[]'`
   return db.prepare(`SELECT s.id AS sighting_id, x.position, x.image_key, x.image_w, x.image_h, x.thumb_key, x.box
     FROM sightings s
     JOIN sighting_media x ON x.sighting_id = s.id AND x.position = 0
     WHERE s.entry_id = ? AND s.hidden_at IS NULL AND s.id ${op} ?
-      AND x.box IS NOT NULL AND x.box != '' AND x.box != '[]'
+      AND ${boxFilter}
       AND EXISTS (SELECT 1 FROM entries e WHERE e.id = s.entry_id AND e.hidden_at IS NULL AND e.merged_into IS NULL)
     ORDER BY s.id
     LIMIT ?`)
     .bind(entryId, cursor.sightingId, capped + 1)
 }
 
-export async function moreTileCuts(db: D1Database, entryId: number, cursor: TileCutCursor | string | number, limit = TILE_CUTS_MORE_LIMIT): Promise<TileCutsPage> {
+export async function moreTileCuts(db: D1Database, entryId: number, cursor: TileCutCursor | string | number, limit = TILE_CUTS_MORE_LIMIT, kind: TileCutKind = 'cropped'): Promise<TileCutsPage> {
   const parsed = typeof cursor === 'object' ? cursor : parseTileCutCursor(String(cursor))
   if (!parsed) return { items: [], hasMore: false, nextAfter: null }
   const capped = Math.max(1, Math.min(TILE_CUTS_MORE_LIMIT, Math.trunc(limit)))
-  const { results } = await moreTileCutsStatement(db, entryId, parsed, capped).all<SingleEntryMediaRow>()
+  const { results } = await moreTileCutsStatement(db, entryId, parsed, capped, kind).all<SingleEntryMediaRow>()
+  if (kind === 'uncropped') {
+    const hasMore = results.length > capped
+    const slice = hasMore ? results.slice(0, capped) : results
+    const items: TileCut[] = slice.map(row => ({
+      key: `${row.sighting_id}:${row.position}:u:${row.thumb_key}`,
+      srcKey: row.thumb_key,
+      crop: null,
+    }))
+    const last = slice.at(-1)
+    return { items, hasMore, nextAfter: hasMore && last ? String(last.sighting_id) : null }
+  }
   return packPage(results, capped, parsed)
 }
