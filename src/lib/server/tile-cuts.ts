@@ -6,6 +6,7 @@ import type { Tile } from './entries'
 
 export const TILE_CUTS_MAX = 4
 export const TILE_CUTS_MORE_LIMIT = 12
+export const TILE_CROPPED_CAP = 99
 export const TILE_UNCROPPED_CAP = 99
 
 export type TileCut = {
@@ -19,6 +20,8 @@ export type TileCutsPage = {
   hasMore: boolean
   /** Opaque cursor: `"<sightingId>"` (after that sighting) or `"<sightingId>:<boxOffset>"` (mid-sighting). */
   nextAfter: string | null
+  /** Total cropped cuts across visible sightings (from up to TILE_CROPPED_CAP + 1 sightings). */
+  cropped?: number
   /** Count of uncropped image sightings (media without a crop box), capped at TILE_UNCROPPED_CAP + 1. */
   uncropped?: number
 }
@@ -110,8 +113,18 @@ export const tileCutsStatement = (db: D1Database, ids: readonly number[]) =>
     JOIN sighting_media x ON x.sighting_id = s.id AND x.position = 0`)
     .bind(JSON.stringify(ids))
 
-export const tileUncroppedCountsStatement = (db: D1Database, ids: readonly number[]) =>
+export const tileCutCountsStatement = (db: D1Database, ids: readonly number[]) =>
   db.prepare(`SELECT j.value AS entry_id, (
+      SELECT COALESCE(SUM(CASE WHEN json_valid(box) AND json_type(box) = 'array' THEN json_array_length(box) ELSE 0 END), 0)
+      FROM (
+        SELECT m.box FROM sightings s
+        JOIN sighting_media m ON m.sighting_id = s.id AND m.position = 0
+        WHERE s.entry_id = j.value AND s.hidden_at IS NULL
+          AND m.box IS NOT NULL AND m.box != '' AND m.box != '[]'
+        ORDER BY s.id
+        LIMIT ${TILE_CROPPED_CAP + TILE_CUTS_MAX}
+      )
+    ) AS cropped, (
       SELECT COUNT(*) FROM (
         SELECT 1 FROM sightings s
         JOIN sighting_media m ON m.sighting_id = s.id AND m.position = 0
@@ -127,9 +140,9 @@ export const tileUncroppedCountsStatement = (db: D1Database, ids: readonly numbe
 export async function tileCuts(db: D1Database, tiles: readonly Pick<Tile, 'id' | 'cover_key'>[]): Promise<Record<number, TileCutsPage>> {
   const ids = [...new Set(tiles.filter(tile => tile.cover_key !== null).map(tile => tile.id))]
   if (!ids.length) return {}
-  const [{ results }, { results: uncroppedRows }] = await Promise.all([
+  const [{ results }, { results: countRows }] = await Promise.all([
     tileCutsStatement(db, ids).all<MediaRow>(),
-    tileUncroppedCountsStatement(db, ids).all<{ entry_id: number; uncropped: number }>(),
+    tileCutCountsStatement(db, ids).all<{ entry_id: number; cropped: number; uncropped: number }>(),
   ])
   results.sort((a, b) => a.entry_id - b.entry_id || a.sighting_id - b.sighting_id)
 
@@ -140,18 +153,24 @@ export async function tileCuts(db: D1Database, tiles: readonly Pick<Tile, 'id' |
     bucket.push(row)
   }
 
-  const uncroppedByEntry = new Map<number, number>()
-  for (const row of uncroppedRows) {
-    if (row.uncropped > 0) uncroppedByEntry.set(row.entry_id, row.uncropped)
+  const countsByEntry = new Map<number, { cropped: number; uncropped: number }>()
+  for (const row of countRows) {
+    if (row.cropped > 0 || row.uncropped > 0) countsByEntry.set(row.entry_id, { cropped: row.cropped, uncropped: row.uncropped })
   }
 
   const byEntry: Record<number, TileCutsPage> = {}
   for (const entryId of ids) {
     const rows = grouped.get(entryId)
-    const uncropped = uncroppedByEntry.get(entryId) ?? 0
+    const counts = countsByEntry.get(entryId)
+    const uncropped = counts?.uncropped ?? 0
     if (!rows?.length && !uncropped) continue
     const page = rows?.length ? packPage(rows, TILE_CUTS_MAX) : { items: [], hasMore: false, nextAfter: null }
-    byEntry[entryId] = uncropped > 0 ? { ...page, uncropped } : page
+    const cropped = Math.max(counts?.cropped ?? 0, page.items.length)
+    byEntry[entryId] = {
+      ...page,
+      ...(cropped > 0 ? { cropped } : {}),
+      ...(uncropped > 0 ? { uncropped } : {}),
+    }
   }
   return byEntry
 }

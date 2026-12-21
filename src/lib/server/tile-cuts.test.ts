@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { GET } from '../../routes/api/tile-cuts/+server'
 import { openTestDb } from './testdb'
-import { moreTileCuts, moreTileCutsStatement, TILE_CUTS_MAX, TILE_CUTS_MORE_LIMIT, TILE_UNCROPPED_CAP, tileCuts, tileCutsStatement, tileUncroppedCountsStatement } from './tile-cuts'
+import { moreTileCuts, moreTileCutsStatement, TILE_CROPPED_CAP, TILE_CUTS_MAX, TILE_CUTS_MORE_LIMIT, TILE_UNCROPPED_CAP, tileCutCountsStatement, tileCuts, tileCutsStatement } from './tile-cuts'
 
 describe('tileCuts', () => {
   test('uses only indexes with no table scan or temp B-tree for initial, uncropped-count and more queries', async () => {
@@ -24,7 +24,17 @@ describe('tileCuts', () => {
     expect(initialPlan).not.toContain('USE TEMP B-TREE')
     expect(initialPlan).toContain('sightings_visible_export')
 
-    const uncroppedPlan = (raw.query(`EXPLAIN QUERY PLAN SELECT j.value AS entry_id, (
+    const countsPlan = (raw.query(`EXPLAIN QUERY PLAN SELECT j.value AS entry_id, (
+        SELECT COALESCE(SUM(CASE WHEN json_valid(box) AND json_type(box) = 'array' THEN json_array_length(box) ELSE 0 END), 0)
+        FROM (
+          SELECT m.box FROM sightings s
+          JOIN sighting_media m ON m.sighting_id = s.id AND m.position = 0
+          WHERE s.entry_id = j.value AND s.hidden_at IS NULL
+            AND m.box IS NOT NULL AND m.box != '' AND m.box != '[]'
+          ORDER BY s.id
+          LIMIT ${TILE_CROPPED_CAP + TILE_CUTS_MAX}
+        )
+      ) AS cropped, (
         SELECT COUNT(*) FROM (
           SELECT 1 FROM sightings s
           JOIN sighting_media m ON m.sighting_id = s.id AND m.position = 0
@@ -36,9 +46,9 @@ describe('tileCuts', () => {
       ) AS uncropped
       FROM json_each('[1,2]') j`).all() as { detail: string }[])
       .map(r => r.detail).join('\n')
-    expect(uncroppedPlan).not.toMatch(/SCAN (?:sightings|sighting_media|entries)\b/)
-    expect(uncroppedPlan).not.toContain('USE TEMP B-TREE')
-    expect(uncroppedPlan).toContain('sightings_visible_export')
+    expect(countsPlan).not.toMatch(/SCAN (?:sightings|sighting_media|entries)\b/)
+    expect(countsPlan).not.toContain('USE TEMP B-TREE')
+    expect(countsPlan).toContain('sightings_visible_export')
 
     const morePlan = (raw.query(`EXPLAIN QUERY PLAN SELECT s.id AS sighting_id, x.position, x.image_key, x.image_w, x.image_h, x.thumb_key, x.box
       FROM sightings s
@@ -67,7 +77,7 @@ describe('tileCuts', () => {
     expect(moreUncroppedPlan).toContain('sightings_visible_export')
 
     expect(await tileCutsStatement(db, [1, 2]).all()).toBeTruthy()
-    expect(await tileUncroppedCountsStatement(db, [1, 2]).all()).toBeTruthy()
+    expect(await tileCutCountsStatement(db, [1, 2]).all()).toBeTruthy()
     expect(await moreTileCutsStatement(db, 1, { sightingId: 0, boxOffset: 0 }).all()).toBeTruthy()
     expect(await moreTileCutsStatement(db, 1, { sightingId: 0, boxOffset: 0 }, TILE_CUTS_MORE_LIMIT, 'uncropped').all()).toBeTruthy()
   })
@@ -108,10 +118,11 @@ describe('tileCuts', () => {
       { id: 3, cover_key: 'u1.png' },
     ])
     expect(cuts[2]).toBeUndefined()
-    // Entry 1: 4 cropped cuts shown (p1 box 0, p1 box 1, p2, p4), hasMore=true (p6, p7), uncropped=2 (p3, p5).
+    // Entry 1: 4 cropped cuts shown (p1 box 0, p1 box 1, p2, p4), 6 cropped total (p6, p7), hasMore=true, uncropped=2 (p3, p5).
     expect(cuts[1].items).toHaveLength(TILE_CUTS_MAX)
     expect(cuts[1].hasMore).toBe(true)
     expect(cuts[1].nextAfter).toBe('4')
+    expect(cuts[1].cropped).toBe(6)
     expect(cuts[1].uncropped).toBe(2)
     expect(cuts[1].items[0]).toMatchObject({ srcKey: 't1.png', crop: null })
     expect(cuts[1].items[1]).toMatchObject({ srcKey: 'p1.png', crop: { x: 200, y: 100, w: 90, h: 90, imageW: 600, imageH: 400 } })
@@ -156,6 +167,7 @@ describe('tileCuts', () => {
     `)
     const cuts = await tileCuts(db, [{ id: 1, cover_key: 'img5.png' }])
     expect(cuts[1].hasMore).toBe(false)
+    expect(cuts[1].cropped).toBe(2)
     expect(cuts[1].uncropped).toBe(2)
     expect(cuts[1].items.map(c => c.srcKey)).toEqual(['img5.png', 'img6.png'])
   })
