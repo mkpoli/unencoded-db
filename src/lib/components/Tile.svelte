@@ -219,6 +219,7 @@
             class:cut-uncropped={overflow === 'uncropped'}
             class:cut-more={overflow === 'more'}
             popovertarget={popoverId}
+            popovertargetaction="show"
             aria-expanded={popoverOpen}
             aria-label={overflowLabel}
             title={overflowLabel}
