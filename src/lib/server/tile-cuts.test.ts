@@ -32,7 +32,7 @@ describe('tileCuts', () => {
           WHERE s.entry_id = j.value AND s.hidden_at IS NULL
             AND m.box IS NOT NULL AND m.box != '' AND m.box != '[]'
           ORDER BY s.id
-          LIMIT ${TILE_CROPPED_CAP + 1}
+          LIMIT ${TILE_CROPPED_CAP + TILE_CUTS_MAX}
         )
       ) AS cropped, (
         SELECT COUNT(*) FROM (
