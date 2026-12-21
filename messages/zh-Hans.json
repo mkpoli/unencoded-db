@@ -110,6 +110,7 @@
   "browse.sightings": "{n}项证据",
   "browse.sighting": "{n}项证据",
   "browse.showMoreCuts": "显示更多",
+  "browse.uncroppedCuts": "未裁切图片{n}张",
   "status.variant": "已编码字的异体",
   "status.unifiable": "可认同于已编码字",
   "status.homograph": "与已编码字同形异字",
