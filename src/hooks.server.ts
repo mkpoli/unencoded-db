@@ -7,6 +7,8 @@ import { agentToken, loopback, personOf, sessionName } from '$lib/server/people'
 import { bearerOf, tokenPerson } from '$lib/server/agents'
 import { limitWriteBody, MAX_AGENT_BODY, MAX_PICTURES_BODY } from '$lib/server/body-limit'
 import { guardWrite, moderationAction, writeLimitFor } from '$lib/server/guard'
+import { limited } from '$lib/server/request-limit'
+import { isCacheablePageResponse, matchCachedPage, pageCacheKey, storeCachedPage } from '$lib/server/page-cache'
 import { TILE_SIZE_COOKIE, tileSizeOf } from '$lib/tile-size'
 
 const UNPREFIXED = /^\/(media|api|auth|mcp|oauth\/(register|token|revoke)$|\.well-known\/|_app|robots\.txt|llms\.txt$|favicon|sitemap(?:-[\w-]+)?\.xml$)/
@@ -43,6 +45,8 @@ export const handle: Handle = async ({ event, resolve }) => {
     redirect(308, secure.href)
   }
   if (foreignForm(event)) return new Response(`Cross-site ${event.request.method} form submissions are forbidden`, { status: 403 })
+  const refused = await limited(event.request, event.platform?.env)
+  if (refused) return refused
   const first = pathname.split('/')[1]
   if (!isLocale(first) && !UNPREFIXED.test(pathname) && event.route.id !== '/[short=shortRecord]') {
     const locale = negotiate(event.cookies.get(LOCALE_COOKIE), event.request.headers.get('accept-language'))
@@ -58,13 +62,23 @@ export const handle: Handle = async ({ event, resolve }) => {
   event.locals.glyphStyle = glyphStyleOf(event.cookies.get(GLYPH_STYLE_COOKIE))
   event.locals.tileSize = tileSizeOf(event.cookies.get(TILE_SIZE_COOKIE))
   event.locals.listView = listViewOf(event.cookies.get(LIST_VIEW_COOKIE))
+  const cacheKey = pageCacheKey(event)
+  if (cacheKey) {
+    const cached = await matchCachedPage(cacheKey)
+    if (cached) {
+      cached.headers.set('x-content-type-options', 'nosniff')
+      cached.headers.set('referrer-policy', 'strict-origin-when-cross-origin')
+      cached.headers.set('x-frame-options', 'SAMEORIGIN')
+      return cached
+    }
+  }
   const db = event.platform?.env.DB
   // A browser names itself by its cookie. An agent names itself by the token it signed in for, or else by
   // its connection's own.
   const agent = event.route.id === '/mcp'
   // A request that claims a token is that token's person or no one, never its connection's.
   const claims = agent && event.request.headers.has('authorization')
-  event.locals.person = !db || pathname.startsWith('/media/') || pathname.startsWith('/api/composer/') ? null : claims ? await tokenPerson(db, bearerOf(event.request)) : await personOf(db, agent ? agentToken(event.request) : event.cookies.get(sessionName(event)))
+  event.locals.person = !db || pathname.startsWith('/media/') || pathname.startsWith('/api/composer/') || pathname === '/api/glyph' || pathname === '/api/font-export/bundle' ? null : claims ? await tokenPerson(db, bearerOf(event.request)) : await personOf(db, agent ? agentToken(event.request) : event.cookies.get(sessionName(event)))
   if (!['GET', 'HEAD', 'OPTIONS'].includes(event.request.method) && !(event.route.id === '/auth/sign-out' && event.request.method === 'POST')) {
     // An agent's request says in its body whether it writes.
     if (!agent) {
@@ -76,11 +90,14 @@ export const handle: Handle = async ({ event, resolve }) => {
     if (!request) return new Response('Payload Too Large', { status: 413 })
     event.request = request
   }
-  const response = await resolve(event, {
+  let response = await resolve(event, {
     transformPageChunk: ({ html }) => html.replace('%lang%', isLocale(first) ? first : 'en').replace('%theme%', event.locals.theme).replace('%tile%', String(event.locals.tileSize)),
   })
   response.headers.set('x-content-type-options', 'nosniff')
   response.headers.set('referrer-policy', 'strict-origin-when-cross-origin')
   response.headers.set('x-frame-options', 'SAMEORIGIN')
+  if (cacheKey && isCacheablePageResponse(pathname, response)) {
+    response = storeCachedPage(cacheKey, response, event.platform?.ctx?.waitUntil?.bind(event.platform.ctx))
+  }
   return response
 }

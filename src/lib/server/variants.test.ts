@@ -175,6 +175,19 @@ describe('server variant expansion and search', () => {
     expect(idsListPlan).not.toContain('TEMP B-TREE')
   })
 
+  test('finds the newest records across more branches than D1 allows in one compound SELECT', async () => {
+    const { db } = openTestDb()
+    const who = { actor: (await createPerson(db)).id, ip: null }
+    const variants = ['艸', '草', '艹', '艹', '卝', '⺾', '⺿', '⻀', '䒑', '⿲丶丨人']
+    const made: number[] = []
+    for (const value of ['艹', ...variants.slice(0, 5)]) {
+      made.push(await createEntry(db, fields({ claims: [newClaim('ids', value)] }), seen(`p.${value}`), [], who))
+    }
+    // Enough records outside the variants that the search reads the variant tags, not the whole 'all' range.
+    for (let at = 0; at < 20; at++) await createEntry(db, fields({ claims: [newClaim('ids', '木')] }), seen(`f.${at}`), [], who)
+    expect(await searchFound(db, { query: '艹', variants }, 10)).toEqual(made.toReversed())
+  })
+
   test('derives 1-step structural 異寫字 for whole-IDS queries in a separate tier and matches D1 records', async () => {
     clearVariantsCache()
     const { db, raw } = openTestDb()

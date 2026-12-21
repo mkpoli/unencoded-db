@@ -187,6 +187,13 @@ test('a notice of a change carries the version it left, and a comment carries no
   const seen = await load({ url: new URL('http://localhost/en/notifications'), params: { locale: 'en' }, platform: { env: { DB: db } }, locals: { person: recorder } } as any) as any
   expect(seen.notifications.map((notice: any) => [notice.kind, notice.fields?.description ?? null, notice.sightingFields?.place ?? null])).toEqual([['comment', null, null], ['sighting', null, 'Another book'], ['edit', 'checked', null]])
   expect(seen.notifications[2]).not.toHaveProperty('snapshot')
+  expect(seen.notifications[2].prevFields).toMatchObject({ description: null })
+  expect(seen.notifications[1].prevSightingFields).toBeNull()
+  // Sighting edits also attach their previous sighting snapshot for diffing.
+  const firstSighting = (await getEntry(db, entry))!.sightings[0]
+  await editSighting(db, firstSighting.id, firstSighting.rev, { ...sighting, place: 'Updated book' }, [], who(second), 'fixed place', entry)
+  const afterSightingEdit = await load({ url: new URL('http://localhost/en/notifications'), params: { locale: 'en' }, platform: { env: { DB: db } }, locals: { person: recorder } } as any) as any
+  expect(afterSightingEdit.notifications[0]).toMatchObject({ kind: 'sighting_edit', sightingFields: { place: 'Updated book' }, prevSightingFields: { place: 'Source' } })
   // Evidence taken off its record and put back is named as that, and holds no version.
   const taken = (await getEntry(db, entry))!.sightings[0]
   expect(await removeSighting(db, entry, taken.id, taken.rev, who(second), 'another form')).toBe('done')
