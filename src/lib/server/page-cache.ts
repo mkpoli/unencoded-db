@@ -3,7 +3,7 @@ import { BROWSE_PREFS_COOKIE } from '$lib/browse-prefs'
 import { isLocale } from '$lib/i18n'
 import { sessionName } from '$lib/server/people'
 
-const EDGE_CACHE_CONTROL = 'public, max-age=60'
+const EDGE_CACHE_CONTROL = 'public, max-age=300'
 const CLIENT_CACHE_CONTROL = 'public, max-age=30, stale-while-revalidate=60'
 
 // Localized pages that hold account-specific state, forms, or live-only views must never be shared in edge cache.

@@ -218,7 +218,7 @@ test('format=index serves a compact cached catalogue without evidence and tolera
     expect(first.status).toBe(200)
     expect(first.headers.get('access-control-allow-origin')).toBe('*')
     expect(first.headers.get('content-type')).toContain('application/json')
-    expect(first.headers.get('cache-control')).toBe('public, max-age=60, s-maxage=60')
+    expect(first.headers.get('cache-control')).toBe('public, max-age=60, s-maxage=300, stale-while-revalidate=600')
     expect(first.headers.get('content-disposition')).toBeNull()
     const body = await first.json() as any
     await Promise.all(waits)
