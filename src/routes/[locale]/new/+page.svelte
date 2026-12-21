@@ -1,7 +1,6 @@
 <script lang="ts">
   import Seo from '$lib/components/Seo.svelte'
   import PictureList from '$lib/components/PictureList.svelte'
-  import ScriptPicker from '$lib/components/ScriptPicker.svelte'
   import SightingFields from '$lib/components/SightingFields.svelte'
   import CharacterFields from '$lib/components/CharacterFields.svelte'
   import CompositionField from '$lib/components/CompositionField.svelte'
@@ -10,28 +9,50 @@
   import RelationFields from '$lib/components/RelationFields.svelte'
   import { createSenseDraft } from '$lib/sense-draft.svelte'
   import TagFields from '$lib/components/TagFields.svelte'
+  import { DEFAULT_SCRIPT_TAG, localized } from '$lib/tags'
   import SubmitBar from '$lib/components/SubmitBar.svelte'
-  import { compositionOf, primaryLayoutOf, valuesOf } from '$lib/claims'
-  import { ADD_SIGHTINGS_MAX, MEDIA_MAX, PICTURES_BODY_MAX } from '$lib/limits'
+  import { compositionOf, newClaim, primaryLayoutOf, valuesOf } from '$lib/claims'
+  import { ADD_SIGHTINGS_MAX, MEDIA_MAX } from '$lib/limits'
+  import { overweight } from '$lib/weigh'
   import { SIGHTING_START } from '$lib/scripts'
-  import { href, media, t } from '$lib/t'
+  import { loadSeedPictures } from '$lib/seed-pictures'
+  import { href, locale, media, t } from '$lib/t'
   import type { Fill } from '$lib/encoded'
   import type { SightingFields as SightingValues } from '$lib/server/entries'
   import { onMount, tick, untrack } from 'svelte'
   let { form, data } = $props()
   let filled = $state<Fill | null>(null)
   const values = $derived(form?.values)
+  const scriptOptions = $derived(localized(data.tags, locale()).filter(tag => tag.type === 'script' && tag.name !== 'han').map(tag => ({ name: tag.name, label: tag.label })))
 
   // The sightings of the form, the first of which stays. A rejected form brings back what was typed in
   // each; pictures are chosen again.
   let next = 0
   const sighting = (seen: Partial<SightingValues> = {}) => ({ key: next++, seen })
   const typed = untrack(() => form?.values.sightings ?? [])
-  let sightings = $state(typed.length ? typed.map(sighting) : [sighting(untrack(() => form ? {} : data.seed?.values ?? {}))])
+  let sightings = $state(typed.length ? typed.map(sighting) : [sighting(untrack(() => form ? {} : data.seed?.values ?? data.atlasPrefill?.sighting ?? {}))])
   const lists: Record<number, PictureList | null> = {}
   const sections: Record<number, HTMLElement | null> = {}
-  let preparing = $state<Record<number, boolean>>({})
-  const busy = $derived(sightings.some(item => preparing[item.key]))
+  const fieldRefs: Record<number, SightingFields | null> = {}
+  let preparing = $state<Record<number, boolean>>({}), found = $state<Record<number, boolean>>({})
+  let seeding = $state(false)
+  const busy = $derived(seeding || sightings.some(item => preparing[item.key] || found[item.key]))
+  let sightingSources = $state<Record<number, number | null>>({})
+  let sightingDates = $state<Record<number, { report_date: string | null; original_date: string | null }>>({})
+  const activeSourceIds = $derived([...new Set(sightings.map(item => sightingSources[item.key]).filter((id): id is number => id != null))])
+  let sourceTags = $state<string[]>([])
+  $effect(() => {
+    const ids = activeSourceIds
+    if (!ids.length) { sourceTags = []; return }
+    const params = new URLSearchParams()
+    for (const id of ids) params.append('source', String(id))
+    const controller = new AbortController()
+    fetch('/api/sources/tags?' + params, { signal: controller.signal })
+      .then(response => response.ok ? response.json() as Promise<{ tags?: string[] }> : null)
+      .then(payload => { if (!controller.signal.aborted) sourceTags = payload?.tags ?? [] })
+      .catch(() => { if (!controller.signal.aborted) sourceTags = [] })
+    return () => controller.abort()
+  })
   // A claim names a sighting of this form by its place on the page, which changes when one is removed.
   const evidence = $derived(sightings.map((item, index) => ({ token: String(item.key), value: String(index + 1), label: t('add.sighting', { n: index + 1 }) })))
 
@@ -43,21 +64,39 @@
   }
   async function remove(key: number) {
     const at = sightings.findIndex(item => item.key === key)
+    if (at < 0) return
+    const removedPlace = at + 1
     sightings.splice(at, 1)
+    delete sightingSources[key]
+    delete sightingDates[key]
+    delete fieldRefs[key]
+    for (const other of sightings) {
+      fieldRefs[other.key]?.remapDraftCites(place => place === removedPlace ? null : place > removedPlace ? place - 1 : place)
+    }
     await tick()
     sections[sightings[Math.max(0, at - 1)].key]?.focus()
   }
 
   // The pictures of the sighting the form starts from, fetched so that a new box can be drawn on each.
-  onMount(async () => {
+  onMount(() => {
     if (form) return
-    for (const key of data.seed?.pictures ?? []) {
-      const response = await fetch(media(key)).catch(() => null)
-      if (response?.ok) await lists[sightings[0].key]?.add(await response.blob())
-    }
+    const urls = data.seed?.pictures.length
+      ? data.seed.pictures.map(media)
+      : data.atlasPrefill?.pictures ?? []
+    if (!urls.length) return
+    return loadSeedPictures(urls, blob => lists[sightings[0].key]?.add(blob), working => seeding = working)
   })
-  const claims = $derived(values?.claims ?? [])
-  const descriptions = untrack(() => valuesOf(form?.values.claims ?? [], 'ids'))
+  const initialClaims = untrack(() => {
+    if (form) return form.values.claims ?? []
+    const pre = data.atlasPrefill
+    if (!pre) return []
+    const list = []
+    if (pre.ids) list.push(newClaim('ids', pre.ids))
+    if (pre.grapheme) list.push(newClaim('relation', pre.grapheme, { relationship: 'variant' }))
+    return list
+  })
+  const claims = $derived(values?.claims ?? initialClaims)
+  const descriptions = untrack(() => valuesOf(form ? (form.values.claims ?? []) : initialClaims, 'ids'))
   const layout = untrack(() => primaryLayoutOf(form?.values.claims ?? []))
   let primary = $state(descriptions[0] ?? '')
   const composition = $derived.by(() => { const found = compositionOf(claims); return found ? JSON.stringify(found) : '' })
@@ -73,14 +112,13 @@
   let formEl = $state<HTMLFormElement>()
   async function weigh(event: SubmitEvent) {
     invalidRevealed = false
-    const files = [...(event.currentTarget as HTMLFormElement).querySelectorAll<HTMLInputElement>('input[type=file]')].flatMap(input => [...(input.files ?? [])])
-    heavy = files.reduce((sum, file) => sum + file.size, 0) > PICTURES_BODY_MAX - 1024 * 1024
+    heavy = overweight(event.currentTarget as HTMLFormElement)
     if (!heavy) return
     event.preventDefault()
     await tick()
     notice?.scrollIntoView({ block: 'center' })
   }
-  const message = $derived(heavy ? t('error.tooLarge') : form?.error ? `${form.sighting ? `${t('add.sighting', { n: form.sighting })} · ` : ''}${t(`error.${form.error}`, { max: ADD_SIGHTINGS_MAX })}` : null)
+  const message = $derived(heavy ? t('error.tooLarge') : form?.error ? `${form.sighting ? `${t('add.sighting', { n: form.sighting })} · ` : ''}${t(`error.${form.error}`, { max: ADD_SIGHTINGS_MAX, most: MEDIA_MAX })}` : null)
 
   // A field the browser rejects, or one the server names, is marked and brought into view. The server
   // error arrives with the rejected form, so the page opens the line and section that holds the field.
@@ -89,8 +127,10 @@
     ids: ['.descriptions input:not([type="hidden"])'],
     readings: ['input[name="reading_doculect"]', 'input[name="reading"]', 'textarea[name="meaning"]'],
     encodings: ['input[name="encoding_charset"]', 'input[name="encoding_code"]', 'select[name="encoding_charset"]'],
+    documents: ['input[name="document_number"]', 'input[name="document_page"]', 'input[name="document_url"]'],
     relatedCharacters: ['input[name="related_character"][required]'],
     ivd: ['input[name="ivd_sequence"]', 'select[name="ivd_status"]'],
+    creators: ['input[name="creator"]'],
     tags: ['input[name="tags"]'],
     tag: ['input[name="tag_new"]', 'input[name="tags"]'],
   }
@@ -112,6 +152,10 @@
       if (!pictures) return null
       const files = [...pictures.querySelectorAll<HTMLInputElement>('input[type="file"]')]
       return { target: files[0] ?? pictures, marks: [pictures, ...files] }
+    }
+    if (error === 'viaSource' || error === 'viaImage') {
+      const field = inSighting(`input[name="${error === 'viaSource' ? 'via_author' : 'via_image'}"]`)
+      return field ? { target: field, marks: [field] } : null
     }
     if (error === 'ivd' && formEl) {
       const sequence = formEl.querySelector<HTMLElement>('input[name="ivd_sequence"]')
@@ -167,6 +211,7 @@
     // The choice and its sequence are one answer, and so are a code and its set.
     if (control.matches('[name="ivd_status"], [name="ivd_sequence"]')) formEl?.querySelectorAll('[name="ivd_status"], [name="ivd_sequence"]').forEach(item => item.removeAttribute('aria-invalid'))
     if (control.matches('[name="encoding_charset"], [name="encoding_code"]')) formEl?.querySelectorAll('[name="encoding_charset"], [name="encoding_code"]').forEach(item => item.removeAttribute('aria-invalid'))
+    if (control.matches('[name="document_number"], [name="document_page"], [name="document_url"]')) formEl?.querySelectorAll('[name="document_number"], [name="document_page"], [name="document_url"]').forEach(item => item.removeAttribute('aria-invalid'))
     // A link or a picture answers the evidence rule for the whole sighting.
     const section = control.closest('[data-sighting]')
     if (section) {
@@ -205,13 +250,19 @@
 <Seo title={t('add.title')} />
 <div class="page narrow stack">
   <header class="heading"><h1>{t('add.title')}</h1><a class="text-link" href={href('/batch')}>{t('batch.link')}</a></header>
+  {#if data.atlasPrefill?.existingCode}
+    <p class="notice" role="status">
+      {t('add.atlasExisting', { code: data.atlasPrefill.existingCode })}
+      <a href={href(`/${data.atlasPrefill.existingCode}`)}>{data.atlasPrefill.existingCode}</a>
+    </p>
+  {/if}
   {#if message}<p class="notice bad" role="alert" tabindex="-1" bind:this={notice}>{message}</p>{/if}
   <form class="form" method="POST" enctype="multipart/form-data" bind:this={formEl} onsubmit={weigh} oninvalidcapture={invalid} oninput={clearInvalid} onchange={clearInvalid}>
+    {#if data.seed}<input type="hidden" name="seed" value={data.seed.id} />{/if}
     <section class="panel character">
-      <CharacterFields values={descriptions} {layout} bind:primary onfill={facts => filled = facts}>
+      <CharacterFields values={descriptions} {layout} glyph={values?.glyph ?? null} bind:primary seed={data.seed ? { id: data.seed.id, entry: data.seed.entry } : null} onfill={facts => filled = facts}>
         <div class="sheet">
-          <CompositionField ids={primary} value={composition} />
-          <ScriptPicker value={values?.script} other={values?.script_other} />
+          <CompositionField ids={primary} value={composition} scripts={scriptOptions} />
           <IdentityFields {claims} radical={values?.radical} strokes={values?.strokes} fill={filled} ids={primary} />
         </div>
       </CharacterFields>
@@ -225,20 +276,28 @@
           {#if index > 0}<button type="button" class="text-button remove" aria-label={t('add.sightingRemove', { n: index + 1 })} onclick={() => remove(item.key)}>{t('form.remove')}</button>{/if}
           <input type="hidden" name={SIGHTING_START} />
           <PictureList bind:this={lists[item.key]} max={MEDIA_MAX} onready={working => preparing[item.key] = working} />
-          <SightingFields values={item.seen} onphotos={files => lists[item.key]?.offer(files)} />
+          <SightingFields
+            bind:this={fieldRefs[item.key]}
+            values={item.seen}
+            batchSiblings={sightings.length > 1 ? sightings.flatMap((other, otherIndex) => other.key === item.key ? [] : [{ place: otherIndex + 1, label: t('add.sighting', { n: otherIndex + 1 }), ...sightingDates[other.key] }]) : []}
+            onphotos={files => lists[item.key]?.offer(files)}
+            onsource={id => sightingSources[item.key] = id}
+            ondates={dates => sightingDates[item.key] = dates}
+            onready={working => found[item.key] = working}
+          />
         </fieldset>
       {/each}
       {#if sightings.length < ADD_SIGHTINGS_MAX}<div><button type="button" class="text-button" onclick={add}>+ {t('entry.addSighting')}</button></div>{/if}
     </section>
     <details class="panel filing" open>
       <summary class="section-title">{t('field.filing')}</summary>
-      <div class="group filed"><TagFields tags={data.tags} selected={valuesOf(claims, 'tag')} collections={valuesOf(claims, 'collection')} /></div>
+      <div class="group filed"><TagFields tags={data.tags} groups={data.groups} selected={values ? valuesOf(claims, 'tag') : [DEFAULT_SCRIPT_TAG]} collections={valuesOf(claims, 'collection')} suggested={sourceTags} /></div>
     </details>
     <section class="panel noted">
       <div class="titled"><label class="section-title" for="description">{t('field.notes')}</label><span class="subtitle" id="description-note">{t('field.description')}</span></div>
       <textarea class="input" id="description" name="description" rows="3" aria-describedby="description-note">{values?.description ?? ''}</textarea>
     </section>
-    <SubmitBar {busy} label={t('nav.add')} cancel={href()} sticky />
+    <SubmitBar {busy} label={t('nav.add')} cancel={href()} initialDirty={Boolean(form?.error)} sticky />
   </form>
 </div>
 <style>

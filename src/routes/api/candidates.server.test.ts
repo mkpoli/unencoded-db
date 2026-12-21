@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 import { openTestDb } from '$lib/server/testdb'
 import { descriptionsStatement, loadStatement, spellings, spellingStatement, SPELLINGS_MAX } from '$lib/server/candidates'
+import { abstractStructureRows, partRowsOf } from '$lib/structure'
 import { partsOf, sameIds } from '$lib/server/entries'
 import { GET as candidates } from './candidates/+server'
 
@@ -11,7 +12,7 @@ const records: [number, string, string | null][] = [
 function fixture() {
   const { db, raw } = openTestDb()
   raw.exec("INSERT INTO people(id, name, created_at) VALUES ('a', 'anon', '2026')")
-  const entry = raw.prepare("INSERT INTO entries(id, script, ids, layout, created_by, created_at, updated_at, hidden_at, merged_into) VALUES (?, 'han', ?, ?, 'a', '2026', '2026', ?, ?)")
+  const entry = raw.prepare("INSERT INTO entries(id, ids, layout, created_by, created_at, updated_at, hidden_at, merged_into) VALUES (?, ?, ?, 'a', '2026', '2026', ?, ?)")
   const claim = raw.prepare("INSERT INTO claims(entry_id, position, key, kind, value) VALUES (?, 0, ?, 'ids', ?)")
   const tag = raw.prepare('INSERT INTO entry_tags(tag, entry_id) VALUES (?, ?)')
   for (const [id, ids, hidden] of records) {
@@ -37,7 +38,7 @@ test('records sharing a part come back, exact ones first, without hidden or merg
 
 test('a record that shares more parts comes before one that shares fewer, after the exact ones', async () => {
   const { event, raw } = fixture()
-  raw.exec("INSERT INTO entries(id, script, ids, created_by, created_at, updated_at) VALUES (8, 'han', '⿱亻⿰木木', 'a', '2026', '2026'); INSERT INTO entry_tags(tag, entry_id) VALUES ('p:亻', 8), ('p:木', 8)")
+  raw.exec("INSERT INTO entries(id, ids, created_by, created_at, updated_at) VALUES (8, '⿱亻⿰木木', 'a', '2026', '2026'); INSERT INTO entry_tags(tag, entry_id) VALUES ('p:亻', 8), ('p:木', 8)")
   expect((await ask(event, q('⿰亻木'))).map(record => record.id)).toEqual([1, 8, 5, 2])
 })
 
@@ -56,7 +57,7 @@ test('a record comes with every description it states, and is exact by any of th
 
 test('each part reads the newest records first', async () => {
   const { event, raw } = fixture()
-  const entry = raw.prepare("INSERT INTO entries(id, script, ids, created_by, created_at, updated_at) VALUES (?, 'han', '⿰亥亥', 'a', '2026', '2026')")
+  const entry = raw.prepare("INSERT INTO entries(id, ids, created_by, created_at, updated_at) VALUES (?, '⿰亥亥', 'a', '2026', '2026')")
   const tag = raw.prepare("INSERT INTO entry_tags(tag, entry_id) VALUES ('p:亥', ?)")
   for (let id = 100; id < 400; id++) { entry.run(id); tag.run(id) }
   const found = await ask(event, q('⿰亥木'))
@@ -136,4 +137,21 @@ test('a record that names a character the parts make comes back as naming it, wh
   expect(found.map(record => record.named ?? false)).toEqual([false, false, false, true])
   const statement = raw.query("EXPLAIN QUERY PLAN SELECT entry_id FROM entry_tags WHERE tag = ? ORDER BY entry_id DESC LIMIT ?").all('w:休', 8) as { detail: string }[]
   expect(statement.map(row => row.detail).join('\n')).toMatch(/^SEARCH entry_tags USING PRIMARY KEY \(tag=\?\)$/)
+})
+
+test('abstract-structure spellings surface positional, IVS, and BMP-tail duplicates via p:s: rows', async () => {
+  const { event, raw } = fixture()
+  const add = (id: number, ids: string) => {
+    raw.prepare("INSERT INTO entries(id, ids, created_by, created_at, updated_at) VALUES (?, ?, 'a', '2026', '2026')").run(id, ids)
+    raw.prepare("INSERT INTO claims(entry_id, position, key, kind, value) VALUES (?, 0, ?, 'ids', ?)").run(id, `ids${id}`, ids)
+    for (const tag of [...partRowsOf(ids), ...abstractStructureRows(ids)]) raw.prepare('INSERT OR IGNORE INTO entry_tags(tag, entry_id) VALUES (?, ?)').run(tag, id)
+  }
+  add(20, '⿱𥫗允')
+  add(21, '⿰𠦝一')
+  add(22, '⿰氵⿱艹\uFE00木')
+  expect((await ask(event, q('⿱竹允'))).map(record => record.id)).toContain(20)
+  expect((await ask(event, q('⿰龺一'))).map(record => record.id)).toContain(21)
+  expect((await ask(event, q('⿰水⿱艸木'))).map(record => record.id)).toContain(22)
+  // Unchanged abstract parts must not displace IWDS mates at the SPELLINGS_MAX cap.
+  expect(spellings('⿰王明', ['日', '冂', '二'])).toEqual(expect.arrayContaining(['p:壬', 'p:曰']))
 })

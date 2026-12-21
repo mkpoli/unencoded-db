@@ -6,6 +6,7 @@
   import { href, media } from '$lib/t'
   import type { Tile } from '$lib/server/entries'
   import IdsGlyph from './IdsGlyph.svelte'
+  import { fallbackText } from '$lib/fallback'
 
   let { value, compact = false, tile = null }: { value: string; compact?: boolean; tile?: Tile | null } = $props()
   const characters = $derived(codePointCharacters(value))
@@ -15,14 +16,14 @@
 {#if record && compact}
   <span class="record-code">{recordCode(record)}</span>
 {:else if record}
-  <a class="value record" href={href(`/entry/${record}`)}>
+  <a class="value record" href={href(`/${recordCode(record)}`)}>
     {#if tile?.ids}<span class="plate"><IdsGlyph ids={tile.ids} layout={tile.layout} /></span>
     {:else if tile?.cover_key}<span class="plate"><img src={media(tile.cover_key)} alt="" loading="lazy" decoding="async" /></span>{/if}
     <span class="code">{recordCode(record)}</span>
   </a>
 {:else if characters}
   <span class="value" class:compact>
-    <span class="character">{characters}</span>
+    <span class="character" {@attach fallbackText(characters)}>{characters}</span>
     {#if !compact}<span class="code">{value}</span>{/if}
   </span>
 {:else}

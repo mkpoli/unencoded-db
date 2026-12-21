@@ -101,21 +101,24 @@ test('an agent signs in and writes as the person who allowed it', async () => {
   expect(count('sessions')).toBe(1)
 })
 
-test('a token that names no one is refused, and a caller without one stays anonymous', async () => {
+test('a token that names no one is refused, and a caller without one can only read', async () => {
   const { form, call, signIn, count } = fixture()
   const access = await signIn()
-  // Not even beside the id of a connection that has a name: a caller that claims a token is that token's person or no one.
+  // Not even beside the id of a connection: a caller without a valid bearer token cannot call write tools.
   const connection = { 'mcp-session-id': 'a'.repeat(64) }
-  expect((await call('add_record', record('⿰山南'), connection)).status).toBe(200)
+  const unauth = await call('add_record', record('⿰山南'), connection)
+  expect(unauth.status).toBe(401)
+  expect(unauth.headers.get('www-authenticate')).toBe(`Bearer resource_metadata="${ORIGIN}/.well-known/oauth-protected-resource/mcp"`)
   for (const authorization of ['Bearer nothing', `Bearer ${'0'.repeat(64)}`, `Basic ${access}`, 'Bearer']) {
     const refused = await call('add_record', record('⿰山東'), { authorization, ...connection })
     expect(refused.status).toBe(401)
     expect(refused.headers.get('www-authenticate')).toBe(`Bearer error="invalid_token", resource_metadata="${ORIGIN}/.well-known/oauth-protected-resource/mcp"`)
   }
+  expect(count('entries')).toBe(0)
+  // Read tools work without a token, and write tools work with a valid token.
+  expect((await call('search_records', {})).status).toBe(200)
+  expect((await call('add_record', record('⿰山東'), { authorization: `Bearer ${access}` })).status).toBe(200)
   expect(count('entries')).toBe(1)
-  expect((await call('add_record', record('⿰山東'))).status).toBe(200)
-  expect(count('entries')).toBe(2)
-  expect(count('people')).toBe(3)
 
   // A token handed back names no one from then on.
   expect((await call('search_records', {}, { authorization: `Bearer ${access}` })).status).toBe(200)
@@ -213,11 +216,32 @@ test('a token follows its person into the account they sign in to, and stops at 
   const headers = { authorization: `Bearer ${access}` }
   raw.exec("INSERT INTO people(id, name, atlas_sub, created_at) VALUES('account', 'Atlas Name', 'sub', '2026-01-01T00:00:00.000Z'); UPDATE people SET merged_into = 'account' WHERE id != 'account'")
   await call('add_record', record('⿰山東'), headers)
-  expect(raw.query('SELECT created_by FROM entries').get()).toEqual({ created_by: 'account' })
+  // The write is the account's, made by an agent of it.
+  expect(raw.query('SELECT p.merged_into, p.agent FROM entries e JOIN people p ON p.id = e.created_by').get()).toEqual({ merged_into: 'account', agent: 1 })
   raw.exec("UPDATE people SET banned_at = '2026-11-16T00:00:00.000Z' WHERE id = 'account'")
   expect((await (await call('add_record', record('⿰山西'), headers)).json()).result).toMatchObject({ isError: true })
   raw.exec(`UPDATE people SET banned_at = NULL; UPDATE agent_tokens SET created_at = '${new Date(Date.now() - TOKEN_LIFE - 1000).toISOString()}'`)
   expect((await call('add_record', record('⿰山西'), headers)).status).toBe(401)
+})
+
+test('a token bound to an agent row records writes under the agent while honoring the commander', async () => {
+  const { db, raw, call } = fixture()
+  raw.exec("INSERT INTO people(id, name, atlas_sub, role, created_at) VALUES('cmd', 'Commander', 'sub', 'moderator', '2026-01-01T00:00:00.000Z')")
+  raw.exec("INSERT INTO people(id, name, created_at, merged_into, agent, agent_model) VALUES('ag1', 'Antigravity', '2026-01-01T00:00:00.000Z', 'cmd', 1, 'Gemini 4 Neon')")
+  raw.exec("INSERT INTO agent_clients(id, name, redirect_uris, created_at) VALUES('c1', 'Antigravity', '[]', '2026-01-01T00:00:00.000Z')")
+  const access = 'b'.repeat(64)
+  raw.run("INSERT INTO agent_tokens(token_hash, client, person, created_at) VALUES(?, 'c1', 'ag1', ?)", [await hashHex(access), new Date().toISOString()])
+  const headers = { authorization: `Bearer ${access}` }
+
+  expect((await (await call('add_record', record('⿰山東'), headers)).json()).result.isError).toBeUndefined()
+  expect(raw.query('SELECT created_by FROM entries').get()).toEqual({ created_by: 'ag1' })
+  expect(raw.query('SELECT changes FROM people WHERE id = ?').get('cmd')).toEqual({ changes: 2 })
+  expect(raw.query('SELECT changes FROM people WHERE id = ?').get('ag1')).toEqual({ changes: 0 })
+
+  // Banning the commander immediately stops the agent's token.
+  raw.exec("UPDATE people SET banned_at = '2026-11-26T00:00:00.000Z' WHERE id = 'cmd'")
+  expect((await (await call('add_record', record('⿰山西'), headers)).json()).result).toMatchObject({ isError: true })
+  expect(db).toBeDefined()
 })
 
 test('a form is taken only from this site, and the token endpoints from anywhere', async () => {
@@ -243,4 +267,23 @@ test('sign-in returns only to the consent page it was started from', () => {
   expect(parseFlow(JSON.stringify({ ...flow, next: page }))).toMatchObject({ next: page })
   expect(parseFlow(JSON.stringify({ ...flow, next: 'https://evil.example/' }))).toBeNull()
   expect(parseFlow(JSON.stringify(flow))).toMatchObject({ locale: 'ja' })
+})
+
+test('a signed-in agent writes as an agent row of its person, one for each harness and model', async () => {
+  const { raw, call } = fixture()
+  raw.exec("INSERT INTO people(id, name, atlas_sub, created_at) VALUES('cmd', 'Commander', 'sub', '2026-01-01T00:00:00.000Z')")
+  raw.exec("INSERT INTO agent_clients(id, name, redirect_uris, created_at) VALUES('c1', 'Client', '[]', '2026-01-01T00:00:00.000Z')")
+  const access = 'c'.repeat(64)
+  raw.run("INSERT INTO agent_tokens(token_hash, client, person, created_at) VALUES(?, 'c1', 'cmd', ?)", [await hashHex(access), new Date().toISOString()])
+  const headers = { authorization: `Bearer ${access}` }
+  const said = (ids: string, agent?: unknown) => call('add_record', { ...record(ids), ...(agent ? { agent } : {}) }, headers).then(response => response.json()).then((body: any) => body.result.isError)
+
+  expect(await said('⿰山東', { harness: 'DSH', model: 'DeepSeek-v4.1-Flash' })).toBeUndefined()
+  expect(await said('⿰山西', { harness: 'DSH', model: 'DeepSeek-v4.1-Flash' })).toBeUndefined()
+  expect(await said('⿰山南')).toBeUndefined()
+  expect(raw.query("SELECT name, agent_model, merged_into, agent, (SELECT count(*) FROM entries WHERE created_by = people.id) AS records FROM people WHERE id <> 'cmd' ORDER BY name").all()).toEqual([
+    { name: 'DSH', agent_model: 'DeepSeek-v4.1-Flash', merged_into: 'cmd', agent: 1, records: 2 },
+    { name: 'Unknown', agent_model: '', merged_into: 'cmd', agent: 1, records: 1 },
+  ])
+  expect(raw.query('SELECT changes FROM people WHERE id = ?').get('cmd')).toEqual({ changes: 6 })
 })

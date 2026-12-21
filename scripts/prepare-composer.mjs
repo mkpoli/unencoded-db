@@ -1,41 +1,33 @@
-// The composer is a git dependency on han-compose, whose root is a workspace of its Python composer
-// and the JavaScript package in js/. Build the package's data and put the workspace in the package's
-// place, so `han-compose` resolves as it does from npm. ids-input imports the same engine as
-// `@han-compose/composer`, so that name links to the installed package.
-import { execFileSync } from 'node:child_process'
-import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, unlinkSync } from 'node:fs'
+// ids-input imports the drawing engine as `@han-compose/composer`, so that name links to the installed
+// `han-compose` and the page holds one engine. Sharded variant blocks from `han-variants` are staged
+// into `static/variants/` so Vite and Cloudflare Workers ASSETS serve them alongside `static/unihan/`.
+import { cpSync, existsSync, mkdirSync, rmSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
 
 const modules = join(process.cwd(), 'node_modules')
-const root = join(modules, 'han-compose')
 const alias = join(modules, '@han-compose', 'composer')
 
-const linkAlias = () => {
-  try {
-    lstatSync(alias)
-    if (existsSync(alias)) return
-    unlinkSync(alias)
-  } catch { /* no link yet */ }
-  mkdirSync(join(modules, '@han-compose'), { recursive: true })
-  symlinkSync(root, alias, 'junction')
-}
+mkdirSync(join(modules, '@han-compose'), { recursive: true })
+rmSync(alias, { recursive: true, force: true })
+symlinkSync(join(modules, 'han-compose'), alias, 'junction')
 
-const manifest = join(root, 'package.json')
-if (!existsSync(manifest)) process.exit(0)
-if (JSON.parse(readFileSync(manifest, 'utf8')).name === 'han-compose') {
-  linkAlias()
-  process.exit(0)
+const variantBlocks = join(modules, 'han-variants', 'data', 'blocks')
+const staticVariants = join(process.cwd(), 'static', 'variants')
+if (existsSync(variantBlocks)) {
+  rmSync(staticVariants, { recursive: true, force: true })
+  cpSync(variantBlocks, staticVariants, { recursive: true })
 }
-const workspace = join(root, 'js')
-if (!existsSync(workspace)) {
-  console.error('han-compose is a git checkout without its js/ package. Install a commit that has it.')
-  process.exit(1)
+const variantIdsBlocks = join(modules, 'han-variants', 'data', 'ids')
+const staticVariantsIds = join(process.cwd(), 'static', 'variants-ids')
+if (existsSync(variantIdsBlocks)) {
+  rmSync(staticVariantsIds, { recursive: true, force: true })
+  cpSync(variantIdsBlocks, staticVariantsIds, { recursive: true })
 }
-
-execFileSync(process.execPath, [join(workspace, 'scripts/data.mjs')], { cwd: root, stdio: 'inherit' })
-const staged = join(modules, 'han-compose-js')
-rmSync(staged, { recursive: true, force: true })
-renameSync(workspace, staged)
-rmSync(root, { recursive: true, force: true })
-renameSync(staged, root)
-linkAlias()
+const variantDataDir = join(modules, 'han-variants', 'data')
+const staticVariantsMeta = join(process.cwd(), 'static', 'variants-meta')
+if (existsSync(join(variantDataDir, 'components.tsv')) && existsSync(join(variantDataDir, 'layouts.tsv'))) {
+  rmSync(staticVariantsMeta, { recursive: true, force: true })
+  mkdirSync(staticVariantsMeta, { recursive: true })
+  cpSync(join(variantDataDir, 'components.tsv'), join(staticVariantsMeta, 'components.tsv'))
+  cpSync(join(variantDataDir, 'layouts.tsv'), join(staticVariantsMeta, 'layouts.tsv'))
+}

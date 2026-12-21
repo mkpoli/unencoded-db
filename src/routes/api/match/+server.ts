@@ -1,6 +1,6 @@
 import { json } from '@sveltejs/kit'
 import { cleanIds, encodedCharacter } from '$lib/ids'
-import { encodedAs, sameIds } from '$lib/server/entries'
+import { bearings, encodedAs, sameIds } from '$lib/server/entries'
 import { env } from '$lib/server/guard'
 import type { RequestHandler } from './$types'
 
@@ -17,5 +17,8 @@ export const GET: RequestHandler = async (event) => {
   if (raw.length > 200) return json([], { status: 400, ...OPEN })
   const ids = cleanIds(raw)
   if ([...ids].length < 2) return json([], OPEN)
-  return json(await sameIds(env(event).DB, ids), OPEN)
+  // Each record says what it is encoded as and the encoded characters it is related to, so a search elsewhere
+  // can file a variant under the character it is a variant of.
+  const db = env(event).DB, records = await sameIds(db, ids), bearing = await bearings(db, records.map(record => record.id))
+  return json(records.map(record => ({ ...record, ...bearing.get(record.id) })), OPEN)
 }

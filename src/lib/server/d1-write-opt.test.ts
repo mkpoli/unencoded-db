@@ -1,0 +1,91 @@
+import { expect, test } from 'bun:test'
+import { createEntry, editEntry, getEntry, readSightingFields } from './entries'
+import { prepareDates } from './date-readings'
+import { openTestDb } from './testdb'
+import { createPerson } from './people'
+import { newClaim } from '../claims'
+
+const wanli = '明萬曆34年'
+const reply = (answer: (url: URL) => string) => (async (url: string) => new Response(answer(new URL(url)))) as typeof fetch
+
+test('scoped prepareDates repair updates only affected entries and keeps unaffected entries untouched', async () => {
+  const { raw, db } = openTestDb()
+  const person = await createPerson(db)
+  const who = { actor: person.id, ip: null }
+  const blank = { radical: null, strokes: null, claims: [], description: null }
+
+  // Entry A has a failed/null date transcription + a fallback report_date (1935).
+  raw.prepare('INSERT INTO date_readings VALUES (?, NULL)').run(wanli)
+  const formA = new FormData()
+  formA.set('place', 'Book A')
+  formA.set('original_date', wanli)
+  formA.set('report_date', '1935')
+  const entryA = await createEntry(db, blank, readSightingFields(formA), [], who)
+
+  // Entry B is completely unrelated (1950).
+  const formB = new FormData()
+  formB.set('place', 'Book B')
+  formB.set('report_date', '1950')
+  const entryB = await createEntry(db, blank, readSightingFields(formB), [], who)
+
+  expect((await getEntry(db, entryA))!.entry.first_year).toBe('1935')
+  expect((await getEntry(db, entryB))!.entry.first_year).toBe('1950')
+
+  const recovered = await prepareDates(
+    db,
+    [wanli],
+    reply(url => url.searchParams.get('ocal') === '1005.1' ? '明 神宗 萬曆34年丙午 1月1日' : '1606-02-07 // 1607-01-27'),
+  )
+  expect(recovered.reindex.length).toBeGreaterThan(0)
+  await db.batch([...recovered.save, ...recovered.reindex])
+
+  expect((await getEntry(db, entryA))!.entry.first_year).toBe('1606')
+  expect((await getEntry(db, entryB))!.entry.first_year).toBe('1950')
+  expect(raw.query("SELECT tag, n FROM tag_counts WHERE tag GLOB 'y:*' ORDER BY tag").all()).toEqual([
+    { tag: 'y:1600', n: 1 },
+    { tag: 'y:1950', n: 1 },
+  ])
+  expect(raw.query("SELECT entry_id, tag FROM entry_tags WHERE tag GLOB 'y:*' ORDER BY entry_id, tag").all()).toEqual([
+    { entry_id: entryA, tag: 'y:1600' },
+    { entry_id: entryB, tag: 'y:1950' },
+  ])
+})
+
+test('reindex skips entry_fts and t:* tag rewrites when unchanged, and diffs t:* tags when edited', async () => {
+  const { raw, db } = openTestDb()
+  const person = await createPerson(db)
+  const who = { actor: person.id, ip: null }
+  raw.prepare("INSERT OR IGNORE INTO tags(name, type, position) VALUES ('tag-a', 'topic', 1), ('tag-b', 'topic', 2)").run()
+
+  const form = new FormData()
+  form.set('place', 'Book')
+  form.set('report_date', '1935')
+  const claimsA = [newClaim('tag', 'tag-a')]
+  const entryId = await createEntry(db, { radical: '木', strokes: 4, claims: claimsA, description: 'Initial note' }, readSightingFields(form), [], who)
+
+  const seenSql: string[] = []
+  const origBatch = db.batch.bind(db)
+  db.batch = async statements => {
+    for (const s of statements) seenSql.push((s as unknown as { sql: string }).sql)
+    return origBatch(statements)
+  }
+
+  // Edit a non-FTS, non-tag field (strokes 4 -> 5): entry_fts must not be rewritten, and t:* counts must stay 1.
+  const beforeChanges = (raw.query('SELECT total_changes() AS n').get() as { n: number }).n
+  expect(await editEntry(db, entryId, 1, { radical: '木', strokes: 5, claims: claimsA, description: 'Initial note' }, who, null)).toMatchObject({ ok: true })
+  const afterChanges = (raw.query('SELECT total_changes() AS n').get() as { n: number }).n
+
+  expect(seenSql.some(sql => sql.includes('entry_fts'))).toBe(false)
+  expect(raw.query("SELECT tag, n FROM tag_counts WHERE tag = 't:tag-a'").get()).toEqual({ tag: 't:tag-a', n: 1 })
+  // Only entries UPDATE + revisions INSERT + people counter updates (no FTS / t:* churn).
+  expect(afterChanges - beforeChanges).toBeLessThan(15)
+
+  // Now swap tag-a -> tag-b: tag_counts and entry_tags must diff cleanly.
+  const claimsB = [newClaim('tag', 'tag-b')]
+  expect(await editEntry(db, entryId, 2, { radical: '木', strokes: 5, claims: claimsB, description: 'Initial note' }, who, null)).toMatchObject({ ok: true })
+  expect(raw.query("SELECT tag FROM entry_tags WHERE entry_id = ? AND tag >= 't:' AND tag < 't;' ORDER BY tag").all(entryId)).toEqual([{ tag: 't:tag-b' }])
+  expect(raw.query("SELECT tag, n FROM tag_counts WHERE tag IN ('t:tag-a', 't:tag-b') ORDER BY tag").all()).toEqual([
+    { tag: 't:tag-a', n: 0 },
+    { tag: 't:tag-b', n: 1 },
+  ])
+})

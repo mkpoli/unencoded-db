@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { CLAIM_LIMITS, CLAIM_SCOPES_MAX, CLAIM_SIGHTINGS_MAX, claimsUnder, idsForms, isClaimKey, mapSightings, newClaimKey, parseClaims, readClaims, scopesOf, splitCharacters, supportedBy, validClaim, type Claim } from './claims'
+import { CLAIM_LIMITS, CLAIMS_LENGTH_MAX, CLAIM_SCOPES_MAX, CLAIM_SIGHTINGS_MAX, claimsUnder, documentsOf, idsForms, isClaimKey, joinClaims, mapSightings, partClaims, newClaimKey, parseClaims, readClaims, scopesOf, splitCharacters, supportedBy, validClaim, type Claim } from './claims'
 import { cleanTag } from './tags'
 import { cleanIds, IDS_LENGTH_MAX, IDS_MAX } from './ids'
 
@@ -71,6 +71,81 @@ describe('encodings', () => {
   test('more codes than a record holds are refused', () => {
     const rows = Array.from({ length: CLAIM_LIMITS.encoding.max + 1 }, (_, i): [string, string][] => [['encoding_charset', 'unicode'], ['encoding_code', `U+${(0x5d20 + i).toString(16)}`]]).flat()
     expect(read(rows)).toEqual({ error: 'encodings' })
+  })
+})
+
+describe('documents', () => {
+  const row = (doc: string, page = '', url = ''): [string, string][] => [['document_number', doc], ['document_page', page], ['document_url', url]]
+
+  test('normalizes document numbers, skips blank rows, keeps distinct pages/URLs and drops exact duplicates', () => {
+    const pdf = 'https://www.unicode.org/L2/L2025/25056-uax45-3-abbreviated%20ideographs.pdf'
+    const result = read([
+      ['documents_present', '1'],
+      ...row('l2/25-056', '12', pdf),
+      ...row('L2/25-056', '12', pdf),
+      ...row('L2/25-056', '12', ''),
+      ...row('L2/25-056', '15', ''),
+      ...row('irg n2850r', '', ''),
+      ...row('WG2N5234', '3', ''),
+      ...row('', '', ''),
+    ])
+    expect(result).toEqual({
+      claims: [
+        claim('document', 'L2/25-056', { page: '12', url: pdf }),
+        claim('document', 'L2/25-056', { page: '12' }),
+        claim('document', 'L2/25-056', { page: '15' }),
+        claim('document', 'IRG N2850R'),
+        claim('document', 'WG2 N5234', { page: '3' }),
+      ],
+    })
+    expect(documentsOf(keyed(result.claims!))).toEqual([
+      { doc: 'L2/25-056', page: '12', url: pdf },
+      { doc: 'L2/25-056', page: '12', url: null },
+      { doc: 'L2/25-056', page: '15', url: null },
+      { doc: 'IRG N2850R', page: null, url: null },
+      { doc: 'WG2 N5234', page: '3', url: null },
+    ])
+  })
+
+  test('an empty list clears documents, and omitting the fields preserves existing ones', () => {
+    const base = [claim('document', 'L2/25-056', { page: '4' })]
+    expect(read([], base)).toEqual({ claims: base })
+    expect(read([['documents_present', '1']], base)).toEqual({ claims: [] })
+  })
+
+  test('rejects invalid document numbers, overlong pages, non-http(s) URLs, mismatched columns and too many rows', () => {
+    expect(read([['documents_present', '1'], ...row('not-a-doc')])).toEqual({ error: 'documents' })
+    expect(read([['documents_present', '1'], ...row('', '12')])).toEqual({ error: 'documents' })
+    expect(read([['documents_present', '1'], ...row('L2/25-056', 'x'.repeat(81))])).toEqual({ error: 'documents' })
+    expect(read([['documents_present', '1'], ...row('L2/25-056', '', 'javascript:alert(1)')])).toEqual({ error: 'documents' })
+    expect(read([['documents_present', '1'], ...row('L2/25-056', '', 'ftp://example.com/doc.pdf')])).toEqual({ error: 'documents' })
+    expect(read([['documents_present', '1'], ['document_number', 'L2/25-056'], ['document_page', '1'], ['document_page', '2']])).toEqual({ error: 'documents' })
+    const tooMany = Array.from({ length: CLAIM_LIMITS.document.max + 1 }, (_, i) => row(`L2/25-${String(i).padStart(3, '0')}`)).flat()
+    expect(read([['documents_present', '1'], ...tooMany])).toEqual({ error: 'documents' })
+  })
+
+  test('returns typed draft rows when document validation fails', () => {
+    const draft = readClaims(form([['documents_present', '1'], ...row('bad-doc', '7', 'https://example.com/a.pdf')]), [])
+    expect(draft.error).toBe('documents')
+    expect(draft.claims.map(stated)).toEqual([claim('document', 'bad-doc', { page: '7', url: 'https://example.com/a.pdf' })])
+  })
+
+  test('validates stored document claims strictly and preserves claim keys by doc + page', () => {
+    expect(valid(claim('document', 'L2/25-056'))).toBe(true)
+    expect(valid(claim('document', 'IRG N2850', { page: '5', url: 'https://example.com/irg.pdf' }))).toBe(true)
+    expect(valid(claim('document', 'l2/25-056'))).toBe(false)
+    expect(valid(claim('document', 'L2/25-056', {}))).toBe(false)
+    expect(valid(claim('document', 'L2/25-056', { page: '' }))).toBe(false)
+    expect(valid(claim('document', 'L2/25-056', { page: 'x'.repeat(81) }))).toBe(false)
+    expect(valid(claim('document', 'L2/25-056', { url: 'ftp://example.com/x.pdf' }))).toBe(false)
+    expect(valid(claim('document', 'L2/25-056', { page: '1', extra: true }))).toBe(false)
+    expect(valid(claim('document', 'L2/25-056', null, { under: ['mean0001'] }))).toBe(false)
+
+    const pdf = 'https://www.unicode.org/L2/L2025/25056.pdf'
+    const base = keyed([claim('document', 'L2/25-056', { page: '4', url: pdf }), claim('document', 'L2/25-056', { page: '9' })])
+    const kept = readClaims(form([['documents_present', '1'], ...row('L2/25-056', '9'), ...row('L2/25-056', '4', pdf)]), [], base)
+    expect(kept.error).toBeNull()
+    expect(kept.claims.map(item => [item.key, item.data?.page])).toEqual([[base[1].key, '9'], [base[0].key, '4']])
   })
 })
 
@@ -409,4 +484,95 @@ test('preserves UCV compatibility spellings along with nested selections', () =>
   for (const ids of ['⿰半\u{E0101}肖\u{E0100}', '⿰査舍', '⿱&GW-u51ab-01;木']) {
     expect(cleanIds(ids)).toBe(ids)
   }
+})
+
+describe('joining a duplicate', () => {
+  const make = (kind: Claim['kind'], value: string, key: string, links: Partial<Pick<Claim, 'sightings' | 'under' | 'data'>> = {}): Claim => ({ key, kind, value, data: links.data ?? null, sightings: links.sightings ?? [], under: links.under ?? [] })
+
+  test('a claim both records state is kept once and rests on the sightings of both', () => {
+    const kept = [make('ids', '⿱赤相', 'aaaaaaaa'), make('meaning', 'fish', 'mmmmmmmm', { sightings: [1] }), make('reading', 'sou', 'rrrrrrrr', { sightings: [1], under: ['mmmmmmmm'], data: { doculect: 'ja' } })]
+    const joining = [make('ids', '⿱赤相', 'bbbbbbbb'), make('meaning', 'fish', 'mmmmmmmm', { sightings: [2] }), make('reading', 'sou', 'rrrrrrrr', { sightings: [2], under: ['mmmmmmmm'], data: { doculect: 'ja' } })]
+    const { claims, added } = joinClaims(kept, joining)
+    expect(added).toEqual([])
+    expect(claims).toEqual([kept[0], { ...kept[1], sightings: [1, 2] }, { ...kept[2], sightings: [1, 2] }])
+  })
+
+  test('other claims are added with their scopes, under a new key where theirs is taken', () => {
+    const kept = [make('ids', '⿰木木', 'aaaaaaaa'), make('meaning', 'grove', 'mmmmmmmm')]
+    const joining = [make('ids', '⿰木林', 'bbbbbbbb'), make('meaning', 'wood', 'mmmmmmmm', { sightings: [7] }), make('reading', 'rin', 'rrrrrrrr', { under: ['mmmmmmmm'] }), make('reading', 'rin', 'ssssssss', { sightings: [8] })]
+    const { claims, added } = joinClaims(kept, joining)
+    const wood = claims.find(claim => claim.value === 'wood')!
+    expect(wood.key).not.toBe('mmmmmmmm')
+    expect(added).toEqual(['bbbbbbbb', wood.key, 'rrrrrrrr'])
+    expect(claims.find(claim => claim.value === 'rin')).toEqual(make('reading', 'rin', 'rrrrrrrr', { sightings: [8], under: [wood.key] }))
+    expect(parseClaims(claims)).toEqual(claims)
+  })
+
+  test('a kind that is full takes no more, and the list stays one the app writes', () => {
+    const kept = [make('ivd', 'none', 'aaaaaaaa')]
+    const { claims, added } = joinClaims(kept, [make('ivd', 'U+4E00 U+E0100', 'bbbbbbbb')])
+    expect(claims).toEqual(kept)
+    expect(added).toEqual([])
+  })
+
+  test('a claim comes only with a scope it holds under, and a full list of claims takes no longer links', () => {
+    const meanings = Array.from({ length: CLAIM_LIMITS.meaning.max }, (_, index) => make('meaning', `m${index}`, `m${String(index).padStart(7, '0')}`))
+    const joined = joinClaims(meanings, [make('meaning', 'one more', 'nnnnnnnn'), make('reading', 'rin', 'rrrrrrrr', { under: ['nnnnnnnn'] }), make('reading', 'free', 'ssssssss')])
+    expect(joined.added).toEqual(['ssssssss'])
+    const relations = (last: number) => [make('meaning', 'x'.repeat(480), 'mmmmmmmm'), ...Array.from({ length: 14 }, (_, index) => make('relation', '木', `r${String(index).padStart(7, '0')}`, { data: { relationship: 'variant', difference: 'y'.repeat(index === 13 ? last : 5000) } }))]
+    const long = relations(CLAIMS_LENGTH_MAX - 10 - JSON.stringify(relations(0)).length)
+    expect(JSON.stringify(long).length).toBe(CLAIMS_LENGTH_MAX - 10)
+    expect(parseClaims(long)).toEqual(long)
+    const full = joinClaims(long, [make('meaning', 'x'.repeat(480), 'bbbbbbbb', { sightings: Array.from({ length: 20 }, (_, index) => 1000 + index) })])
+    expect(JSON.stringify(full.claims).length).toBeLessThanOrEqual(CLAIMS_LENGTH_MAX)
+    expect(parseClaims(full.claims)).toEqual(full.claims)
+  })
+
+  test('parting strips the sightings that leave and the added claims that rested only on them', () => {
+    const claims = [make('meaning', 'grove', 'mmmmmmmm', { sightings: [1, 2] }), make('meaning', 'wood', 'nnnnnnnn', { sightings: [2] }), make('reading', 'rin', 'rrrrrrrr', { sightings: [1], under: ['nnnnnnnn'] }), make('ids', '⿰木林', 'bbbbbbbb')]
+    expect(partClaims(claims, new Set([2]), { added: ['nnnnnnnn', 'rrrrrrrr', 'bbbbbbbb'], scoped: [] })).toEqual([make('meaning', 'grove', 'mmmmmmmm', { sightings: [1] }), make('reading', 'rin', 'rrrrrrrr', { sightings: [1] })])
+  })
+
+  test('what two duplicates gave stays until the last of them parts', () => {
+    const kept = [make('ids', '⿰木木', 'aaaaaaaa')]
+    const b = [make('reading', 'rin', 'bbbbbbbb')], c = [make('reading', 'rin', 'cccccccc')]
+    const first = joinClaims(kept, b), second = joinClaims(first.claims, c)
+    const merged = { added: [...first.added, ...second.added], scoped: [] }
+    expect(partClaims(second.claims, new Set(), merged, [c])).toEqual(second.claims)
+    expect(partClaims(second.claims, new Set(), merged)).toEqual(kept)
+  })
+
+  test('a scope a duplicate gave a claim leaves with it', () => {
+    const kept = [make('meaning', 'one', 'mmmmmmmm'), make('meaning', 'two', 'nnnnnnnn'), make('reading', 'rin', 'rrrrrrrr', { under: ['mmmmmmmm'] })]
+    const b = [make('meaning', 'two', 'xxxxxxxx'), make('reading', 'rin', 'yyyyyyyy', { under: ['xxxxxxxx'] })]
+    const joined = joinClaims(kept, b)
+    expect(joined.claims[2].under).toEqual(['mmmmmmmm', 'nnnnnnnn'])
+    expect(joined.scoped).toEqual(['rrrrrrrr>nnnnnnnn'])
+    expect(partClaims(joined.claims, new Set(), joined, [b])).toEqual(joined.claims)
+    expect(partClaims(joined.claims, new Set(), joined)).toEqual(kept)
+  })
+})
+
+describe('creators', () => {
+  test('rows name who made the character, drop empty and repeated rows and keep their evidence', () => {
+    expect(read([['creators_present', '1'], ['creator', ' 陸貫一 '], ['creator_key', 'aaaaaaa1'], ['sightings.aaaaaaa1', '7'], ['creator', ''], ['creator_key', 'aaaaaaa2'], ['creator', '陸貫一'], ['creator_key', 'aaaaaaa3'], ['creator', 'Lu  Guanyi'], ['creator_key', 'aaaaaaa4']]))
+      .toEqual({ claims: [claim('creator', '陸貫一', null, { sightings: [7] }), claim('creator', 'Lu Guanyi')] })
+  })
+
+  test('two spellings of one name are one claim that rests on the evidence of both', () => {
+    expect(read([['creator', 'Ａlice'], ['creator_key', 'aaaaaaa1'], ['sightings.aaaaaaa1', '1'], ['creator', 'Alice'], ['creator_key', 'aaaaaaa2'], ['sightings.aaaaaaa2', '2']]))
+      .toEqual({ claims: [claim('creator', 'Ａlice', null, { sightings: [1, 2] })] })
+  })
+
+  test('a name with a bar, or more names than a record holds, is refused', () => {
+    expect(read([['creator', '陸|貫一']])).toEqual({ error: 'creators' })
+    expect(read(Array.from({ length: CLAIM_LIMITS.creator.max + 1 }, (_, index): [string, string] => ['creator', `甲${index}`]))).toEqual({ error: 'creators' })
+    expect(valid(claim('creator', '陸貫一'))).toBe(true)
+    expect(valid(claim('creator', '陸\n貫一'))).toBe(false)
+  })
+
+  test('an empty list clears the record\'s creators, and a form without the field keeps them', () => {
+    expect(read([['creators_present', '1']], [claim('creator', '陸貫一')])).toEqual({ claims: [] })
+    expect(read([['ivd_status', '']], [claim('creator', '陸貫一')])).toEqual({ claims: [claim('creator', '陸貫一')] })
+  })
 })

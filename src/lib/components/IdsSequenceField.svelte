@@ -3,7 +3,7 @@
   // reach of each operator drawn under them, ASCII operator names (LR, ud) read as operators, and undo.
   // What is wrong with the text shows once the field is left, never while it is typed in.
   import { untrack } from 'svelte'
-  import { IdsSequence, createEditor, type IdsAdapter, type IdsEditor } from 'ids-input/svelte'
+  import { IdsDidYouMean, IdsSequence, createEditor, type IdsAdapter, type IdsEditor } from 'ids-input/svelte'
   import { awaitedTables } from '$lib/ids-tables'
 
   let { value = $bindable(''), label, titled = false, compact = false, messages, locale = 'en', placeholder, adapter = awaitedTables, oneditor }: {
@@ -38,6 +38,7 @@
 
 <div class="line" class:compact class:left bind:this={root} onfocusin={() => left = false} onfocusout={() => left = true}>
   <IdsSequence {editor} label={titled} {placeholder} />
+  <IdsDidYouMean {editor} />
   {#if left && editor.problem}<p class="problem" role="status">{editor.problem}</p>{/if}
 </div>
 
