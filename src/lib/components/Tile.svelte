@@ -35,20 +35,22 @@
     loadingMore = false
   })
 
-  const initialCuts = $derived(cuts?.items ?? [])
+  const rawCuts = $derived(cuts?.items ?? [])
   const uncroppedCount = $derived(cuts?.uncropped ?? 0)
   const uncroppedDisplay = $derived(uncroppedCount > 99 ? '99+' : String(uncroppedCount))
   const uncroppedLabel = $derived(uncroppedCount > 0 ? t('browse.uncroppedCuts', { n: uncroppedDisplay }) : '')
   const showCutsWrap = $derived(
-    initialCuts.length > 0
-      ? (hasGlyphPlate || initialCuts.length > 1 || Boolean(cuts?.hasMore) || uncroppedCount > 0)
+    rawCuts.length > 0
+      ? (hasGlyphPlate || rawCuts.length > 1 || Boolean(cuts?.hasMore) || uncroppedCount > 0)
       : (uncroppedCount > 0 && (hasGlyphPlate || uncroppedCount > 1))
   )
-  const uncroppedInline = $derived(uncroppedCount > 0 && initialCuts.length < 4)
-  const uncroppedOverflow = $derived(uncroppedCount > 0 && initialCuts.length >= 4)
-  const allCuts = $derived(extra.length ? [...initialCuts, ...extra] : initialCuts)
+  // Always render +n as a single dashed cell at the end of the 4-slot strip; when uncropped > 0
+  // and 4 cropped cuts arrived, reserve the 4th slot for +n and keep the 4th cut in the popover.
+  const visibleCuts = $derived(uncroppedCount > 0 ? rawCuts.slice(0, 3) : rawCuts)
+  const hiddenInitial = $derived(rawCuts.length > visibleCuts.length)
+  const allCuts = $derived(extra.length ? [...rawCuts, ...extra] : rawCuts)
   const hasMoreRemote = $derived(moreAvailable ?? Boolean(cuts?.hasMore))
-  const hasTrigger = $derived(Boolean(cuts?.hasMore) || extra.length > 0)
+  const hasTrigger = $derived(hiddenInitial || Boolean(cuts?.hasMore) || extra.length > 0)
 
   async function loadMoreCuts() {
     if (loadingMore || !hasMoreRemote) return
@@ -127,10 +129,10 @@
   {#if showCutsWrap}
     <div class="cuts-wrap">
       <a class="cuts" href={destination} tabindex="-1" aria-hidden="true">
-        {#each initialCuts as cut (cut.key)}
+        {#each visibleCuts as cut (cut.key)}
           {@render cutCell(cut)}
         {/each}
-        {#if uncroppedInline}
+        {#if uncroppedCount > 0}
           <span class="cut cut-uncropped" title={uncroppedLabel}>+{uncroppedDisplay}</span>
         {/if}
       </a>
@@ -172,9 +174,6 @@
             {/if}
           </div>
         {/if}
-        {#if uncroppedOverflow}
-          <span class="cuts-uncropped-note" title={uncroppedLabel} aria-hidden="true">+{uncroppedDisplay}</span>
-        {/if}
       </div>
     </div>
   {/if}
@@ -208,8 +207,7 @@
   .crop-frame.wide { width: 100%; height: auto }
   .crop-frame:not(.wide) { height: 100%; width: auto }
   .crop-img { position: absolute; max-width: none; max-height: none; display: block }
-  .cuts-actions { display: flex; align-items: center; gap: 6px; min-block-size: 16px }
-  .cuts-uncropped-note { margin-inline-start: auto; font-size: 11px; line-height: 1.3; color: var(--muted); font-variant-numeric: tabular-nums }
+  .cuts-actions { display: flex; align-items: center; min-block-size: 16px }
   .cuts-more { padding: 0; border: 0; background: none; font: inherit; font-size: 11px; line-height: 1.3; color: var(--muted); cursor: pointer }
   .cuts-more:hover:not(:disabled) { color: var(--accent) }
   .cuts-more:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; border-radius: 3px }
