@@ -110,6 +110,7 @@
   "browse.sightings": "{n} sources",
   "browse.sighting": "{n} source",
   "browse.showMoreCuts": "Show more",
+  "browse.uncroppedCuts": "{n} uncropped images",
   "status.variant": "Variant of an encoded character",
   "status.unifiable": "Unifiable with an encoded character",
   "status.homograph": "Homograph of an encoded character",

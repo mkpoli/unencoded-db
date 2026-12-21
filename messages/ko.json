@@ -110,6 +110,7 @@
   "browse.sightings": "증거 {n}건",
   "browse.sighting": "증거 {n}건",
   "browse.showMoreCuts": "더 보기",
+  "browse.uncroppedCuts": "자르지 않은 이미지 {n}개",
   "status.variant": "등재된 문자의 이체자",
   "status.unifiable": "기존 글자와 통합 가능",
   "status.homograph": "기존 글자와 동형이자",

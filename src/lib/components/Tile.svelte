@@ -35,11 +35,17 @@
     loadingMore = false
   })
 
-  const initialCuts = $derived.by((): readonly TileCut[] => {
-    if (cuts?.items.length) return hasGlyphPlate || cuts.items.length > 1 || cuts.hasMore ? cuts.items : []
-    if (hasGlyphPlate && tile.cover_key) return [{ key: `${tile.id}:cover`, srcKey: tile.cover_key, crop: null }]
-    return []
-  })
+  const initialCuts = $derived(cuts?.items ?? [])
+  const uncroppedCount = $derived(cuts?.uncropped ?? 0)
+  const uncroppedDisplay = $derived(uncroppedCount > 99 ? '99+' : String(uncroppedCount))
+  const uncroppedLabel = $derived(uncroppedCount > 0 ? t('browse.uncroppedCuts', { n: uncroppedDisplay }) : '')
+  const showCutsWrap = $derived(
+    initialCuts.length > 0
+      ? (hasGlyphPlate || initialCuts.length > 1 || Boolean(cuts?.hasMore) || uncroppedCount > 0)
+      : (uncroppedCount > 0 && (hasGlyphPlate || uncroppedCount > 1))
+  )
+  const uncroppedInline = $derived(uncroppedCount > 0 && initialCuts.length < 4)
+  const uncroppedOverflow = $derived(uncroppedCount > 0 && initialCuts.length >= 4)
   const allCuts = $derived(extra.length ? [...initialCuts, ...extra] : initialCuts)
   const hasMoreRemote = $derived(moreAvailable ?? Boolean(cuts?.hasMore))
   const hasTrigger = $derived(Boolean(cuts?.hasMore) || extra.length > 0)
@@ -117,12 +123,15 @@
       <span class="sightings">{t(tile.sightings === 1 ? 'browse.sighting' : 'browse.sightings', { n: tile.sightings })}</span>
     </span>
   </a>
-  {#if initialCuts.length}
+  {#if showCutsWrap}
     <div class="cuts-wrap">
       <a class="cuts" href={destination} tabindex="-1" aria-hidden="true">
         {#each initialCuts as cut (cut.key)}
           {@render cutCell(cut)}
         {/each}
+        {#if uncroppedInline}
+          <span class="cut cut-uncropped" title={uncroppedLabel}>+{uncroppedDisplay}</span>
+        {/if}
       </a>
       <div class="cuts-actions">
         {#if hasTrigger}
@@ -149,6 +158,9 @@
               {#each allCuts as cut (cut.key)}
                 {@render cutCell(cut)}
               {/each}
+              {#if uncroppedCount > 0 && !hasMoreRemote}
+                <span class="cut cut-uncropped" title={uncroppedLabel}>+{uncroppedDisplay}</span>
+              {/if}
             </a>
             {#if hasMoreRemote}
               <div class="popover-foot">
@@ -158,6 +170,9 @@
               </div>
             {/if}
           </div>
+        {/if}
+        {#if uncroppedOverflow}
+          <span class="cuts-uncropped-note" title={uncroppedLabel}>+{uncroppedDisplay}</span>
         {/if}
       </div>
     </div>
@@ -187,11 +202,13 @@
   .cuts-wrap { display: flex; flex-direction: column; gap: 4px; margin-top: auto; padding-top: 6px }
   .cuts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px }
   .cut { display: grid; place-items: center; aspect-ratio: 1; overflow: hidden; border: 1px solid var(--line); border-radius: 4px; background: var(--surface-tile) }
+  .cut-uncropped { border-style: dashed; background: var(--surface-sunken); color: var(--muted); font-size: 11px; font-weight: 550; font-variant-numeric: tabular-nums }
   .crop-frame { position: relative; display: block; overflow: hidden }
   .crop-frame.wide { width: 100%; height: auto }
   .crop-frame:not(.wide) { height: 100%; width: auto }
   .crop-img { position: absolute; max-width: none; max-height: none; display: block }
-  .cuts-actions { display: flex; align-items: center; min-block-size: 16px }
+  .cuts-actions { display: flex; align-items: center; gap: 6px; min-block-size: 16px }
+  .cuts-uncropped-note { margin-inline-start: auto; font-size: 11px; line-height: 1.3; color: var(--muted); font-variant-numeric: tabular-nums }
   .cuts-more { padding: 0; border: 0; background: none; font: inherit; font-size: 11px; line-height: 1.3; color: var(--muted); cursor: pointer }
   .cuts-more:hover:not(:disabled) { color: var(--accent) }
   .cuts-more:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; border-radius: 3px }

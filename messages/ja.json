@@ -110,6 +110,7 @@
   "browse.sightings": "証拠{n}件",
   "browse.sighting": "証拠{n}件",
   "browse.showMoreCuts": "もっと見る",
+  "browse.uncroppedCuts": "未切り抜き画像{n}件",
   "status.variant": "収録済み文字の異体字",
   "status.unifiable": "既存字に統合可能",
   "status.homograph": "既存字と同形異字",

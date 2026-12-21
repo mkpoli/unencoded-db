@@ -6,6 +6,7 @@ import type { Tile } from './entries'
 
 export const TILE_CUTS_MAX = 4
 export const TILE_CUTS_MORE_LIMIT = 12
+export const TILE_UNCROPPED_CAP = 99
 
 export type TileCut = {
   key: string
@@ -18,6 +19,8 @@ export type TileCutsPage = {
   hasMore: boolean
   /** Opaque cursor: `"<sightingId>"` (after that sighting) or `"<sightingId>:<boxOffset>"` (mid-sighting). */
   nextAfter: string | null
+  /** Count of uncropped image sightings (media without a crop box), capped at TILE_UNCROPPED_CAP + 1. */
+  uncropped?: number
 }
 
 export type TileCutCursor = {
@@ -50,23 +53,17 @@ type SingleEntryMediaRow = Omit<MediaRow, 'entry_id'>
 
 function cutsFromRow(row: SingleEntryMediaRow): TileCut[] {
   const boxes = boxesOf(row.box)
-  if (boxes.length > 0) {
-    return boxes.map((box, boxIndex) => {
-      const useThumb = boxIndex === 0 && row.thumb_key !== row.image_key
-      const crop = useThumb ? null : clampCrop(box, row.image_w, row.image_h)
-      const srcKey = useThumb || !crop ? row.thumb_key : row.image_key
-      return {
-        key: `${row.sighting_id}:${row.position}:${boxIndex}:${srcKey}`,
-        srcKey,
-        crop,
-      }
-    })
-  }
-  return [{
-    key: `${row.sighting_id}:${row.position}:0:${row.thumb_key}`,
-    srcKey: row.thumb_key,
-    crop: null,
-  }]
+  if (!boxes.length) return []
+  return boxes.map((box, boxIndex) => {
+    const useThumb = boxIndex === 0 && row.thumb_key !== row.image_key
+    const crop = useThumb ? null : clampCrop(box, row.image_w, row.image_h)
+    const srcKey = useThumb || !crop ? row.thumb_key : row.image_key
+    return {
+      key: `${row.sighting_id}:${row.position}:${boxIndex}:${srcKey}`,
+      srcKey,
+      crop,
+    }
+  })
 }
 
 function packPage(rows: readonly SingleEntryMediaRow[], maxCuts: number, startCursor?: TileCutCursor): TileCutsPage {
@@ -103,16 +100,37 @@ export const tileCutsStatement = (db: D1Database, ids: readonly number[]) =>
     JOIN sightings s ON s.id IN (
       SELECT id FROM sightings
       WHERE entry_id = j.value AND hidden_at IS NULL
-        AND EXISTS (SELECT 1 FROM sighting_media m WHERE m.sighting_id = sightings.id AND m.position = 0)
+        AND EXISTS (
+          SELECT 1 FROM sighting_media m
+          WHERE m.sighting_id = sightings.id AND m.position = 0
+            AND m.box IS NOT NULL AND m.box != '' AND m.box != '[]'
+        )
       ORDER BY id LIMIT ${TILE_CUTS_MAX + 1}
     )
     JOIN sighting_media x ON x.sighting_id = s.id AND x.position = 0`)
     .bind(JSON.stringify(ids))
 
+export const tileUncroppedCountsStatement = (db: D1Database, ids: readonly number[]) =>
+  db.prepare(`SELECT j.value AS entry_id, (
+      SELECT COUNT(*) FROM (
+        SELECT 1 FROM sightings s
+        JOIN sighting_media m ON m.sighting_id = s.id AND m.position = 0
+        WHERE s.entry_id = j.value AND s.hidden_at IS NULL
+          AND (m.box IS NULL OR m.box = '' OR m.box = '[]')
+        ORDER BY s.id
+        LIMIT ${TILE_UNCROPPED_CAP + 1}
+      )
+    ) AS uncropped
+    FROM json_each(?) j`)
+    .bind(JSON.stringify(ids))
+
 export async function tileCuts(db: D1Database, tiles: readonly Pick<Tile, 'id' | 'cover_key'>[]): Promise<Record<number, TileCutsPage>> {
   const ids = [...new Set(tiles.filter(tile => tile.cover_key !== null).map(tile => tile.id))]
   if (!ids.length) return {}
-  const { results } = await tileCutsStatement(db, ids).all<MediaRow>()
+  const [{ results }, { results: uncroppedRows }] = await Promise.all([
+    tileCutsStatement(db, ids).all<MediaRow>(),
+    tileUncroppedCountsStatement(db, ids).all<{ entry_id: number; uncropped: number }>(),
+  ])
   results.sort((a, b) => a.entry_id - b.entry_id || a.sighting_id - b.sighting_id)
 
   const grouped = new Map<number, MediaRow[]>()
@@ -122,9 +140,18 @@ export async function tileCuts(db: D1Database, tiles: readonly Pick<Tile, 'id' |
     bucket.push(row)
   }
 
+  const uncroppedByEntry = new Map<number, number>()
+  for (const row of uncroppedRows) {
+    if (row.uncropped > 0) uncroppedByEntry.set(row.entry_id, row.uncropped)
+  }
+
   const byEntry: Record<number, TileCutsPage> = {}
-  for (const [entryId, rows] of grouped) {
-    byEntry[entryId] = packPage(rows, TILE_CUTS_MAX)
+  for (const entryId of ids) {
+    const rows = grouped.get(entryId)
+    const uncropped = uncroppedByEntry.get(entryId) ?? 0
+    if (!rows?.length && !uncropped) continue
+    const page = rows?.length ? packPage(rows, TILE_CUTS_MAX) : { items: [], hasMore: false, nextAfter: null }
+    byEntry[entryId] = uncropped > 0 ? { ...page, uncropped } : page
   }
   return byEntry
 }
@@ -136,6 +163,7 @@ export const moreTileCutsStatement = (db: D1Database, entryId: number, cursor: T
     FROM sightings s
     JOIN sighting_media x ON x.sighting_id = s.id AND x.position = 0
     WHERE s.entry_id = ? AND s.hidden_at IS NULL AND s.id ${op} ?
+      AND x.box IS NOT NULL AND x.box != '' AND x.box != '[]'
       AND EXISTS (SELECT 1 FROM entries e WHERE e.id = s.entry_id AND e.hidden_at IS NULL AND e.merged_into IS NULL)
     ORDER BY s.id
     LIMIT ?`)
