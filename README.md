@@ -47,6 +47,17 @@ MCP_TOKEN="$(cat "$TOKEN_FILE")" bun scripts/sync-irg-evidence.ts --remote https
 
 Remote imports require a moderator’s personal `MCP_TOKEN`. Supply `--agent` and `--model` for writes. Each imported sighting cites the original work, places the ORT entry in `via`, links the ORT evidence scans in `note` without mirroring copyrighted scans into `MEDIA`, and stays omitted if a contributor later removes it.
 
+## Community PUA table mapping
+
+Community character tables that rely on Private Use Area (PUA) code points can be matched against encoded Unicode characters before importing remaining rare characters:
+
+```sh
+bun scripts/map-pua-table.ts --table <table.tsv> --pua-font <pua.ttf> --ref-font <cjk.ttf> \
+  --out-table <mapped.tsv> --out-map <map.tsv> --out-unencoded <unencoded.json>
+```
+
+Each PUA code point is compared by normalized vector outline, rasterized glyph shape (from a companion PUA font or PNG crops via `--image-column`), and optional IDS descriptions (`--ids-column` against BabelStone’s IDS table). Confirmed matches rewrite the table to their assigned Unicode code points; ambiguous matches are flagged for review; unmatched entries are exported for submission.
+
 ## Evidence dates
 
 Report dates, original dates and dates in a citation chain keep the contributor's transcription. Chinese and Japanese era dates use the [HuTime Calendar Conversion API](https://ap.hutime.org/cal/). Each HuTime conversion records its query, precision and inclusive Western-calendar bounds. For example, 明萬曆34年 runs from 1606-02-07 through 1607-01-27. The chronology files it under 1606. Dates already in the Western calendar use the same 1582 Julian/Gregorian cutover. A year before the common era is read from 前168年, 西元前168年, 168 BCE, BC 168, 168 TCN, 기원전 168년 or -168, all the same year; a minus sign counts years as BCE does, with no year 0, and the record and source pages show the year beside it. A zero-padded signed year (-0168) stays unread, since it is how ISO 8601 writes one, and ISO 8601 counts it one year apart. The bounds and `first_year` in the exports and the API follow ISO 8601: 168 BCE is -0167 and -167. An ambiguous or unreadable expression stays available as entered. A dynasty name or the prefix 日本 can identify the intended calendar.
