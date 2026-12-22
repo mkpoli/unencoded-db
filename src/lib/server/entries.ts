@@ -3346,9 +3346,9 @@ export const getSourceArtwork = (db: D1Database, id: number) => db.prepare(`
 export const SOURCE_PAGE = 200
 
 // A source and the records seen in it, each once, with the pages it was seen on.
-export type SourceSighting = Pick<Sighting, 'id' | 'entry_id' | 'place' | 'original_date' | 'page' | 'style' | 'note' | 'quotes' | 'media'> & { contexts: Context[]; types: SightingType[]; tile: Tile; via: boolean; vias: (Via & { id: number })[] }
+export type SourceSighting = Pick<Sighting, 'id' | 'entry_id' | 'rev' | 'place' | 'original_date' | 'page' | 'style' | 'note' | 'quotes' | 'media'> & { contexts: Context[]; types: SightingType[]; tile: Tile; via: boolean; vias: (Via & { id: number })[] }
 export type SourceNamed = { sighting_id: number; position: number; entry_id: number; place: string; title: string | null; author: string | null; report_date: string | null; original_date: string | null; kind: CiteKind; quote: string | null; note: string | null; tile: Tile }
-const SOURCE_SIGHTING = ['place', 'original_date', 'page', 'contexts', 'style', 'types', 'note', 'quotes'].map(field => `s.${field} AS s_${field}`).join(', ')
+const SOURCE_SIGHTING = ['rev', 'place', 'original_date', 'page', 'contexts', 'style', 'types', 'note', 'quotes'].map(field => `s.${field} AS s_${field}`).join(', ')
 
 // A source with the visible sightings that cite it, each with its pictures and the record it belongs to:
 // first those that cite it as their work, then those found through it. A sighting that cites one source
@@ -3381,10 +3381,10 @@ export async function sourcePage(db: D1Database, id: number, sort: SourceSightin
     db.prepare(namedQuery).bind(id),
   ])
   const source = found.results[0] as Source | undefined
-  type Row = TileRow & { s_id: number; s_place: string; s_original_date: string | null; s_page: string | null; s_contexts: string | null; s_style: string | null; s_types: string | null; s_note: string | null; s_quotes: string | null }
+  type Row = TileRow & { s_id: number; s_rev: number; s_place: string; s_original_date: string | null; s_page: string | null; s_contexts: string | null; s_style: string | null; s_types: string | null; s_note: string | null; s_quotes: string | null }
   type NamedRow = TileRow & { s_id: number; sc_position: number; s_place: string; s_original_date: string | null; s_title: string | null; s_author: string | null; s_report_date: string | null; sc_kind: CiteKind; sc_quote: string | null; sc_note: string | null }
-  const listed = [false, true].flatMap((isVia, way) => withMedia((queries[way * 2].results as Row[]).map(({ s_id, s_place, s_original_date, s_page, s_contexts, s_style, s_types, s_note, s_quotes, ...tile }) => ({
-    id: s_id, entry_id: tile.id, place: s_place, original_date: s_original_date, page: s_page, contexts: parseContexts(s_contexts), style: s_style, note: s_note, quotes: s_quotes, types: parseSightingTypes(s_types), tile: toTile(tile), via: isVia,
+  const listed = [false, true].flatMap((isVia, way) => withMedia((queries[way * 2].results as Row[]).map(({ s_id, s_rev, s_place, s_original_date, s_page, s_contexts, s_style, s_types, s_note, s_quotes, ...tile }) => ({
+    id: s_id, entry_id: tile.id, rev: s_rev, place: s_place, original_date: s_original_date, page: s_page, contexts: parseContexts(s_contexts), style: s_style, note: s_note, quotes: s_quotes, types: parseSightingTypes(s_types), tile: toTile(tile), via: isVia,
   })), (queries[way * 2 + 1].results as (MediaRow & { position: number })[]).sort((a, b) => a.sighting_id - b.sighting_id || a.position - b.position).map(({ position: _, ...image }) => image)) as Omit<SourceSighting, 'vias'>[]).slice(0, SOURCE_PAGE)
   const namedIn: SourceNamed[] = (queries[4].results as NamedRow[]).map(({ s_id, sc_position, s_place, s_original_date, s_title, s_author, s_report_date, sc_kind, sc_quote, sc_note, ...tile }) => ({
     sighting_id: s_id, position: sc_position, entry_id: tile.id, place: s_place, title: s_title, author: s_author, report_date: s_report_date, original_date: s_original_date, kind: sc_kind, quote: sc_quote, note: sc_note, tile: toTile(tile),

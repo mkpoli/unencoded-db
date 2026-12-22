@@ -1,6 +1,8 @@
 <script lang="ts">
   // Responsive gallery of sighting evidence pictures paired with a full-viewport lightbox viewer.
   // Wide scans span the full width of the panel so panoramic pages stay legible inline.
+  import type { Box } from '$lib/picture'
+  import { saveSightingMarks } from '$lib/save-marks'
   import type { StoredImage } from '$lib/server/entries'
   import { t } from '$lib/t'
   import MarkedPicture from './MarkedPicture.svelte'
@@ -9,17 +11,24 @@
   let {
     pictures,
     alt,
+    sighting,
     preparing,
     ondownload,
   }: {
     pictures: readonly StoredImage[]
     alt: (position: number) => string
+    sighting?: { id: number; rev: number }
     preparing?: (position: number) => boolean
     ondownload?: (picture: StoredImage, position: number) => void
   } = $props()
 
   let lightbox = $state<PictureLightbox>()
   const isWide = (picture: StoredImage) => picture.image_h > 0 && picture.image_w / picture.image_h >= 1.8
+
+  function saveAt(position: number, picture: StoredImage, boxes: readonly Box[]) {
+    if (!sighting) return Promise.resolve({ ok: false as const, error: 'missing' })
+    return saveSightingMarks(sighting.id, sighting.rev, position, picture, boxes)
+  }
 </script>
 
 {#if pictures.length}
@@ -39,7 +48,7 @@
       </figure>
     {/each}
   </div>
-  <PictureLightbox bind:this={lightbox} {pictures} {alt} {preparing} {ondownload} />
+  <PictureLightbox bind:this={lightbox} {pictures} {alt} {preparing} {ondownload} onsave={sighting ? saveAt : undefined} />
 {/if}
 
 <style>

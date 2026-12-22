@@ -199,7 +199,7 @@
           <span class="small muted">{recordCode(tile.id)}</span>
         </a>
         <div class="stack body">
-          <EvidencePictures pictures={sighting.media} alt={position => pictureAlt([tile.ids, recordCode(tile.id), sighting.via ? null : source.title, sighting.place], position, sighting.media.length)} />
+          <EvidencePictures pictures={sighting.media} sighting={{ id: sighting.id, rev: sighting.rev }} alt={position => pictureAlt([tile.ids, recordCode(tile.id), sighting.via ? null : source.title, sighting.place], position, sighting.media.length)} />
           {#if sighting.via}<span class="badge via">{t('source.foundVia')}</span>{/if}
           {#if sighting.vias.length}<ViaChain vias={sighting.vias} dates={data.dates} label={!sighting.via} pictures />{/if}
           {#if sighting.place}<h3>{sighting.place}</h3>{/if}
