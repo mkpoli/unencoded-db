@@ -1096,7 +1096,7 @@
   "entry.idsStructure": "構形",
   "nav.input": "形碼入力",
   "input.title": "形碼入力",
-  "input.intro": "IDSから推定した倉頡五代・五筆86・四角號碼・葦手・五筆画で記録を検索します。",
+  "input.intro": "IDSから推定した倉頡五代・五筆86・四角號碼・葦手・五筆画・鄭碼・行列30・大易四碼で記録を検索します。",
   "input.scheme": "入力方式",
   "input.method.cj5": "倉頡五代",
   "input.method.wb86": "五筆86",
@@ -1121,5 +1121,11 @@
   "input.guide.wb86": "IDS部品の五筆86字根を展開し構造・末画から識別碼を補います。一覧検索はwb:接頭辞。",
   "input.guide.4c": "IDS構造子ごとに部品の四角號碼を合成します。一覧検索は4c:接頭辞。",
   "input.guide.ashide": "IDS部品順に葦手のカタカナ符号を連結します（ひらがな入力可）。一覧検索はashide:接頭辞。",
-  "input.guide.stroke": "IDSと囲み筆順に従って1–5（h/s/p/n/z）画列を連結します。一覧検索はstroke:接頭辞。"
+  "input.guide.stroke": "IDSと囲み筆順に従って1–5（h/s/p/n/z）画列を連結します。一覧検索はstroke:接頭辞。",
+  "input.method.zm": "鄭碼",
+  "input.method.array30": "行列30",
+  "input.method.dayi4": "大易四碼",
+  "input.guide.zm": "鄭碼の字根と4字取碼規則をIDS木に適用します。一覧検索はzm:接頭辞。",
+  "input.guide.array30": "行列30の字根をIDSから展開し首二三尾を取ります。一覧検索はarray30:接頭辞。",
+  "input.guide.dayi4": "大易四碼の字根をIDSから展開し首二三尾を取ります。一覧検索はdayi4:接頭辞。"
 }

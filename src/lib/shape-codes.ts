@@ -1,7 +1,7 @@
 // Shared metadata, normalization, and query parsing for shape-code input methods.
-// Derivation tables live in `$lib/server/shape-codes` so they never bloat client bundles.
+// Import this module alone when only metadata and input normalization are needed.
 
-export const SHAPE_METHODS = ['cj5', 'wb86', '4c', 'ashide', 'stroke'] as const
+export const SHAPE_METHODS = ['cj5', 'wb86', '4c', 'ashide', 'stroke', 'zm', 'array30', 'dayi4'] as const
 export type ShapeMethod = (typeof SHAPE_METHODS)[number]
 
 export type DerivedShapeCode = { method: ShapeMethod; code: string }
@@ -15,6 +15,9 @@ export type ShapeMethodInfo = {
 }
 
 export const SHAPE_METHOD_INFO: Record<ShapeMethod, ShapeMethodInfo> = {
+  zm: { id: 'zm', prefixes: ['zm', 'zhengma', '鄭碼', '郑码'], keys: 'a–z', maxLen: 4, usesDigits: false },
+  array30: { id: 'array30', prefixes: ['ar', 'array', 'array30', '行列', '行列三〇'], keys: 'a–z ; , . /', maxLen: 4, usesDigits: false },
+  dayi4: { id: 'dayi4', prefixes: ['dy', 'dayi', 'dayi4', '大易', '大易四碼'], keys: 'a–z 0–9 ; , . /', maxLen: 4, usesDigits: false },
   cj5: { id: 'cj5', prefixes: ['cj', 'cj5', 'cangjie', 'cangjie5', '倉頡', '仓颉'], keys: 'a–z', maxLen: 5, usesDigits: false },
   wb86: { id: 'wb86', prefixes: ['wb', 'wb86', 'wubi', 'wubi86', '五筆', '五笔'], keys: 'a–y', maxLen: 4, usesDigits: false },
   '4c': { id: '4c', prefixes: ['4c', '4corner', 'fc', '四角', '四角號碼', '四角号码'], keys: '0–9', maxLen: 4, usesDigits: true },
@@ -50,6 +53,18 @@ export function normalizeShapeInput(method: ShapeMethod, raw: string): string {
     case 'wb86': {
       const lower = trimmed.toLowerCase()
       return /^[a-y]{1,4}$/.test(lower) ? lower : ''
+    }
+    case 'zm': {
+      const lower = trimmed.toLowerCase()
+      return /^[a-z]{1,4}$/.test(lower) ? lower : ''
+    }
+    case 'array30': {
+      const lower = trimmed.toLowerCase()
+      return /^[a-z;,./]{1,4}$/.test(lower) ? lower : ''
+    }
+    case 'dayi4': {
+      const lower = trimmed.toLowerCase()
+      return /^[a-z0-9;,./]{1,4}$/.test(lower) ? lower : ''
     }
     case '4c':
       return /^[0-9]{1,4}$/.test(trimmed) ? trimmed : ''

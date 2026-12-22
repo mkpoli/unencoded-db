@@ -1096,7 +1096,7 @@
   "entry.idsStructure": "Structure",
   "nav.input": "Shape Input",
   "input.title": "Shape-code input",
-  "input.intro": "Find records by Cangjie 5, Wubi 86, Four-Corner, Ashide, or Five-Stroke codes derived from IDS descriptions.",
+  "input.intro": "Find records by Cangjie 5, Wubi 86, Four-Corner, Ashide, Five-Stroke, Zhengma, Array 30, or Dayi 4 codes derived from IDS descriptions.",
   "input.scheme": "Input scheme",
   "input.method.cj5": "Cangjie 5",
   "input.method.wb86": "Wubi 86",
@@ -1121,5 +1121,11 @@
   "input.guide.wb86": "Flattened Wubi 86 component roots with structure and final-stroke identification key; prefix wb: in search.",
   "input.guide.4c": "Four-corner digits composed across IDS layout operators with positional L/R/T/B tables; prefix 4c: in search.",
   "input.guide.ashide": "Katakana visual-shape sequence composed from IDS components (accepts Hiragana); prefix ashide: in search.",
-  "input.guide.stroke": "Concatenated 1–5 (h/s/p/n/z) stroke sequences following IDS and enclosure order; prefix stroke: in search."
+  "input.guide.stroke": "Concatenated 1–5 (h/s/p/n/z) stroke sequences following IDS and enclosure order; prefix stroke: in search.",
+  "input.method.zm": "Zhengma",
+  "input.method.array30": "Array 30",
+  "input.method.dayi4": "Dayi 4",
+  "input.guide.zm": "Zhengma component roots combined within the 4-letter root budget; prefix zm: in search.",
+  "input.guide.array30": "Array 30 first, second, third, and final component root keys; prefix array30: in search.",
+  "input.guide.dayi4": "Dayi 4 first, second, third, and final component keys; prefix dayi4: in search."
 }
