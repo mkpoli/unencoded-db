@@ -1087,5 +1087,22 @@
   "batch.partialSaved": "{n}개 항목을 저장했습니다:",
   "batch.partialFailed": "저장하지 못한 아래 행만 다시 시도할 수 있도록 폼에 남겨 두었습니다:",
   "entry.idsPlain": "기본",
-  "entry.idsStructure": "구형"
+  "entry.idsStructure": "구형",
+  "nav.input": "형마 입력",
+  "input.title": "형마 입력",
+  "input.intro": "IDS에서 추론한 창힐5대·오필86·사각호마·아시데·오필획 코드로 기록을 찾습니다.",
+  "input.scheme": "입력 방식",
+  "input.method.cj5": "창힐5대",
+  "input.method.wb86": "오필86",
+  "input.method.4c": "사각호마",
+  "input.method.ashide": "아시데",
+  "input.method.stroke": "오필획",
+  "input.bufferLabel": "선택한 기록 번호",
+  "input.bufferPlaceholder": "선택한 R+XXXX 번호가 여기에 표시됩니다…",
+  "input.codeLabel": "형마 코드",
+  "input.codePlaceholder": "코드 입력 ({keys})…",
+  "input.invalidKeys": "사용 가능한 키: {keys}",
+  "input.noMatches": "일치하는 기록이 없습니다.",
+  "input.derivedCodes": "추론 형마",
+  "input.derivedHint": "IDS 구조에서 추론"
 }

@@ -68,6 +68,7 @@
   const claims = $derived(data.claims)
   const derivedCount = $derived(data.sightings.filter(s => s.cites.some(c => c.status === 'witness')).length)
   const stemma = $derived(buildEntryStemma(entry.id, data.sightings, data.dates))
+  const derivedShapeCodes = $derived(data.derivedShapeCodes ?? [])
   let activeSighting = $state<number | null>(null)
   $effect(() => {
     if (!stemma || typeof IntersectionObserver === 'undefined') { activeSighting = null; return }
@@ -454,6 +455,23 @@
       {#if documents.length}<div><dt>{t('field.documents')}<EditLink field="identity" name={t('field.documents')} /></dt><dd><ul class="docs">{#each documents as doc (`${doc.doc}|${doc.page ?? ''}|${doc.url ?? ''}`)}{@const link = documentUrl(doc.doc, doc.url)}<li>{#if link}<a class="mono text-link" href={link} target="_blank" rel="noopener noreferrer">{doc.doc} ↗</a>{:else}<span class="mono">{doc.doc}</span>{/if}{#if doc.page}{' '}<span class="muted">{formatDocumentPage(doc.page)}</span>{/if}</li>{/each}</ul></dd></div>{/if}
       {#if data.filed.length}<div><dt>{t('field.radical')}<EditLink field="identity" name={t('field.radicalStrokes')} /></dt><dd class="radicals">{#each data.filed as radical, index (radical.path)}{#if index}<span class="muted" aria-hidden="true">›</span>{/if}<a class="character text-link" href={browseHref(href(), { radical: radical.path })}>{radical.radical}</a>{/each}</dd></div>{:else if entry.radical}<div><dt>{t('field.radical')}<EditLink field="identity" name={t('field.radicalStrokes')} /></dt><dd>{entry.radical}</dd></div>{:else}<div><dt>{t('field.radical')}</dt><dd><EditLink field="identity" name={t('entry.addRadical')} add /></dd></div>{/if}
       {#if entry.strokes != null}<div><dt>{t('field.strokes')}</dt><dd>{entry.strokes}</dd></div>{/if}
+      {#if derivedShapeCodes.length}
+        <div>
+          <dt title={t('input.derivedHint')}>{t('input.derivedCodes')}</dt>
+          <dd class="shape-codes">
+            {#each derivedShapeCodes as item (`${item.method}:${item.code}`)}
+              <a
+                class="shape-pill"
+                href={href(`/input?method=${item.method}&q=${encodeURIComponent(item.code)}`)}
+                title={t('input.derivedHint')}
+              >
+                <span class="shape-method">{t(`input.method.${item.method}`)}</span>
+                <span class="mono">{item.code}</span>
+              </a>
+            {/each}
+          </dd>
+        </div>
+      {/if}
     </dl>
   </section>
   <section class="panel stack">
@@ -712,4 +730,8 @@
   .stemma-strip { display:flex; flex-direction:column; gap:10px; padding:14px 16px }
   .stemma-head { justify-content:space-between; align-items:baseline }
   .stemma-meta, .stemma-actions { gap:10px }
+  .shape-codes { display:flex; flex-wrap:wrap; gap:6px; margin-top:4px }
+  .shape-pill { display:inline-flex; align-items:baseline; gap:6px; padding:2px 8px; border:1px solid var(--line); border-radius:999px; font-size:12.5px; color:var(--ink); text-decoration:none }
+  .shape-pill:hover { border-color:var(--accent); color:var(--accent) }
+  .shape-method { color:var(--muted); font-size:11.5px }
 </style>

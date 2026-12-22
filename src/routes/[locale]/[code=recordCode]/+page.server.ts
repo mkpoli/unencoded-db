@@ -7,7 +7,9 @@ import { isDescription } from 'ids-input'
 import { cleanIds, encodedCharacter } from '$lib/ids'
 import { earliestSighting, editEntry, evidenceOrder, getEntry, putBackEntry, radicalCounts, readEntryFields } from '$lib/server/entries'
 import { readNewTag } from '$lib/tags'
-import { encodingsOf, newClaim } from '$lib/claims'
+import { encodingsOf, newClaim, valuesOf } from '$lib/claims'
+import { deriveShapeCodesForIds } from '$lib/server/shape-codes'
+import type { DerivedShapeCode } from '$lib/shape-codes'
 import { filedUnder, radicalPath } from '$lib/radicals'
 import { env, guardWrite, ipHash } from '$lib/server/guard'
 import { notifyIndexNow } from '$lib/server/indexnow'
@@ -46,6 +48,7 @@ export const load: PageServerLoad = async (event) => {
       filed: [],
       tags: [],
       groups: [],
+      derivedShapeCodes: [] as DerivedShapeCode[],
       earliest: null,
     }
   }
@@ -79,7 +82,8 @@ export const load: PageServerLoad = async (event) => {
       origin: event.url.origin,
     }),
   ])
-  return { removed: false, removal: null, dates, archives, idsAdd, related, about, comments, irgSources, entry: found.entry, claims: found.claims, sightings, filed, ...(await taxonomy(env(event).DB)), earliest: earliest && { year: earliest.text, kind: earliest.kind, sighting: earliest.sighting.id } }
+  const derivedShapeCodes = deriveShapeCodesForIds(valuesOf(found.claims, 'ids'))
+  return { removed: false, removal: null, dates, archives, idsAdd, related, about, comments, irgSources, derivedShapeCodes, entry: found.entry, claims: found.claims, sightings, filed, ...(await taxonomy(env(event).DB)), earliest: earliest && { year: earliest.text, kind: earliest.kind, sighting: earliest.sighting.id } }
 }
 
 async function commentVisibility(event: RequestEvent, hidden: boolean) {

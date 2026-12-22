@@ -1087,5 +1087,22 @@
   "batch.partialSaved": "已儲存{n}個條目：",
   "batch.partialFailed": "以下列未能儲存，已保留在表單中以便重試：",
   "entry.idsPlain": "基本",
-  "entry.idsStructure": "構形"
+  "entry.idsStructure": "構形",
+  "nav.input": "形碼輸入",
+  "input.title": "形碼輸入",
+  "input.intro": "依IDS推導倉頡五代、五筆86、四角號碼、葦手及五筆畫檢索記錄。",
+  "input.scheme": "輸入方案",
+  "input.method.cj5": "倉頡五代",
+  "input.method.wb86": "五筆86",
+  "input.method.4c": "四角號碼",
+  "input.method.ashide": "葦手",
+  "input.method.stroke": "五筆畫",
+  "input.bufferLabel": "已選記錄編號",
+  "input.bufferPlaceholder": "已選R+XXXX編號顯示於此…",
+  "input.codeLabel": "形碼",
+  "input.codePlaceholder": "輸入編碼（{keys}）…",
+  "input.invalidKeys": "可用鍵位：{keys}",
+  "input.noMatches": "無相符記錄。",
+  "input.derivedCodes": "推導形碼",
+  "input.derivedHint": "由IDS構字式推導"
 }
