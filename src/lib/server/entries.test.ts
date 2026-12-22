@@ -1935,7 +1935,7 @@ describe('typed tags and implications', () => {
 
     // The tiers read back in order: groups first, then the tags in none; a tag that implies one of its type stands under it, on its shelf.
     const form = arrangeTags(await listed(), (await state()).groups).find(section => section.type === 'form')!
-    expect(form.shelves.map(shelf => [shelf.group?.label ?? null, shelf.tags.length])).toEqual([['簡化字', 7], [null, form.shelves.at(-1)!.tags.length]])
+    expect(form.shelves.map(shelf => [shelf.group?.label ?? null, shelf.tags.length])).toEqual([['簡化字', 8], [null, form.shelves.at(-1)!.tags.length]])
     expect(arrangeTags(await listed(), (await state()).groups, { every: true }).find(section => section.type === 'form')!.shelves.map(shelf => shelf.group?.label ?? null)).toEqual(['俗字', '簡化字', null])
   })
 
