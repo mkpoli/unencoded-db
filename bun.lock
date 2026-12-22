@@ -15,6 +15,7 @@
         "han-compose": "github:mkpoli/han-compose#fe8076c94c2c630c3c1f1a0eb7772bf83638f346",
         "han-variants": "github:mkpoli/han-variants#226d08a230a5425f607addcd22d97c03e964eb7a",
         "ids-input": "github:mkpoli/ids-input#cf096455b70dfca7c926f9c31943d5b8b663f2e5",
+        "ids2xingma": "github:mkpoli/ids2xingma#fb4339a3f955eed0daf681e0ba960fb0044c2e0a",
         "jose": "^6.2.15",
         "opentype.js": "1.3.4",
         "svgpath": "^2.6.0",
@@ -389,6 +390,8 @@
 
     "ids-input": ["ids-input@github:mkpoli/ids-input#cf09645", { "dependencies": { "@cf-wasm/resvg": "^0.4.0", "@han-compose/composer": "github:mkpoli/han-compose#bed7be5850dbcd07f9fd49115f00da276f3f11c9" }, "peerDependencies": { "svelte": "^5.20.0" }, "optionalPeers": ["svelte"] }, "mkpoli-ids-input-cf09645", "sha512-kuJvB3Hlx2XE8WHPvLC1afJdCfo418xFx6T5jSAKVQ7jqPQ6ZVlzQNBSyi+RTBGd5QLHfYcZ/LM/XhJWn05N+w=="],
 
+    "ids2xingma": ["ids2xingma@github:mkpoli/ids2xingma#fb4339a", { "dependencies": { "ids-input": "github:mkpoli/ids-input#2db80c1cbf16c7f724dcab77f26ae07dc6e669a3" }, "bin": { "ids2xingma": "./src/cli.ts" } }, "mkpoli-ids2xingma-fb4339a", "sha512-6fqx1EakF3l9BIeke4sokqY9/Qj4lVI3FySjBIVOrmWNs/8mrmJaE0dYMkmH0ZB/95XMM8qNzN1T/HIVkJie2w=="],
+
     "internmap": ["internmap@2.0.3", "", {}, "sha512-5Hh7Y1wQbvY5ooGgPbDaL5iYLAPzMTUrjMulskHLH6wnv/A+1q5rgEaiuqEjB+oxGXIVZs1FF+R/KPN3ZSQYYg=="],
 
     "iobuffer": ["iobuffer@6.0.2", "", {}, "sha512-8mz68JGQGY0HMoh3l5HlV1WT1X0Ulb2HBxxU0mjBWa5cyAQPck36ykMjAKdZsco3ycil2TP0Ap7+PWsqgTHYng=="],
@@ -559,6 +562,8 @@
 
     "han-compose/d3-contour": ["d3-contour@4.0.2", "", { "dependencies": { "d3-array": "^3.2.0" } }, "sha512-4EzFTRIikzs47RGmdxbeUvLWtGedDUNkTcmzoeyg4sP/dvCexO47AaQL7VKy/gul85TOxw+IBgA8US2xwbToNA=="],
 
+    "ids2xingma/ids-input": ["ids-input@github:mkpoli/ids-input#2db80c1", { "dependencies": { "@cf-wasm/resvg": "^0.4.0", "@han-compose/composer": "github:mkpoli/han-compose#df807e932e61894495b556e8d1880bfde0138039" }, "peerDependencies": { "svelte": "^5.20.0" }, "optionalPeers": ["svelte"] }, "mkpoli-ids-input-2db80c1", "sha512-MuKnpPTH+3LY6hH+33Mk0GFDXBVEPKjkpC8zPCY5aZH7lAo8ZtOTKxa9xkHLZZE2WlQOlyhW2CZsDb+MKUwZ3w=="],
+
     "miniflare/@cloudflare/workers-types": ["@cloudflare/workers-types@5.20261210.1", "", {}, "sha512-Vd0mQBI15mjxeXNt8Md6pALkdVQmVoMzN96TEFQscaku8O//kbYFBQI9KDLMPFNZs2sEFutGhwWgYiS0sfgsGg=="],
 
     "svelte/devalue": ["devalue@6.0.4", "", {}, "sha512-8L3d5HaKt6/wnWKRtwmJu7qrLM6YiGb6mxktIFfgjQzQzIAR5vAZdHioZv/252Pp4SN/xu47oxe7RlwoZzWTTA=="],
@@ -568,5 +573,9 @@
     "youch/cookie": ["cookie@1.1.1", "", {}, "sha512-ei8Aos7ja0weRpFzJnEA9UHJ/7XQmqglbRwnf2ATjcB9Wq874VKH9kfjjirM6UhU2/E5fFYadylyhFldcqSidQ=="],
 
     "cloudflare/@types/node/undici-types": ["undici-types@5.26.5", "", {}, "sha512-JlCMO+ehdEIKqlFxk6IfVoAUVmgz7cU7zD/h9XZ0qzeosSHmUJVOzSQvvYSYWXkFXC+IfLKSIffhv0sVZup6pA=="],
+
+    "ids2xingma/ids-input/@han-compose/composer": ["han-compose@github:mkpoli/han-compose#df807e9", { "dependencies": { "clipper-lib": "6.4.2", "d3-contour": "4.0.2" }, "bin": { "han-compose-typst": "bin/han-compose-typst.js" } }, "mkpoli-han-compose-df807e9", "sha512-Vkec4g1ZNuzfklMuLNLK77GXWG5PUkqLB0FY6e/prXIGumNYorN+5rkTVhdI5+W/mXK56bT2KZFBCHbdXDwjUg=="],
+
+    "ids2xingma/ids-input/@han-compose/composer/d3-contour": ["d3-contour@4.0.2", "", { "dependencies": { "d3-array": "^3.2.0" } }, "sha512-4EzFTRIikzs47RGmdxbeUvLWtGedDUNkTcmzoeyg4sP/dvCexO47AaQL7VKy/gul85TOxw+IBgA8US2xwbToNA=="],
   }
 }

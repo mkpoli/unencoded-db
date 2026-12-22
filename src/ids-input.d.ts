@@ -5,6 +5,7 @@ declare module 'ids-input' {
   export function idsLevels(sequence: string): IdsLevels
   export function compatibilitySequences(text: string): string
   export type IdsPart = string | IdsNode | null
+  export type Part = IdsPart
   export type IdsNode = { op: string; parts: IdsPart[]; marks?: string; note?: string }
   export type IdsProblem = 'component' | 'missing' | 'extra' | 'character'
   export function isDescription(text: string | null | undefined): boolean
