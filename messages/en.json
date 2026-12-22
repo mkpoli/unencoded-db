@@ -1110,5 +1110,16 @@
   "input.invalidKeys": "Allowed keys: {keys}",
   "input.noMatches": "No matching records.",
   "input.derivedCodes": "Derived shape codes",
-  "input.derivedHint": "Extrapolated from IDS descriptions"
+  "input.derivedHint": "Extrapolated from IDS descriptions",
+  "field.shapeCodes": "Shape codes",
+  "field.shapeCodeAdd": "Add shape code",
+  "input.manualHint": "Manually recorded on this entry",
+  "input.shortLabel": "Shape",
+  "input.guideLink": "Shape-code reference",
+  "input.guideTitle": "Methods & derivation",
+  "input.guide.cj5": "Recursive Cangjie 5 head/body truncation from IDS with positional radical codes; prefix cj: in search.",
+  "input.guide.wb86": "Flattened Wubi 86 component roots with structure and final-stroke identification key; prefix wb: in search.",
+  "input.guide.4c": "Four-corner digits composed across IDS layout operators with positional L/R/T/B tables; prefix 4c: in search.",
+  "input.guide.ashide": "Katakana visual-shape sequence composed from IDS components (accepts Hiragana); prefix ashide: in search.",
+  "input.guide.stroke": "Concatenated 1–5 (h/s/p/n/z) stroke sequences following IDS and enclosure order; prefix stroke: in search."
 }

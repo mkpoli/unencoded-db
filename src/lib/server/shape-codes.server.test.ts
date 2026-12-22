@@ -119,4 +119,28 @@ describe('entry_shape_codes indexing and search', () => {
     await setHidden(db, { entry: id }, true, who, null)
     expect(await searchByShapeCode(db, 'cj5', 'ythu')).toEqual([])
   })
+
+  test('manual shape_code claims override IDS-derived codes per method', async () => {
+    const { db } = openTestDb()
+    const who = { actor: (await createPerson(db)).id, ip: null }
+
+    const id = await createEntry(
+      db,
+      fields({
+        claims: [
+          newClaim('ids', '⿰氵青'),
+          newClaim('shape_code', 'zzzz', { method: 'cj5' }),
+        ],
+        description: 'override test',
+      }),
+      seen(),
+      [],
+      who,
+    )
+
+    // Manual override replaces IDS-derived cj5 (`eqmb`), while wb86 stays IDS-derived (`igeg`)
+    expect(await searchByShapeCode(db, 'cj5', 'eqmb')).toEqual([])
+    expect((await searchByShapeCode(db, 'cj5', 'zzzz')).map(h => h.id)).toEqual([id])
+    expect((await searchByShapeCode(db, 'wb86', 'igeg')).map(h => h.id)).toEqual([id])
+  })
 })

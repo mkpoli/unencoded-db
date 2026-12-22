@@ -1110,5 +1110,16 @@
   "input.invalidKeys": "Phím hợp lệ: {keys}",
   "input.noMatches": "Không có mục ghi phù hợp.",
   "input.derivedCodes": "Hình mã suy diễn",
-  "input.derivedHint": "Suy diễn từ mô tả IDS"
+  "input.derivedHint": "Suy diễn từ mô tả IDS",
+  "field.shapeCodes": "Hình mã",
+  "field.shapeCodeAdd": "Thêm hình mã",
+  "input.manualHint": "Hình mã ghi đè thủ công",
+  "input.shortLabel": "Hình mã",
+  "input.guideLink": "Hướng dẫn hình mã",
+  "input.guideTitle": "Các kiểu gõ và quy tắc suy diễn",
+  "input.guide.cj5": "Áp dụng đệ quy quy tắc đầu/thân Thương Hiệt 5 từ IDS; tiền tố tìm kiếm cj:.",
+  "input.guide.wb86": "Trải gốc bộ kiện Ngũ Bút 86 và thêm mã nhận dạng nét cuối; tiền tố tìm kiếm wb:.",
+  "input.guide.4c": "Ghép 4 chữ số Tứ Giác theo toán tử bố cục IDS; tiền tố tìm kiếm 4c:.",
+  "input.guide.ashide": "Ghép chuỗi katakana Ashide theo thứ tự bộ kiện IDS; tiền tố tìm kiếm ashide:.",
+  "input.guide.stroke": "Nối chuỗi nét 1–5 (h/s/p/n/z) theo thứ tự IDS; tiền tố tìm kiếm stroke:."
 }

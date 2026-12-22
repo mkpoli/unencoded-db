@@ -14,14 +14,15 @@ import { cleanDoculect } from './doculects'
 import { isRelationKind } from './related'
 import { DOCUMENT_NUMBER_MAX, DOCUMENT_PAGE_MAX, normalizeDocumentNumber, validDocumentNumber, validDocumentUrl, type UnicodeDocument } from './unicode-docs'
 import { nameLabel } from './name-key'
+import { isShapeMethod, normalizeShapeInput, type DerivedShapeCode, type ShapeMethod } from './shape-codes'
 
-export const CLAIM_KINDS = ['ids', 'composition', 'reading', 'meaning', 'encoding', 'document', 'relation', 'ivd', 'collection', 'tag', 'creator'] as const
+export const CLAIM_KINDS = ['ids', 'composition', 'reading', 'meaning', 'encoding', 'shape_code', 'document', 'relation', 'ivd', 'collection', 'tag', 'creator'] as const
 export type ClaimKind = (typeof CLAIM_KINDS)[number]
 export type Claim = { key: string; kind: ClaimKind; value: string; data: Record<string, unknown> | null; sightings: number[]; under: string[] }
 
 /** The kinds of claim under which a claim of each kind may hold. A reading goes with a meaning; a related
  * character is related under a meaning, a reading or both. Every other kind states a fact of the whole record. */
-export const SCOPES: Record<ClaimKind, readonly ClaimKind[]> = { ids: [], composition: [], reading: ['meaning'], meaning: [], encoding: [], document: [], relation: ['meaning', 'reading'], ivd: [], collection: [], tag: [], creator: [] }
+export const SCOPES: Record<ClaimKind, readonly ClaimKind[]> = { ids: [], composition: [], reading: ['meaning'], meaning: [], encoding: [], shape_code: [], document: [], relation: ['meaning', 'reading'], ivd: [], collection: [], tag: [], creator: [] }
 /** How many sightings one claim names, and how many claims it holds under. */
 export const CLAIM_SIGHTINGS_MAX = 20
 export const CLAIM_SCOPES_MAX = 20
@@ -38,6 +39,7 @@ export const CLAIM_LIMITS: Record<ClaimKind, { max: number; length: number }> = 
   reading: { max: 20, length: 200 },
   meaning: { max: 20, length: 500 },
   encoding: { max: 20, length: 80 },
+  shape_code: { max: 20, length: 32 },
   document: { max: 20, length: DOCUMENT_NUMBER_MAX },
   relation: { max: 50, length: 80 },
   ivd: { max: 1, length: 80 },
@@ -93,6 +95,7 @@ export function validClaim(claim: unknown): claim is Claim {
     case 'ids': return splitIds(value).length === 1 && splitIds(value)[0] === value && (data === null || (Object.keys(data).length === 1 && validLayout(data.layout, value)))
     case 'composition': return Boolean(data && parseComposition(JSON.stringify({ ...data, ids: value })))
     case 'encoding': return Boolean(data && typeof data.charset === 'string' && data.charset.length > 0 && data.charset.length <= 40)
+    case 'shape_code': return Boolean(data && Object.keys(data).length === 1 && isShapeMethod(data.method as string) && normalizeShapeInput(data.method as ShapeMethod, value) === value)
     case 'document': {
       if (!validDocumentNumber(value)) return false
       if (data === null) return true
@@ -316,6 +319,9 @@ export function compositionOf(claims: readonly Claim[]): Composition | null {
 
 export type { Encoding, UnicodeDocument }
 export const encodingsOf = (claims: readonly Claim[]): Encoding[] => claimsOf(claims, 'encoding').map(claim => ({ charset: String(claim.data?.charset), code: claim.value }))
+export const shapeCodeClaimsOf = (claims: readonly Claim[]): DerivedShapeCode[] => claimsOf(claims, 'shape_code')
+  .filter(claim => isShapeMethod(claim.data?.method as string))
+  .map(claim => ({ method: claim.data!.method as ShapeMethod, code: claim.value }))
 export const documentsOf = (claims: readonly Claim[]): UnicodeDocument[] => claimsOf(claims, 'document').map(claim => ({
   doc: claim.value,
   page: typeof claim.data?.page === 'string' ? claim.data.page : null,
@@ -497,6 +503,31 @@ export function readClaims(form: FormData, tags: readonly Pick<Tag, 'name' | 'la
     }
     if (bad || out.length > CLAIM_LIMITS.encoding.max) { fail('encodings'); next.set('encoding', typed(form, ['encoding_charset', 'encoding_code']).map(([charset, code]) => one('encoding', code, { charset }))) }
     else next.set('encoding', out)
+  }
+
+  if (form.has('shape_codes_present') || form.has('shape_code_value')) {
+    const found = rows(form, ['shape_code_method', 'shape_code_value'], CLAIM_LIMITS.shape_code.max * 2)
+    const seen = new Set<string>()
+    const out: Claim[] = []
+    let bad = !found
+    for (const [method, raw] of found ?? []) {
+      if (!raw) continue
+      if (!isShapeMethod(method)) { bad = true; continue }
+      const value = normalizeShapeInput(method, raw)
+      if (!value || value.length > CLAIM_LIMITS.shape_code.length) { bad = true; continue }
+      const key = `${method}\t${value}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      out.push(made('shape_code', value, { method }))
+    }
+    if (bad || out.length > CLAIM_LIMITS.shape_code.max) {
+      fail('encodings')
+      next.set('shape_code', typed(form, ['shape_code_method', 'shape_code_value'])
+        .filter(([, value]) => value.trim())
+        .map(([method, value]) => one('shape_code', value.trim(), { method: method.trim() })))
+    } else {
+      next.set('shape_code', out)
+    }
   }
 
   if (form.has('documents_present') || form.has('document_number')) {

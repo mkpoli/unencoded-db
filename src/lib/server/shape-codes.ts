@@ -354,3 +354,26 @@ export function deriveShapeCodesForIds(idsList: readonly string[]): DerivedShape
   }
   return out
 }
+
+export type ResolvedShapeCode = DerivedShapeCode & { manual: boolean }
+
+/** Merge manual `shape_code` overrides with IDS-derived codes: manual entries replace derived ones per method. */
+export function resolveShapeCodes(idsList: readonly string[], overrides: readonly DerivedShapeCode[] = []): ResolvedShapeCode[] {
+  const overriddenMethods = new Set(overrides.map(item => item.method))
+  const seen = new Set<string>()
+  const out: ResolvedShapeCode[] = []
+  for (const item of overrides) {
+    const key = `${item.method}\t${item.code}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push({ ...item, manual: true })
+  }
+  for (const item of deriveShapeCodesForIds(idsList)) {
+    if (overriddenMethods.has(item.method)) continue
+    const key = `${item.method}\t${item.code}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push({ ...item, manual: false })
+  }
+  return out
+}

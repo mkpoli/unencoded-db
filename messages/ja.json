@@ -1110,5 +1110,16 @@
   "input.invalidKeys": "入力可能キー：{keys}",
   "input.noMatches": "一致する記録がありません。",
   "input.derivedCodes": "推定形碼",
-  "input.derivedHint": "IDS記述から推定"
+  "input.derivedHint": "IDS記述から推定",
+  "field.shapeCodes": "形碼",
+  "field.shapeCodeAdd": "形碼を追加",
+  "input.manualHint": "手動で上書きされた形碼",
+  "input.shortLabel": "形碼",
+  "input.guideLink": "形碼ガイド",
+  "input.guideTitle": "入力方式と推定ルール",
+  "input.guide.cj5": "IDS木に倉頡五代の字首・字身規則を再帰適用します。一覧検索はcj:接頭辞。",
+  "input.guide.wb86": "IDS部品の五筆86字根を展開し構造・末画から識別碼を補います。一覧検索はwb:接頭辞。",
+  "input.guide.4c": "IDS構造子ごとに部品の四角號碼を合成します。一覧検索は4c:接頭辞。",
+  "input.guide.ashide": "IDS部品順に葦手のカタカナ符号を連結します（ひらがな入力可）。一覧検索はashide:接頭辞。",
+  "input.guide.stroke": "IDSと囲み筆順に従って1–5（h/s/p/n/z）画列を連結します。一覧検索はstroke:接頭辞。"
 }

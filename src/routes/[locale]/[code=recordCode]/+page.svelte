@@ -457,13 +457,14 @@
       {#if entry.strokes != null}<div><dt>{t('field.strokes')}</dt><dd>{entry.strokes}</dd></div>{/if}
       {#if derivedShapeCodes.length}
         <div>
-          <dt title={t('input.derivedHint')}>{t('input.derivedCodes')}</dt>
+          <dt title={t('input.derivedHint')}>{t('field.shapeCodes')}<EditLink field="identity" name={t('field.shapeCodes')} /></dt>
           <dd class="shape-codes">
             {#each derivedShapeCodes as item (`${item.method}:${item.code}`)}
               <a
                 class="shape-pill"
+                class:derived={!item.manual}
                 href={href(`/input?method=${item.method}&q=${encodeURIComponent(item.code)}`)}
-                title={t('input.derivedHint')}
+                title={item.manual ? t('input.manualHint') : t('input.derivedHint')}
               >
                 <span class="shape-method">{t(`input.method.${item.method}`)}</span>
                 <span class="mono">{item.code}</span>
@@ -471,6 +472,8 @@
             {/each}
           </dd>
         </div>
+      {:else}
+        <div><dt>{t('field.shapeCodes')}</dt><dd><EditLink field="identity" name={t('field.shapeCodes')} add /></dd></div>
       {/if}
     </dl>
   </section>
@@ -731,7 +734,8 @@
   .stemma-head { justify-content:space-between; align-items:baseline }
   .stemma-meta, .stemma-actions { gap:10px }
   .shape-codes { display:flex; flex-wrap:wrap; gap:6px; margin-top:4px }
-  .shape-pill { display:inline-flex; align-items:baseline; gap:6px; padding:2px 8px; border:1px solid var(--line); border-radius:999px; font-size:12.5px; color:var(--ink); text-decoration:none }
+  .shape-pill { display:inline-flex; align-items:baseline; gap:6px; padding:2px 8px; border:1px solid var(--line-strong); border-radius:999px; font-size:12.5px; color:var(--ink); text-decoration:none }
+  .shape-pill.derived { border-style:dashed; border-color:var(--line) }
   .shape-pill:hover { border-color:var(--accent); color:var(--accent) }
   .shape-method { color:var(--muted); font-size:11.5px }
 </style>

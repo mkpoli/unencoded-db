@@ -127,7 +127,6 @@
     </button>
     <div class="site-links" id="site-links" bind:this={navLinks} popover={navMode === 'full' ? undefined : 'auto'} onbeforetoggle={event => { if (event.newState === 'open') positionNavigation() }}>
       {#if navMode !== 'priority'}{@render primaryLinks()}{/if}
-      <a class:active={section === 'input'} aria-current={section === 'input' ? 'page' : undefined} href={href('/input')}>{t('nav.input')}</a>
       <a class:active={section === 'parts'} aria-current={section === 'parts' ? 'page' : undefined} href={href('/radicals')}>{t('nav.parts')}</a>
       <a class:active={section === 'tags'} aria-current={section === 'tags' ? 'page' : undefined} href={href('/tags')}>{t('nav.tags')}</a>
       <a class:active={section === 'chronology'} aria-current={section === 'chronology' ? 'page' : undefined} href={href('/chronology')}>{t('nav.chronology')}</a>
@@ -159,6 +158,7 @@
           <a href={href('/u')} class:on={section === 'people'} aria-current={path === '/u' ? 'page' : undefined} onclick={() => { if (menu) menu.open = false }}>{t('people.title')}</a>
           <a href={href('/duplicates')} class:on={section === 'duplicates'} aria-current={section === 'duplicates' ? 'page' : undefined} onclick={() => { if (menu) menu.open = false }}>{t('duplicates.title')}</a>
           <a href={href('/blocks')} class:on={section === 'blocks'} aria-current={section === 'blocks' ? 'page' : undefined} onclick={() => { if (menu) menu.open = false }}>{t('unicodeBlock.title')}</a>
+          <a href={href('/input')} class:on={section === 'input'} aria-current={section === 'input' ? 'page' : undefined} onclick={() => { if (menu) menu.open = false }}>{t('nav.input')}</a>
           <a href={href('/data')} class:on={section === 'data'} aria-current={section === 'data' ? 'page' : undefined} onclick={() => { if (menu) menu.open = false }}>{t('data.title')}</a>
           <a href={href('/mcp')} class:on={section === 'mcp'} aria-current={section === 'mcp' ? 'page' : undefined} onclick={() => { if (menu) menu.open = false }}>{t('mcp.title')}</a>
           <button type="button" data-feedback-open data-feedback-label onclick={() => { if (menu) menu.open = false }}>Feedback</button>

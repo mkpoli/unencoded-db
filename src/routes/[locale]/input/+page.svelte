@@ -307,6 +307,23 @@
       </div>
     </section>
   {/if}
+
+  <section class="panel stack guide">
+    <h2>{t('input.guideTitle')}</h2>
+    <dl class="method-guide">
+      {#each SHAPE_METHODS as id (id)}
+        {@const meta = SHAPE_METHOD_INFO[id]}
+        <div class="guide-row">
+          <dt>
+            <span>{t(`input.method.${id}`)}</span>
+            <span class="mono muted">{meta.prefixes[0]}:</span>
+            <span class="muted">({meta.keys})</span>
+          </dt>
+          <dd>{t(`input.guide.${id}`)}</dd>
+        </div>
+      {/each}
+    </dl>
+  </section>
 </div>
 
 <style>
@@ -347,4 +364,10 @@
   .card-meta .code { font-size: 12px; color: var(--accent) }
   .card-meta .ids { font-size: 12px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
   .pick-btn { position: absolute; top: 6px; right: 6px; min-inline-size: 26px; min-block-size: 26px; padding: 0 6px }
+  .guide { gap: 10px; padding: 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface) }
+  .guide h2 { margin: 0; font-size: 16px }
+  .method-guide { display: grid; gap: 10px; margin: 0 }
+  .guide-row { display: grid; gap: 3px }
+  .guide-row dt { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; font-weight: 600; font-size: 13.5px }
+  .guide-row dd { margin: 0; font-size: 13px; color: var(--muted) }
 </style>
