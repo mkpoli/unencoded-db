@@ -1126,16 +1126,16 @@ test('0092 backfills missing localizations and aliases on existing production-li
 
   raw.exec(migration('0092_requested_compendium_tags.sql'))
 
-  // Existing curated localizations are preserved; rev bumps only when aliases or localizations were added.
+  // Existing curated localizations are preserved while missing locales are filled; rev bumps when updated.
   const internet = raw.query("SELECT names, notes, rev FROM tags WHERE name = '网络生造字'").get() as { names: string; notes: string; rev: number }
-  expect(JSON.parse(internet.names)).toEqual({ en: 'Internet coinages' })
-  expect(JSON.parse(internet.notes)).toEqual({ en: 'Existing note.' })
-  expect(internet.rev).toBe(732)
+  expect(JSON.parse(internet.names)).toMatchObject({ en: 'Internet coinages', ja: 'ネット創作漢字', ko: '인터넷 창작 한자', vi: 'Chữ tự tạo trên mạng', 'zh-Hans': '网络生造字', 'zh-Hant': '網絡生造字' })
+  expect(JSON.parse(internet.notes)).toMatchObject({ en: 'Existing note.', ja: 'インターネット上で造られ、または流布した新造字。' })
+  expect(internet.rev).toBe(733)
 
   const omission = raw.query("SELECT names, notes, rev FROM tags WHERE name = '部件省略'").get() as { names: string; notes: string; rev: number }
-  expect(JSON.parse(omission.names)).toEqual({ en: 'Component omission' })
-  expect(JSON.parse(omission.notes)).toEqual({ en: 'Existing omission note.' })
-  expect(omission.rev).toBe(951)
+  expect(JSON.parse(omission.names)).toMatchObject({ en: 'Component omission', ja: '部件省略', ko: '부품 생략', vi: 'Tỉnh lược bộ phận' })
+  expect(JSON.parse(omission.notes)).toMatchObject({ en: 'Existing omission note.', ja: '元の字の構成要素を一部省略して作られた略字。' })
+  expect(omission.rev).toBe(952)
 
   for (const [name, expectedRev] of [['律呂', 801], ['工尺', 802], ['五音', 803], ['公司名', 1001]] as const) {
     const row = raw.query('SELECT names, notes, rev FROM tags WHERE name = ?').get(name) as { names: string; notes: string; rev: number }
@@ -1144,13 +1144,21 @@ test('0092 backfills missing localizations and aliases on existing production-li
     expect(row.rev).toBe(expectedRev)
   }
 
+  // Migration-seeded tags (e.g. music, abbreviation, names) also receive full six-locale names and notes.
+  for (const name of ['music', 'abbreviation', 'names', 'places', 'kokuji', 'dialect']) {
+    const row = raw.query('SELECT names, notes FROM tags WHERE name = ?').get(name) as { names: string; notes: string }
+    expect(Object.keys(JSON.parse(row.names)).sort()).toEqual(['en', 'ja', 'ko', 'vi', 'zh-Hans', 'zh-Hant'])
+    expect(Object.keys(JSON.parse(row.notes)).sort()).toEqual(['en', 'ja', 'ko', 'vi', 'zh-Hans', 'zh-Hant'])
+  }
+
   const taboo = raw.query("SELECT type, group_id, rev FROM tags WHERE name = '缺筆避諱字'").get() as { type: string; group_id: number; rev: number }
   expect(taboo).toEqual({ type: 'form', group_id: 4, rev: 0 })
 
   // Re-running is a no-op (no duplicate aliases, no additional rev bumps).
   raw.exec(migration('0092_requested_compendium_tags.sql'))
-  expect((raw.query("SELECT rev FROM tags WHERE name = '网络生造字'").get() as { rev: number }).rev).toBe(732)
+  expect((raw.query("SELECT rev FROM tags WHERE name = '网络生造字'").get() as { rev: number }).rev).toBe(733)
   expect((raw.query("SELECT rev FROM tags WHERE name = '公司名'").get() as { rev: number }).rev).toBe(1001)
+  expect((raw.query("SELECT rev FROM tags WHERE name = '缺筆避諱字'").get() as { rev: number }).rev).toBe(0)
   expect(raw.query('PRAGMA foreign_key_check').all()).toEqual([])
   raw.close()
 })
