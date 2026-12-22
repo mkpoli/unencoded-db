@@ -574,7 +574,7 @@
       {@const copies = (sighting.source_id && data.archives.get(sighting.source_id)) || []}
       {@const otherWitnesses = new Map([...witnessBySource].filter(([, sid]) => sid !== sighting.id))}
       <article class="panel stack" id="sighting-{sighting.id}">
-        <EvidencePictures pictures={sighting.media} alt={position => pictureAlt([subject, recordCode(entry.id), sighting.title, sighting.place], position, sighting.media.length)} preparing={position => Boolean(preparing[`${sighting.id}:${position}`])} ondownload={(picture, position) => download(sighting, picture, position)} />
+        <EvidencePictures pictures={sighting.media} sighting={{ id: sighting.id, rev: sighting.rev }} alt={position => pictureAlt([subject, recordCode(entry.id), sighting.title, sighting.place], position, sighting.media.length)} preparing={position => Boolean(preparing[`${sighting.id}:${position}`])} ondownload={(picture, position) => download(sighting, picture, position)} />
         {#if sighting.place}<h3>{sighting.place}</h3>{/if}
         {#if types.length || sighting.closeness || data.earliest?.sighting === sighting.id}<div class="row badges">{#if data.earliest?.sighting === sighting.id}<span class="badge earliest">{t('entry.earliest')}</span>{/if}{#if sighting.closeness}<span class="badge closeness" title={t(`closeness.${sighting.closeness}.hint`)}>{t(`closeness.${sighting.closeness}`)}</span>{/if}{#each types as type}<span class="badge">{t(`evidence.type.${type}`)}</span>{/each}</div>{/if}
         {#if web || copies.length}
