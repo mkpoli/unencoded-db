@@ -43,14 +43,14 @@ export async function saveSightingMarks(
     return { ok: false, error: 'network' }
   }
 
-  let data: { ok?: boolean; rev?: number; picture?: StoredImage; error?: string } | null = null
+  let data: { ok?: boolean; rev?: number; picture?: StoredImage; error?: string; message?: string } | null = null
   try {
     data = await res.json()
   } catch { /* non-JSON error */ }
 
   if (!res.ok || !data?.ok || !data.picture || typeof data.rev !== 'number') {
-    const fallback = res.status === 409 ? 'conflict' : res.status === 429 ? 'slow' : res.status === 503 ? 'paused' : 'image'
-    return { ok: false, error: data?.error ?? fallback }
+    const fallback = res.status === 409 ? 'conflict' : res.status === 429 ? 'slow' : res.status === 503 ? 'paused' : res.status === 403 && data?.message === 'banned' ? 'banned' : 'image'
+    return { ok: false, error: data?.error ?? (data?.message && ['banned', 'paused', 'slow'].includes(data.message) ? data.message : fallback) }
   }
 
   await invalidateAll()

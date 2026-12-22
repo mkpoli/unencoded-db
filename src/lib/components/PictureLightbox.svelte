@@ -3,7 +3,7 @@
   // outside the image so the whole viewport stays unobstructed for wide scans and tall strips.
   // When `onsave` is provided, users can toggle inline crop-box editing directly in the lightbox.
   import { tick } from 'svelte'
-  import { BOX_MIN, draftBox, duplicateBox, moveBox, nudgeBox, resizeBox, type EditHandle, type ResizeHandle } from '$lib/crop-edit'
+  import { BOX_MIN, clampBox, draftBox, duplicateBox, moveBox, nudgeBox, resizeBox, type EditHandle, type ResizeHandle } from '$lib/crop-edit'
   import { BOXES_MAX } from '$lib/limits'
   import { boxesOf, type Box } from '$lib/picture'
   import type { SaveMarksResult } from '$lib/save-marks'
@@ -192,6 +192,7 @@
 
   function undo() {
     if (saving || !undoStack.length) return
+    cancelActive()
     const previous = undoStack[undoStack.length - 1]
     undoStack = undoStack.slice(0, -1)
     draftBoxes = previous
@@ -288,6 +289,7 @@
 
   function removeBox(index: number) {
     if (saving) return
+    cancelActive()
     const next = draftBoxes.filter((_, at) => at !== index)
     if (selected === index) selected = next.length ? Math.min(index, next.length - 1) : null
     else if (selected !== null && selected > index) selected = selected - 1
@@ -296,6 +298,7 @@
 
   function duplicateSelected(index: number) {
     if (saving || !current || draftBoxes.length >= BOXES_MAX || !draftBoxes[index]) return
+    cancelActive()
     const copy = duplicateBox(draftBoxes[index], current.image_w, current.image_h)
     const next = [...draftBoxes, copy]
     selected = next.length - 1
@@ -304,8 +307,24 @@
 
   function clearBoxes() {
     if (saving) return
+    cancelActive()
     selected = null
     commit([])
+  }
+
+  function addStarterBox() {
+    if (saving || !current || draftBoxes.length >= BOXES_MAX) return
+    cancelActive()
+    const side = Math.max(BOX_MIN, Math.round(Math.min(current.image_w, current.image_h) * 0.25))
+    const box = clampBox(
+      [Math.round((current.image_w - side) / 2), Math.round((current.image_h - side) / 2), side, side],
+      current.image_w,
+      current.image_h,
+    )
+    const next = [...draftBoxes, box]
+    selected = next.length - 1
+    commit(next)
+    tick().then(() => dialog?.querySelector<HTMLElement>(`[data-box-index="${next.length - 1}"]`)?.focus({ preventScroll: true }))
   }
 
   function boxKeydown(event: KeyboardEvent, index: number) {
@@ -343,6 +362,7 @@
     if (!dir) return
     event.preventDefault()
     event.stopPropagation()
+    cancelActive()
     const box = draftBoxes[index]
     if (!box) return
     const nextBox = event.altKey
@@ -393,6 +413,11 @@
     }
     const target = event.target as HTMLElement | null
     if (target?.closest('.zoom')) {
+      if (editing && marking && target === frame && (event.key === 'Enter' || event.key === ' ')) {
+        event.preventDefault()
+        addStarterBox()
+        return
+      }
       if (!editing && zoom <= 1 && pictures.length > 1) {
         if (event.key === 'ArrowLeft') { event.preventDefault(); step(-1) }
         else if (event.key === 'ArrowRight') { event.preventDefault(); step(1) }
