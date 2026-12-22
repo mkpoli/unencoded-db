@@ -38,7 +38,7 @@
     "fast-png": "8.0.0",
     "fflate": "^0.8.3",
     "fonteditor-core": "^2.6.3",
-    "han-compose": "github:mkpoli/han-compose#79603c881190996a56e01e3b7b96a48cec3fdc63",
+    "han-compose": "github:mkpoli/han-compose#5714ff92ebd2c68d517915640f3db5a88b8c2625",
     "han-variants": "github:mkpoli/han-variants#226d08a230a5425f607addcd22d97c03e964eb7a",
     "ids-input": "github:mkpoli/ids-input#cf096455b70dfca7c926f9c31943d5b8b663f2e5",
     "jose": "^6.2.15",
