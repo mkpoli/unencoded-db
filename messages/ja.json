@@ -1093,5 +1093,22 @@
   "batch.partialSaved": "{n}件の項目を保存しました：",
   "batch.partialFailed": "以下の行は保存できなかったため、再試行できるようにフォームに残しています：",
   "entry.idsPlain": "基本",
-  "entry.idsStructure": "構形"
+  "entry.idsStructure": "構形",
+  "nav.input": "形碼入力",
+  "input.title": "形碼入力",
+  "input.intro": "IDSから推定した倉頡五代・五筆86・四角號碼・葦手・五筆画で記録を検索します。",
+  "input.scheme": "入力方式",
+  "input.method.cj5": "倉頡五代",
+  "input.method.wb86": "五筆86",
+  "input.method.4c": "四角號碼",
+  "input.method.ashide": "葦手",
+  "input.method.stroke": "五筆画",
+  "input.bufferLabel": "選択した記録番号",
+  "input.bufferPlaceholder": "選択したR+XXXX番号がここに並びます…",
+  "input.codeLabel": "形碼",
+  "input.codePlaceholder": "コードを入力（{keys}）…",
+  "input.invalidKeys": "入力可能キー：{keys}",
+  "input.noMatches": "一致する記録がありません。",
+  "input.derivedCodes": "推定形碼",
+  "input.derivedHint": "IDS記述から推定"
 }

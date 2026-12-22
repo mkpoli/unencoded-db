@@ -1093,5 +1093,22 @@
   "batch.partialSaved": "已保存{n}个条目：",
   "batch.partialFailed": "以下行未能保存，已保留在表单中以便重试：",
   "entry.idsPlain": "基本",
-  "entry.idsStructure": "构形"
+  "entry.idsStructure": "构形",
+  "nav.input": "形码输入",
+  "input.title": "形码输入",
+  "input.intro": "依IDS推导仓颉五代、五笔86、四角号码、苇手及五笔画检索记录。",
+  "input.scheme": "输入方案",
+  "input.method.cj5": "仓颉五代",
+  "input.method.wb86": "五笔86",
+  "input.method.4c": "四角号码",
+  "input.method.ashide": "苇手",
+  "input.method.stroke": "五笔画",
+  "input.bufferLabel": "已选记录编号",
+  "input.bufferPlaceholder": "已选R+XXXX编号显示于此…",
+  "input.codeLabel": "形码",
+  "input.codePlaceholder": "输入编码（{keys}）…",
+  "input.invalidKeys": "可用键位：{keys}",
+  "input.noMatches": "无相符记录。",
+  "input.derivedCodes": "推导形码",
+  "input.derivedHint": "由IDS构字式推导"
 }

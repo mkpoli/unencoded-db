@@ -1093,5 +1093,22 @@
   "batch.partialSaved": "Đã lưu {n} mục:",
   "batch.partialFailed": "Các dòng sau chưa lưu được và đã giữ lại bên dưới để thử lại:",
   "entry.idsPlain": "Cơ bản",
-  "entry.idsStructure": "Cấu hình"
+  "entry.idsStructure": "Cấu hình",
+  "nav.input": "Nhập hình mã",
+  "input.title": "Nhập hình mã",
+  "input.intro": "Tìm mục ghi theo mã Thương Hiệt 5, Ngũ Bút 86, Tứ Giác, Ashide hoặc Ngũ Bút Hoạch suy từ IDS.",
+  "input.scheme": "Kiểu gõ",
+  "input.method.cj5": "Thương Hiệt 5",
+  "input.method.wb86": "Ngũ Bút 86",
+  "input.method.4c": "Tứ Giác",
+  "input.method.ashide": "Ashide",
+  "input.method.stroke": "Ngũ Bút Hoạch",
+  "input.bufferLabel": "Mã mục ghi đã chọn",
+  "input.bufferPlaceholder": "Các mã R+XXXX đã chọn hiện tại đây…",
+  "input.codeLabel": "Mã hình",
+  "input.codePlaceholder": "Nhập mã ({keys})…",
+  "input.invalidKeys": "Phím hợp lệ: {keys}",
+  "input.noMatches": "Không có mục ghi phù hợp.",
+  "input.derivedCodes": "Hình mã suy diễn",
+  "input.derivedHint": "Suy diễn từ mô tả IDS"
 }

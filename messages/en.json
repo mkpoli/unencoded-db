@@ -1093,5 +1093,22 @@
   "batch.partialSaved": "Saved {n} record(s):",
   "batch.partialFailed": "The remaining row(s) could not be saved and are ready below to retry:",
   "entry.idsPlain": "Plain",
-  "entry.idsStructure": "Structure"
+  "entry.idsStructure": "Structure",
+  "nav.input": "Shape Input",
+  "input.title": "Shape-code input",
+  "input.intro": "Find records by Cangjie 5, Wubi 86, Four-Corner, Ashide, or Five-Stroke codes derived from IDS descriptions.",
+  "input.scheme": "Input scheme",
+  "input.method.cj5": "Cangjie 5",
+  "input.method.wb86": "Wubi 86",
+  "input.method.4c": "Four-Corner",
+  "input.method.ashide": "Ashide",
+  "input.method.stroke": "Five-Stroke",
+  "input.bufferLabel": "Picked record codes",
+  "input.bufferPlaceholder": "Picked R+XXXX codes appear here…",
+  "input.codeLabel": "Shape code",
+  "input.codePlaceholder": "Type code ({keys})…",
+  "input.invalidKeys": "Allowed keys: {keys}",
+  "input.noMatches": "No matching records.",
+  "input.derivedCodes": "Derived shape codes",
+  "input.derivedHint": "Extrapolated from IDS descriptions"
 }
