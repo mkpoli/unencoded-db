@@ -1110,5 +1110,16 @@
   "input.invalidKeys": "사용 가능한 키: {keys}",
   "input.noMatches": "일치하는 기록이 없습니다.",
   "input.derivedCodes": "추론 형마",
-  "input.derivedHint": "IDS 구조에서 추론"
+  "input.derivedHint": "IDS 구조에서 추론",
+  "field.shapeCodes": "형마",
+  "field.shapeCodeAdd": "형마 추가",
+  "input.manualHint": "수동으로 입력한 형마",
+  "input.shortLabel": "형마",
+  "input.guideLink": "형마 안내",
+  "input.guideTitle": "입력 방식 및 추론 규칙",
+  "input.guide.cj5": "IDS 구조에 창힐5대 자수·자신 규칙을 재귀 적용합니다. 목록 검색 접두사: cj:",
+  "input.guide.wb86": "IDS 부품의 오필86 자근을 전개하고 구조·말획 식별마를 붙입니다. 목록 검색 접두사: wb:",
+  "input.guide.4c": "IDS 구조 연산자에 따라 사각호마 숫자를 합성합니다. 목록 검색 접두사: 4c:",
+  "input.guide.ashide": "IDS 부품 순으로 아시데 가타카나 부호를 연결합니다(히라가나 입력 지원). 목록 검색 접두사: ashide:",
+  "input.guide.stroke": "IDS 및 에워싸기 필순에 따라 1–5(h/s/p/n/z) 획열을 연결합니다. 목록 검색 접두사: stroke:"
 }

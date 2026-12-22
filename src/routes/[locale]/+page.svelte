@@ -19,6 +19,7 @@
   import { isDescription } from 'ids-input'
   import ChatLinks from '$lib/components/ChatLinks.svelte'
   import GlyphStyleTabs from '$lib/components/GlyphStyleTabs.svelte'
+  import ShapeInputBar from '$lib/components/ShapeInputBar.svelte'
   import { GLYPH_STYLE_COOKIE, type GlyphStyle } from '$lib/composer'
   import { decadeNumber } from '$lib/dates'
   import { decadeName, href, locale, t, yearsName } from '$lib/t'
@@ -133,6 +134,7 @@
   // Form controls stay synced with the URL parameters across navigations and back/forward steps.
   let queryInput = $state<HTMLInputElement>()
   let query = $state(untrack(() => data.query ?? ''))
+  let shapeOpen = $state(false)
   let need = $state(untrack(() => NEEDS.includes(data.filter as never) ? (data.filter ?? '') : ''))
   let tagPick = $state('')
   let creator = $state(untrack(() => data.creator ?? ''))
@@ -569,6 +571,7 @@
       </div>
       <span id="search-hint" class="sr-only">{t('browse.idsHint')}</span>
       <button class="button tools-toggle" type="button" aria-expanded={tooling} aria-controls="search-tools" aria-label={t('field.idsBuild')} title={t('field.idsBuild')} disabled={!mounted} onclick={toggleTools}>IDS<span class="chevron" aria-hidden="true">⌄</span></button>
+      <button class="button tools-toggle" type="button" aria-expanded={shapeOpen} aria-controls="shape-search-tools" aria-label={t('input.title')} title={t('input.title')} disabled={!mounted} onclick={() => shapeOpen = !shapeOpen}>{t('input.shortLabel')}<span class="chevron" aria-hidden="true">⌄</span></button>
       {#if activeTagCount < TAGS_FILTER_MAX}
         <select class="input tag-select" class:active={activeTagCount > 0} id="tag" name="tag" aria-label={t('field.tags')} bind:value={tagPick} onchange={addTagFilter}>
           <option value="">{activeTagCount > 0 ? t('browse.addTag') : t('field.tags')}</option>
@@ -622,6 +625,11 @@
       </div>
     </div>
     {#if data.order !== ORDER}<input type="hidden" name="sort" value={data.order} />{/if}
+    {#if shapeOpen}
+      <div id="shape-search-tools" class="shape-drawer">
+        <ShapeInputBar compact onpick={item => void goto(href(`/${item.recordCode}`))} onsearch={prefixed => { shapeOpen = false; searchFor(prefixed) }} />
+      </div>
+    {/if}
     {#if data.seed !== null}<input type="hidden" name="seed" value={data.seed} />{/if}
     {#if data.per !== PAGE}<input type="hidden" name="per" value={data.per} />{/if}
     {#if data.collection}<input type="hidden" name="collection" value={data.collection} />{/if}
@@ -811,6 +819,7 @@
   .filter-badge { display:inline-flex; align-items:center; justify-content:center; min-inline-size:18px; block-size:18px; padding-inline:5px; border-radius:999px; background:var(--accent-solid); color:var(--on-color); font-size:11px; font-weight:600; line-height:1; font-variant-numeric:tabular-nums }
   .filter-drawer { display:flex; flex-direction:column; gap:14px; margin-top:10px; padding-top:12px; border-top:1px solid var(--line) }
   .filter-drawer[hidden] { display:none }
+  .shape-drawer { margin-top:10px; padding-top:10px; border-top:1px solid var(--line) }
   .filter-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:10px 12px; align-items:end }
   .registry-section { display:flex; flex-direction:column; gap:6px; padding-top:10px; border-top:1px solid var(--line) }
   .year-inputs { display:flex; align-items:center; gap:6px }

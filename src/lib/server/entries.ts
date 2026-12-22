@@ -18,7 +18,7 @@ import { statusClaim, statusOf } from '$lib/status'
 import { isPlannedBlock, isUnicodeBlock, PLANNED, sortUnicodeBlockSlices, statusUnicodeBlocks, type UnicodeBlockId, type UnicodeBlockSlice } from '$lib/unicode-blocks'
 import { plannedForExtK } from '$lib/ext-k'
 import { EXT_K_TAG } from './ext-k-tags'
-import { compositionOf, creatorKey, encodingsOf, joinClaims, mapSightings, moveClaims, newClaim, parseClaims, partClaims, primaryIdsOf, primaryLayoutOf, readClaims, relationsTo, restoreClaims, validCreator, valuesOf, type Brought, type Claim, type ClaimError } from '$lib/claims'
+import { compositionOf, creatorKey, encodingsOf, joinClaims, mapSightings, moveClaims, newClaim, parseClaims, partClaims, primaryIdsOf, primaryLayoutOf, readClaims, relationsTo, restoreClaims, shapeCodeClaimsOf, validCreator, valuesOf, type Brought, type Claim, type ClaimError } from '$lib/claims'
 import { partRoleRowsOf, partScriptsOf, type PartRole } from '$lib/composition'
 import { layoutText } from '$lib/layout'
 import { MARKED, registeredIn } from '$lib/registries'
@@ -44,7 +44,7 @@ import { charOrderOf, pageOrderOf } from '$lib/book-order'
 import { cleanHandGlyph } from '$lib/hand-glyph'
 import { cleanCoordinates, cleanLocation } from '$lib/location'
 import { nextPrefix, normalizeShapeInput, parseShapeQuery, type DerivedShapeCode, type ShapeMethod } from '$lib/shape-codes'
-import { deriveShapeCodesForIds } from './shape-codes'
+import { resolveShapeCodes } from './shape-codes'
 import { buildFtsQuery, FTS_CLAUSES_MAX, ftsIndexText, ftsOrTerms } from '$lib/fts'
 
 export type EntryFields = { description: string | null; radical: string | null; strokes: number | null; glyph?: string | null; claims: Claim[] }
@@ -698,7 +698,10 @@ function formRows(db: D1Database, owner: number | string, forms: readonly string
     db.prepare(`INSERT INTO forms(form, entry_id) SELECT value, ${sql} FROM json_each(?) WHERE NOT EXISTS (SELECT 1 FROM forms WHERE form = value AND entry_id = ${sql})`).bind(...values, JSON.stringify(forms), ...values),
   ]
 }
-const shapeCodesOf = (claims: readonly Claim[]) => deriveShapeCodesForIds(claims.filter(claim => claim.kind === 'ids').map(claim => claim.value))
+const shapeCodesOf = (claims: readonly Claim[]) => resolveShapeCodes(
+  claims.filter(claim => claim.kind === 'ids').map(claim => claim.value),
+  shapeCodeClaimsOf(claims),
+).map(({ method, code }) => ({ method, code }))
 function shapeCodeRows(db: D1Database, owner: number | string, rows: readonly DerivedShapeCode[]) {
   const { sql, values } = owned(owner)
   const payload = JSON.stringify(rows)

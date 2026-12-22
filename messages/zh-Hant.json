@@ -1110,5 +1110,16 @@
   "input.invalidKeys": "可用鍵位：{keys}",
   "input.noMatches": "無相符記錄。",
   "input.derivedCodes": "推導形碼",
-  "input.derivedHint": "由IDS構字式推導"
+  "input.derivedHint": "由IDS構字式推導",
+  "field.shapeCodes": "形碼",
+  "field.shapeCodeAdd": "新增形碼",
+  "input.manualHint": "人工覆寫之形碼",
+  "input.shortLabel": "形碼",
+  "input.guideLink": "形碼說明",
+  "input.guideTitle": "方案說明與推導規則",
+  "input.guide.cj5": "依IDS構字樹遞迴套用倉頡五代字首與字身取碼規則；列表搜尋可用cj:前綴。",
+  "input.guide.wb86": "展開IDS各部件五筆86字根序列，並依頂層構形與末筆補識別碼；列表搜尋可用wb:前綴。",
+  "input.guide.4c": "依IDS結構算子組合各部件四角號碼並套用位置變體表；列表搜尋可用4c:前綴。",
+  "input.guide.ashide": "依IDS部件順序拼接葦手片假名形碼（支援平假名輸入）；列表搜尋可用ashide:前綴。",
+  "input.guide.stroke": "依IDS與包圍筆順串接1–5（h/s/p/n/z）五筆畫序列；列表搜尋可用stroke:前綴。"
 }

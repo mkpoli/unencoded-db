@@ -1110,5 +1110,16 @@
   "input.invalidKeys": "可用键位：{keys}",
   "input.noMatches": "无相符记录。",
   "input.derivedCodes": "推导形码",
-  "input.derivedHint": "由IDS构字式推导"
+  "input.derivedHint": "由IDS构字式推导",
+  "field.shapeCodes": "形码",
+  "field.shapeCodeAdd": "添加形码",
+  "input.manualHint": "人工覆写的形码",
+  "input.shortLabel": "形码",
+  "input.guideLink": "形码说明",
+  "input.guideTitle": "方案说明与推导规则",
+  "input.guide.cj5": "依IDS构字树递归套用仓颉五代字首与字身取码规则；列表搜索可用cj:前缀。",
+  "input.guide.wb86": "展开IDS各部件五笔86字根序列，并依顶层构形与末笔补识别码；列表搜索可用wb:前缀。",
+  "input.guide.4c": "依IDS结构算子组合各部件四角号码并套用位置变体表；列表搜索可用4c:前缀。",
+  "input.guide.ashide": "依IDS部件顺序拼接苇手片假名形码（支持平假名输入）；列表搜索可用ashide:前缀。",
+  "input.guide.stroke": "依IDS与包围笔顺串接1–5（h/s/p/n/z）五笔画序列；列表搜索可用stroke:前缀。"
 }

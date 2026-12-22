@@ -34,7 +34,7 @@
     { key: 'page', label: 'field.page' },
   ] as const
   const KIND_LABELS: Record<ClaimKind, `${string}.${string}`> = {
-    ids: 'field.ids', composition: 'field.formation', reading: 'field.reading', meaning: 'field.meaning', encoding: 'field.encodings',
+    ids: 'field.ids', composition: 'field.formation', reading: 'field.reading', meaning: 'field.meaning', encoding: 'field.encodings', shape_code: 'field.shapeCodes',
     document: 'field.documents', relation: 'field.relatedCharacters', ivd: 'field.ivd', collection: 'field.collection', tag: 'field.tags', creator: 'field.creator',
   }
   const WIDE: ClaimKind[] = ['reading', 'meaning', 'relation', 'composition']
@@ -43,6 +43,7 @@
   function shown(claim: Claim, claims: Claim[]): string {
     switch (claim.kind) {
       case 'encoding': return `${registryLabel(String(claim.data?.charset ?? ''))} ${claim.value}`
+      case 'shape_code': return `${t(`input.method.${String(claim.data?.method ?? '')}`)} ${claim.value}`
       case 'document': {
         const label = formatDocument(claim.value, typeof claim.data?.page === 'string' ? claim.data.page : null)
         const url = typeof claim.data?.url === 'string' ? claim.data.url : ''
