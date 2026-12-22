@@ -1096,7 +1096,7 @@
   "entry.idsStructure": "구형",
   "nav.input": "형마 입력",
   "input.title": "형마 입력",
-  "input.intro": "IDS에서 추론한 창힐5대·오필86·사각호마·아시데·오필획 코드로 기록을 찾습니다.",
+  "input.intro": "IDS에서 추론한 창힐5대·오필86·사각호마·아시데·오필획·정마·행렬30·대역4마 코드로 기록을 찾습니다.",
   "input.scheme": "입력 방식",
   "input.method.cj5": "창힐5대",
   "input.method.wb86": "오필86",
@@ -1121,5 +1121,11 @@
   "input.guide.wb86": "IDS 부품의 오필86 자근을 전개하고 구조·말획 식별마를 붙입니다. 목록 검색 접두사: wb:",
   "input.guide.4c": "IDS 구조 연산자에 따라 사각호마 숫자를 합성합니다. 목록 검색 접두사: 4c:",
   "input.guide.ashide": "IDS 부품 순으로 아시데 가타카나 부호를 연결합니다(히라가나 입력 지원). 목록 검색 접두사: ashide:",
-  "input.guide.stroke": "IDS 및 에워싸기 필순에 따라 1–5(h/s/p/n/z) 획열을 연결합니다. 목록 검색 접두사: stroke:"
+  "input.guide.stroke": "IDS 및 에워싸기 필순에 따라 1–5(h/s/p/n/z) 획열을 연결합니다. 목록 검색 접두사: stroke:",
+  "input.method.zm": "정마",
+  "input.method.array30": "행렬30",
+  "input.method.dayi4": "대역4마",
+  "input.guide.zm": "정마 자근과 4자 조합 규칙을 IDS에 적용합니다. 목록 검색 접두사: zm:",
+  "input.guide.array30": "행렬30 자근을 IDS에서 전개해 첫·둘·셋·끝 키를 취합니다. 목록 검색 접두사: array30:",
+  "input.guide.dayi4": "대역4마 자근을 IDS에서 전개해 첫·둘·셋·끝 키를 취합니다. 목록 검색 접두사: dayi4:"
 }

@@ -1,12 +1,20 @@
-// Server-side IDS → shape-code derivation (Cangjie 5, Wubi 86, Four-Corner, Ashide, Five-Stroke).
+// Compositional IDS → shape-code derivation.
 // Derived codes are inferred from IDS structure, never attested claims.
-import { isNode, parse, type IdsPart } from 'ids-input'
+import { compatibilitySequences, isNode, parse, type IdsPart } from 'ids-input'
 import shapeTables from '../data/shape-tables.json'
-import { composeKeepingShapes } from '../ids'
-import { radicalEquivalent } from '../radicals'
+import { encodeZhengma, compactZhengmaRoots } from './zhengma'
 import { SHAPE_METHOD_INFO, type DerivedShapeCode } from '../shape-codes'
 
-type Tables = {
+const composeKeepingShapes = (text: string) => compatibilitySequences(text).normalize('NFC')
+const radicalEquivalent = (char: string) => {
+  const cp = char.codePointAt(0) ?? 0
+  return cp >= 0x2F00 && cp <= 0x2FD5 ? char.normalize('NFKC') : char
+}
+
+export type Tables = {
+  zm?: Record<string, string>
+  array?: Record<string, string>
+  dayi?: Record<string, string>
   fcOuter: Record<string, string>
   fcInner: Record<string, string>
   componentIds: Record<string, string>
@@ -15,6 +23,7 @@ type Tables = {
   stPos: Record<string, string>
   wbStructure: Record<string, string>
   wbLast: Record<string, string>
+  wbPos?: Record<string, string>
   wbRight: Record<string, string>
   fc: Record<string, string>
   fcL: Record<string, string>
@@ -28,7 +37,7 @@ type Tables = {
   asR: Record<string, string>
   st: Record<string, string>
 }
-const T = shapeTables as Tables
+export function createDeriver(T: Tables) {
 
 const CJ_RADICAL: Record<string, string> = {
   '氵': 'e', '⺡': 'e', '扌': 'q', '⺘': 'q', '亻': 'o', '艹': 't', '⺾': 't', '⺿': 't',
@@ -73,16 +82,16 @@ const STROKE_TO_DIGIT: Record<string, string> = { h: '1', s: '2', p: '3', n: '4'
 const normLeaf = (ch: string) => radicalEquivalent(ch)
 const ends = (code: string, n: number) => code.length <= n ? code : code.slice(0, n - 1) + code.at(-1)
 // Expand only missing references. No target character or whole-IDS code lookup is used.
-function expandMissing(node: IdsPart, known: (ch: string) => boolean, depth = 0, budget = { remaining: 512 }): IdsPart {
+function expandMissing(node: IdsPart, known: (ch: string, pos: string) => boolean, depth = 0, budget = { remaining: 512 }, pos = ''): IdsPart {
   if (depth >= 12 || --budget.remaining < 0) return node
   if (typeof node === 'string') {
-    if (known(node) || known(normLeaf(node))) return node
+    if (known(node,pos) || known(normLeaf(node),pos)) return node
     const ids = T.componentIds?.[node] ?? T.componentIds?.[normLeaf(node)]
     if (!ids) return node
     const p = parse(ids)
-    return !p.problem && p.tree ? expandMissing(p.tree, known, depth + 1, budget) : node
+    return !p.problem && p.tree ? expandMissing(p.tree, known, depth + 1, budget, pos) : node
   }
-  return isNode(node) ? { ...node, parts: node.parts.map(p => expandMissing(p, known, depth + 1, budget)) } : node
+  return isNode(node) ? { ...node, parts: node.parts.map((p,i) => expandMissing(p, known, depth + 1, budget, node.op + i)) } : node
 }
 const delayed = (raw: string) => !!raw && '辶⻌⻍⻎廴'.includes(raw)
 
@@ -165,7 +174,7 @@ type CjNode = { code: string; split: boolean; tail?: string; sub?: [CjNode, CjNo
 function deriveCangjie(node: IdsPart): CjNode | null {
   if (typeof node === 'string') {
     const c = normLeaf(node)
-    const code = CJ_RADICAL[node] ?? T.cj[node] ?? CJ_RADICAL[c] ?? T.cj[c]
+    const code = CJ_RADICAL[node] ?? T.cj[node] ?? CJ_RADICAL[c] ?? T.cj[c] ?? T.cjBody?.[node] ?? T.cjHead?.[node] ?? T.cjBody?.[c] ?? T.cjHead?.[c]
     return code ? { code, split: false } : null
   }
   if (!isNode(node)) return null
@@ -206,10 +215,10 @@ function deriveCangjie(node: IdsPart): CjNode | null {
 }
 
 type WbNode = { roots: string; lastStroke: string }
-function wbRootsOf(node: IdsPart, suffix = false): WbNode | null {
+function wbRootsOf(node: IdsPart, suffix = false, pos = ''): WbNode | null {
   if (typeof node === 'string') {
     const c = normLeaf(node)
-    const roots = (suffix ? T.wbRight?.[node] ?? T.wbRight?.[c] : undefined) ?? T.wb[node] ?? T.wb[c]
+    const roots = T.wbPos?.[pos + node] ?? T.wbPos?.[pos + c] ?? (suffix ? T.wbRight?.[node] ?? T.wbRight?.[c] : undefined) ?? T.wb[node] ?? T.wb[c]
     if (!roots) return null
     const st = T.st[node] ?? T.st[c] ?? deriveStrokeLetters(expandMissing(node, c => !!T.st[c]))
     const lastStroke = T.wbLast?.[node] ?? T.wbLast?.[c] ?? ('刀九力七匕乃方万瓦'.includes(c) ? 'z'
@@ -218,9 +227,9 @@ function wbRootsOf(node: IdsPart, suffix = false): WbNode | null {
   }
   if (!isNode(node)) return null
   const firstRaw = typeof node.parts[0] === 'string' ? normLeaf(node.parts[0]) : ''
-  const reverse = node.op === '⿺' && delayed(firstRaw) && node.parts.length === 2
+  const reverse = ((node.op === '⿺' && delayed(firstRaw)) || (node.op === '⿶' && firstRaw === '凵')) && node.parts.length === 2
   const nodes = reverse ? [...node.parts].reverse() : node.parts
-  const ps = nodes.map((p,i) => wbRootsOf(p, suffix || i > 0))
+  const ps = nodes.map((p,i) => wbRootsOf(p, suffix || i > 0, node.op + (reverse ? nodes.length - 1 - i : i)))
   if (ps.some(p => !p)) return null
   const ordered = ps as WbNode[]
   return {
@@ -312,8 +321,31 @@ function deriveStrokeDigits(node: IdsPart): string | null {
   return digits.length <= SHAPE_METHOD_INFO.stroke.maxLen ? digits : digits.slice(0, SHAPE_METHOD_INFO.stroke.maxLen)
 }
 
+// Array30 and Dayi4 retain the first three roots and the final root. Keeping
+// four keys at intermediate nodes preserves exactly the information this needs.
+function deriveRootCode(node: IdsPart, method: 'array' | 'dayi'): string | null {
+  if (typeof node === 'string') return T[method]?.[node] ?? T[method]?.[normLeaf(node)] ?? null
+  if (!isNode(node) || node.op === '⿻') return null
+  const parts = node.parts.map(p => deriveRootCode(p, method))
+  if (parts.some(p => !p)) return null
+  const raw = typeof node.parts[0] === 'string' ? normLeaf(node.parts[0]) : ''
+  if ((node.op === '⿺' && delayed(raw)) || (node.op === '⿶' && raw === '凵')) parts.reverse()
+  return ends(parts.join(''), 4)
+}
+
+// Zhengma orders enclosures outside first, independently of stroke order.
+function zhengmaRoots(node: IdsPart): string[] | null {
+  if (typeof node === 'string') {
+    const roots = T.zm?.[node] ?? T.zm?.[normLeaf(node)]
+    return roots ? roots.split(' ') : null
+  }
+  if (!isNode(node) || node.op === '⿻') return null
+  const parts = node.parts.map(zhengmaRoots)
+  return parts.some(p => !p) ? null : compactZhengmaRoots((parts as string[][]).flat())
+}
+
 /** Derive shape codes for one IDS string. Returns empty array if the IDS cannot be parsed. */
-export function deriveShapeCodes(ids: string): DerivedShapeCode[] {
+function deriveShapeCodes(ids: string): DerivedShapeCode[] {
   if (ids.length > 4096) return []
   const cleaned = composeKeepingShapes(ids).replace(/\s+/gu, '')
   if (!cleaned) return []
@@ -327,18 +359,30 @@ export function deriveShapeCodes(ids: string): DerivedShapeCode[] {
   }
   if (!supported(parsed.tree)) return []
   const out: DerivedShapeCode[] = []
-  const cj = deriveCangjie(expandMissing(parsed.tree, c => !!(T.cj[c] ?? CJ_RADICAL[c])))?.code
+  const cj = deriveCangjie(expandMissing(parsed.tree, c => !!(T.cj[c] ?? CJ_RADICAL[c] ?? T.cjHead?.[c] ?? T.cjBody?.[c])))?.code
   if (cj) out.push({ method: 'cj5', code: cj })
-  const wb = deriveWubi(expandMissing(parsed.tree, c => !!T.wb[c]))
+  const wb = deriveWubi(expandMissing(parsed.tree, (c,pos) => !!(T.wbPos?.[pos+c] ?? T.wb[c])))
   if (wb) out.push({ method: 'wb86', code: wb })
   const fc = deriveFourCorner(expandMissing(parsed.tree, c => !!(T.fc[c] ?? FC_RADICAL[c])))
   if (fc) out.push({ method: '4c', code: fc })
   const as = deriveAshide(expandMissing(parsed.tree, c => !!T.as[c]))
   if (as) out.push({ method: 'ashide', code: as })
-  const st = deriveStrokeDigits(expandMissing(parsed.tree, c => !!T.st[c]))
+  const st = deriveStrokeDigits(expandMissing(parsed.tree, (c,pos) => !!(T.st[c] ?? T.stPos?.[pos+c])))
   if (st) out.push({ method: 'stroke', code: st })
+  for (const [method, table] of [['array30', 'array'], ['dayi4', 'dayi']] as const) {
+    const code = deriveRootCode(expandMissing(parsed.tree, c => !!T[table]?.[c]), table)
+    if (code) out.push({method, code})
+  }
+  const zmRoots = zhengmaRoots(expandMissing(parsed.tree, c => !!T.zm?.[c]))
+  const zm = zmRoots && encodeZhengma(zmRoots)
+  if (zm) out.push({method: 'zm', code: zm})
   return out
 }
+
+return { deriveShapeCodes, zhengmaRoots: (node: IdsPart) => zhengmaRoots(expandMissing(node, c => !!T.zm?.[c])), cangjie: (node: IdsPart) => deriveCangjie(expandMissing(node, c => !!(T.cj[c] ?? CJ_RADICAL[c] ?? T.cjHead?.[c] ?? T.cjBody?.[c]))), stroke: deriveStrokeLetters, wubiRoots: (node: IdsPart) => wbRootsOf(expandMissing(node, (c,pos) => !!(T.wbPos?.[pos+c] ?? T.wb[c]))) }
+}
+
+export const deriveShapeCodes = createDeriver(shapeTables as Tables).deriveShapeCodes
 
 /** Derive deduplicated shape codes across all IDS descriptions of a record. */
 export function deriveShapeCodesForIds(idsList: readonly string[]): DerivedShapeCode[] {

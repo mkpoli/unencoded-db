@@ -1096,7 +1096,7 @@
   "entry.idsStructure": "Cấu hình",
   "nav.input": "Nhập hình mã",
   "input.title": "Nhập hình mã",
-  "input.intro": "Tìm mục ghi theo mã Thương Hiệt 5, Ngũ Bút 86, Tứ Giác, Ashide hoặc Ngũ Bút Hoạch suy từ IDS.",
+  "input.intro": "Tìm mục ghi theo mã Thương Hiệt 5, Ngũ Bút 86, Tứ Giác, Ashide, Ngũ Bút Hoạch, Trịnh Mã, Hành Liệt 30 hoặc Đại Dịch 4 suy từ IDS.",
   "input.scheme": "Kiểu gõ",
   "input.method.cj5": "Thương Hiệt 5",
   "input.method.wb86": "Ngũ Bút 86",
@@ -1121,5 +1121,11 @@
   "input.guide.wb86": "Trải gốc bộ kiện Ngũ Bút 86 và thêm mã nhận dạng nét cuối; tiền tố tìm kiếm wb:.",
   "input.guide.4c": "Ghép 4 chữ số Tứ Giác theo toán tử bố cục IDS; tiền tố tìm kiếm 4c:.",
   "input.guide.ashide": "Ghép chuỗi katakana Ashide theo thứ tự bộ kiện IDS; tiền tố tìm kiếm ashide:.",
-  "input.guide.stroke": "Nối chuỗi nét 1–5 (h/s/p/n/z) theo thứ tự IDS; tiền tố tìm kiếm stroke:."
+  "input.guide.stroke": "Nối chuỗi nét 1–5 (h/s/p/n/z) theo thứ tự IDS; tiền tố tìm kiếm stroke:.",
+  "input.method.zm": "Trịnh Mã",
+  "input.method.array30": "Hành Liệt 30",
+  "input.method.dayi4": "Đại Dịch 4",
+  "input.guide.zm": "Ghép gốc bộ kiện Trịnh Mã trong giới hạn 4 ký tự từ IDS; tiền tố tìm kiếm zm:.",
+  "input.guide.array30": "Trải gốc bộ kiện Hành Liệt 30 lấy 3 phím đầu và phím cuối; tiền tố tìm kiếm array30:.",
+  "input.guide.dayi4": "Trải gốc bộ kiện Đại Dịch 4 lấy 3 phím đầu và phím cuối; tiền tố tìm kiếm dayi4:."
 }

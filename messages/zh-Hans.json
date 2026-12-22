@@ -1096,7 +1096,7 @@
   "entry.idsStructure": "构形",
   "nav.input": "形码输入",
   "input.title": "形码输入",
-  "input.intro": "依IDS推导仓颉五代、五笔86、四角号码、苇手及五笔画检索记录。",
+  "input.intro": "依IDS推导仓颉五代、五笔86、四角号码、苇手、五笔画、郑码、行列三〇及大易四码检索记录。",
   "input.scheme": "输入方案",
   "input.method.cj5": "仓颉五代",
   "input.method.wb86": "五笔86",
@@ -1121,5 +1121,11 @@
   "input.guide.wb86": "展开IDS各部件五笔86字根序列，并依顶层构形与末笔补识别码；列表搜索可用wb:前缀。",
   "input.guide.4c": "依IDS结构算子组合各部件四角号码并套用位置变体表；列表搜索可用4c:前缀。",
   "input.guide.ashide": "依IDS部件顺序拼接苇手片假名形码（支持平假名输入）；列表搜索可用ashide:前缀。",
-  "input.guide.stroke": "依IDS与包围笔顺串接1–5（h/s/p/n/z）五笔画序列；列表搜索可用stroke:前缀。"
+  "input.guide.stroke": "依IDS与包围笔顺串接1–5（h/s/p/n/z）五笔画序列；列表搜索可用stroke:前缀。",
+  "input.method.zm": "郑码",
+  "input.method.array30": "行列三〇",
+  "input.method.dayi4": "大易四码",
+  "input.guide.zm": "依郑码字根与四码取码规则由IDS组合；列表搜索可用zm:前缀。",
+  "input.guide.array30": "依行列三〇字根首二三尾取码规则由IDS展开；列表搜索可用array30:前缀。",
+  "input.guide.dayi4": "依大易四码字根首二三尾取码规则由IDS展开；列表搜索可用dayi4:前缀。"
 }

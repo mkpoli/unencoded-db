@@ -122,7 +122,7 @@
     }
   }
 
-  const prefixMap: Record<ShapeMethod, string> = { cj5: 'cj', wb86: 'wb', '4c': '4c', ashide: 'ashide', stroke: 'stroke' }
+  const prefixMap: Record<ShapeMethod, string> = { cj5: 'cj', wb86: 'wb', '4c': '4c', ashide: 'ashide', stroke: 'stroke', zm: 'zm', array30: 'array30', dayi4: 'dayi4' }
 </script>
 
 <div class="shape-bar" class:compact>

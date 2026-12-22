@@ -1096,7 +1096,7 @@
   "entry.idsStructure": "構形",
   "nav.input": "形碼輸入",
   "input.title": "形碼輸入",
-  "input.intro": "依IDS推導倉頡五代、五筆86、四角號碼、葦手及五筆畫檢索記錄。",
+  "input.intro": "依IDS推導倉頡五代、五筆86、四角號碼、葦手、五筆畫、鄭碼、行列三〇及大易四碼檢索記錄。",
   "input.scheme": "輸入方案",
   "input.method.cj5": "倉頡五代",
   "input.method.wb86": "五筆86",
@@ -1121,5 +1121,11 @@
   "input.guide.wb86": "展開IDS各部件五筆86字根序列，並依頂層構形與末筆補識別碼；列表搜尋可用wb:前綴。",
   "input.guide.4c": "依IDS結構算子組合各部件四角號碼並套用位置變體表；列表搜尋可用4c:前綴。",
   "input.guide.ashide": "依IDS部件順序拼接葦手片假名形碼（支援平假名輸入）；列表搜尋可用ashide:前綴。",
-  "input.guide.stroke": "依IDS與包圍筆順串接1–5（h/s/p/n/z）五筆畫序列；列表搜尋可用stroke:前綴。"
+  "input.guide.stroke": "依IDS與包圍筆順串接1–5（h/s/p/n/z）五筆畫序列；列表搜尋可用stroke:前綴。",
+  "input.method.zm": "鄭碼",
+  "input.method.array30": "行列三〇",
+  "input.method.dayi4": "大易四碼",
+  "input.guide.zm": "依鄭碼字根與四碼取碼規則由IDS組合；列表搜尋可用zm:前綴。",
+  "input.guide.array30": "依行列三〇字根首二三尾取碼規則由IDS展開；列表搜尋可用array30:前綴。",
+  "input.guide.dayi4": "依大易四碼字根首二三尾取碼規則由IDS展開；列表搜尋可用dayi4:前綴。"
 }
