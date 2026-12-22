@@ -735,7 +735,7 @@ test('0068 migrates record scripts, custom scripts and revision snapshots into s
   expect(nom.type).toBe('script')
   expect(JSON.parse(nom.names)).toMatchObject({ en: 'Custom Nôm', ja: 'チュノム', 'zh-Hant': '喃字' })
   // `bai` aliases `baiwen`, `bouyei` aliases `布依方塊字`, and `sawndip` aliases the pre-existing `古壯字` tag.
-  expect(raw.query('SELECT alias, tag FROM tag_aliases ORDER BY alias').all()).toEqual([
+  expect(raw.query("SELECT alias, tag FROM tag_aliases WHERE tag != '美術字' ORDER BY alias").all()).toEqual([
     { alias: 'bai', tag: 'baiwen' },
     { alias: 'bouyei', tag: '布依方塊字' },
     { alias: 'sawndip', tag: '古壯字' },
@@ -1021,5 +1021,32 @@ test('0090 backfills page_order and char_order and indexes sightings_by_source_b
   expect(rows[3].page_order).toBe(999_999_999_999)
   expect(rows[0].char_order).toBeLessThan(999_999_999)
   expect(rows[1].char_order).toBe(999_999_999)
+  raw.close()
+})
+
+test('0091 seeds 美術字 tag with localizations, aliases, and group 11 placement', () => {
+  const all = readdirSync(join(import.meta.dir, '../../../migrations')).filter(name => name.endsWith('.sql')).sort()
+  const raw = new Database(':memory:')
+  raw.exec('PRAGMA foreign_keys = ON')
+  for (const name of all.filter(name => name < '0091')) raw.exec(migration(name))
+  raw.exec("INSERT INTO tag_groups(id, type, label, names, position, rev) VALUES (11, 'form', '造字背景', '{}', 0, 0)")
+  raw.exec("INSERT INTO tags(name, label, type, group_id, position, rev) VALUES ('艺术项目用字', '藝術項目用字', 'form', 11, 2, 0)")
+
+  raw.exec(migration('0091_decorative_lettering_tag.sql'))
+
+  const tag = raw.query("SELECT name, label, type, group_id, position, names, notes FROM tags WHERE name = '美術字'").get() as {
+    name: string; label: string; type: string; group_id: number | null; position: number; names: string; notes: string
+  }
+  expect(tag.name).toBe('美術字')
+  expect(tag.label).toBe('美術字')
+  expect(tag.type).toBe('form')
+  expect(tag.group_id).toBe(11)
+  expect(tag.position).toBe(3)
+  expect(Object.keys(JSON.parse(tag.names)).sort()).toEqual(['en', 'ja', 'ko', 'vi', 'zh-Hans', 'zh-Hant'])
+  expect(Object.keys(JSON.parse(tag.notes)).sort()).toEqual(['en', 'ja', 'ko', 'vi', 'zh-Hans', 'zh-Hant'])
+  const aliases = raw.query("SELECT alias FROM tag_aliases WHERE tag = '美術字' ORDER BY alias").all() as { alias: string }[]
+  expect(aliases.map(a => a.alias)).toEqual(['設計用字', '设计用字'])
+  expect(raw.query("SELECT implies FROM tag_implications WHERE tag = '美術字'").all()).toEqual([])
+  expect(raw.query('PRAGMA foreign_key_check').all()).toEqual([])
   raw.close()
 })
