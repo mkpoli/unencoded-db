@@ -1,5 +1,4 @@
 import { composerUpstreamUrl, isComposerVersion } from '$lib/composer'
-import { env } from '$lib/server/guard'
 import type { RequestHandler } from './$types'
 
 const IMMUTABLE = 'public, max-age=31536000, immutable'
@@ -9,26 +8,18 @@ const SAFE_FILE = /^[a-zA-Z0-9._-]+(?:\/[a-zA-Z0-9._-]+)*$/
 const contentTypeFor = (file: string) =>
   /^[gp]\//.test(file) ? 'application/octet-stream' : file.endsWith('.json') ? 'application/json' : 'application/octet-stream'
 
-// Same-origin proxy for immutable versioned han-compose exports, reusing the R2 `composer/<version>/<file>`
-// cache populated by server-side glyph drawing. Keeps browser-side composition working where *.workers.dev
-// is unreachable.
+// Same-origin proxy for immutable versioned han-compose exports, cached at Cloudflare's edge
+// (`caches.default`) without mirroring immutable upstream R2 files into this Worker's own R2 bucket.
 export const GET: RequestHandler = async event => {
   const { version, file } = event.params
   if (!isComposerVersion(version) || !SAFE_FILE.test(file) || file.split('/').some(seg => seg === '.' || seg === '..')) {
     return new Response(null, { status: 404 })
   }
-  const type = contentTypeFor(file)
-  const key = `composer/${version}/${file}`
-  const bucket = env(event).MEDIA
-  try {
-    const stored = await bucket.get(key)
-    if (stored) {
-      return new Response(await stored.arrayBuffer(), {
-        headers: { 'content-type': type, 'cache-control': IMMUTABLE },
-      })
-    }
-  } catch {
-    return new Response(null, { status: 503, headers: { 'cache-control': 'no-store' } })
+  const cache = typeof caches !== 'undefined' ? (caches as unknown as { default?: Cache }).default ?? null : null
+  const cacheKey = new Request(new URL(event.url.pathname, event.url.origin))
+  if (cache) {
+    const hit = await cache.match(cacheKey).catch(() => undefined)
+    if (hit) return hit
   }
 
   let upstream: Response
@@ -38,16 +29,25 @@ export const GET: RequestHandler = async event => {
     return new Response(null, { status: 502, headers: { 'cache-control': 'no-store' } })
   }
   if (upstream.status === 404) {
-    return new Response(null, { status: 404, headers: { 'cache-control': MISSING } })
+    const missing = new Response(null, { status: 404, headers: { 'cache-control': MISSING } })
+    if (cache) {
+      const store = cache.put(cacheKey, missing.clone()).catch(() => {})
+      if (event.platform?.ctx) event.platform.ctx.waitUntil(store)
+      else await store
+    }
+    return missing
   }
   if (!upstream.ok) {
     return new Response(null, { status: 502, headers: { 'cache-control': 'no-store' } })
   }
   const bytes = await upstream.arrayBuffer()
-  const store = bucket.put(key, bytes, { httpMetadata: { contentType: type } }).catch(() => {})
-  if (event.platform?.ctx) event.platform.ctx.waitUntil(store)
-  else await store
-  return new Response(bytes, {
-    headers: { 'content-type': type, 'cache-control': IMMUTABLE },
+  const response = new Response(bytes, {
+    headers: { 'content-type': contentTypeFor(file), 'cache-control': IMMUTABLE },
   })
+  if (cache) {
+    const store = cache.put(cacheKey, response.clone()).catch(() => {})
+    if (event.platform?.ctx) event.platform.ctx.waitUntil(store)
+    else await store
+  }
+  return response
 }
