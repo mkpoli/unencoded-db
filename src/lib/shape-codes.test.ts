@@ -28,6 +28,48 @@ describe('shape-codes derivation from IDS', () => {
     expect(codes.stroke?.endsWith('4554')).toBe(true)
   })
 
+  test('uses Wubi component roots and identification rules independently of standalone codes', () => {
+    const fixtures = {
+      '⿰氵皮': 'ihcy', '⿰衤皮': 'puhc', '⿰牙阝': 'ahtb',
+      '⿱巛火': 'vou', '⿺辶力': 'lpv', '⿸𠂇月': 'def', '⿴囗木': 'lsi',
+    }
+    for (const [ids, expected] of Object.entries(fixtures)) {
+      expect(deriveShapeCodes(ids).find(c => c.method === 'wb86')?.code).toBe(expected)
+    }
+  })
+
+  test('preserves Cangjie enclosure boundaries in a split body', () => {
+    expect(deriveShapeCodes('⿰亻⿱夭⿵冂口').find(c => c.method === 'cj5')?.code).toBe('ohkb')
+  })
+
+  test('uses Ashide positional forms and its five-key budget', () => {
+    expect(deriveShapeCodes('⿰言炎').find(c => c.method === 'ashide')?.code).toBe('ユロソイイ')
+    expect(deriveShapeCodes('⿰氵龍').find(c => c.method === 'ashide')?.code).toBe('シユタミ')
+    expect(normalizeShapeInput('ashide', 'ユロソイイイ')).toBe('')
+  })
+
+  test('closes stroke enclosures after the interior and normalizes radical identities', () => {
+    for (const [ids, equivalent, stroke, corner] of [
+      ['⿴囗木', '⿴⼞木', '2512341', '6090'],
+      ['⿷匚口', '⿷⼕口', '12515', '7171'],
+    ]) {
+      const codes = deriveShapeCodes(ids)
+      expect(deriveShapeCodes(equivalent)).toEqual(codes)
+      expect(codes.find(c => c.method === 'stroke')?.code).toBe(stroke)
+      expect(codes.find(c => c.method === '4c')?.code).toBe(corner)
+    }
+    expect(deriveShapeCodes('⿸厂人').find(c => c.method === '4c')?.code).toBe('7128')
+    expect(deriveShapeCodes('⿴囗口').find(c => c.method === '4c')?.code).toBe('6060')
+  })
+
+  test('abstains on overlapping stroke sequences and unsupported or excessive IDS', () => {
+    expect(deriveShapeCodes('⿻木一').some(c => c.method === 'stroke')).toBe(false)
+    expect(deriveShapeCodes('⿾木')).toEqual([])
+    expect(deriveShapeCodes('⿰木'.repeat(100) + '木')).toEqual([])
+    expect(deriveShapeCodes('⿰木'.repeat(2000) + '木')).toEqual([])
+    expect(deriveShapeCodes('木')).toEqual([])
+  })
+
   test('deduplicates codes across multiple IDS claims', () => {
     const items = deriveShapeCodesForIds(['⿰氵青', '⿰氵青'])
     const methods = items.map(i => i.method)

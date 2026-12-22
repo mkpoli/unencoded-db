@@ -43,7 +43,7 @@ import { ORDER, PAGE, PAGE_SIZES, SEEDS, seedOf, type Order, type SourceSighting
 import { charOrderOf, pageOrderOf } from '$lib/book-order'
 import { cleanHandGlyph } from '$lib/hand-glyph'
 import { cleanCoordinates, cleanLocation } from '$lib/location'
-import { nextPrefix, parseShapeQuery, type DerivedShapeCode, type ShapeMethod } from '$lib/shape-codes'
+import { nextPrefix, normalizeShapeInput, parseShapeQuery, type DerivedShapeCode, type ShapeMethod } from '$lib/shape-codes'
 import { deriveShapeCodesForIds } from './shape-codes'
 import { buildFtsQuery, FTS_CLAUSES_MAX, ftsIndexText, ftsOrTerms } from '$lib/fts'
 
@@ -2991,7 +2991,8 @@ export type TotalRange =
 const rowsIn = (rows: number) => rows === 1 ? '= ?' : `IN (${Array(rows).fill('?')})`
 export const wordSize = (rows: number) => `SELECT count(*) AS n FROM (SELECT 1 FROM entry_tags WHERE tag ${rowsIn(rows)} LIMIT ${TOTAL_READ + 1})`
 export const ftsSize = `SELECT count(*) AS n FROM (SELECT 1 FROM entry_fts WHERE entry_fts MATCH ? LIMIT ${TOTAL_READ + 1})`
-export const shapeSize = `SELECT count(*) AS n FROM (SELECT DISTINCT entry_id FROM entry_shape_codes WHERE method = ? AND code >= ? AND code < ? LIMIT ${TOTAL_READ + 1})`
+// Probe code rows, not distinct records: DISTINCT before LIMIT can traverse an unbounded range.
+export const shapeSize = `SELECT count(*) AS n FROM (SELECT 1 FROM entry_shape_codes WHERE method = ? AND code >= ? AND code < ? LIMIT ${TOTAL_READ + 1})`
 
 function sameClauseRange(clause: SearchClause, from: TotalRange): boolean {
   if (from.tag !== undefined) return false
@@ -3026,7 +3027,7 @@ function foundFilter(plan: Plan, from: TotalRange) {
 function rangeFound(plan: Plan, from: TotalRange) {
   const { tests, values } = foundFilter(plan, from)
   if (from.shape) {
-    const range = `SELECT DISTINCT entry_id FROM entry_shape_codes WHERE method = ? AND code >= ? AND code < ? LIMIT ${TOTAL_READ}`
+    const range = `SELECT DISTINCT entry_id FROM (SELECT entry_id FROM entry_shape_codes WHERE method = ? AND code >= ? AND code < ? ORDER BY code, entry_id LIMIT ${TOTAL_READ})`
     return { range, tests, values: [from.shape.method, from.shape.code, nextPrefix(from.shape.code), ...values] }
   }
   const tagBranches = from.tag !== undefined ? [from.tag] : [...(from.words ?? [])]
@@ -3135,7 +3136,7 @@ export function foundStatements(db: D1Database, listing: Listing, from: TotalRan
   if (!plan) return null
   const { tests, values } = foundFilter(plan, from)
   if (from.shape) {
-    const range = `SELECT DISTINCT entry_id FROM entry_shape_codes WHERE method = ? AND code >= ? AND code < ? LIMIT ${TOTAL_READ}`
+    const range = `SELECT DISTINCT entry_id FROM (SELECT entry_id FROM entry_shape_codes WHERE method = ? AND code >= ? AND code < ? ORDER BY code, entry_id LIMIT ${TOTAL_READ})`
     return [db.prepare(`SELECT DISTINCT d.entry_id AS id FROM (${range}) d CROSS JOIN entries e ON e.id = d.entry_id WHERE e.hidden_at IS NULL AND e.merged_into IS NULL AND ${tests} ORDER BY d.entry_id DESC LIMIT ?`)
       .bind(from.shape.method, from.shape.code, nextPrefix(from.shape.code), ...values, limit)]
   }
@@ -4047,29 +4048,45 @@ export type ShapeCandidate = {
   description: string | null
 }
 
-/** Bounded prefix search over `entry_shape_codes` for interactive shape-code input (exact matches first). */
+/** Bounded prefix search over `entry_shape_codes` for interactive shape-code input (exact matches first, index-ordered). */
 export async function searchByShapeCode(db: D1Database, method: ShapeMethod, prefix: string, limit = 60): Promise<ShapeCandidate[]> {
+  prefix = normalizeShapeInput(method, prefix)
   if (!prefix) return []
-  const cap = Math.max(1, Math.min(limit, 120))
+  const cap = Number.isFinite(limit) ? Math.max(1, Math.min(Math.trunc(limit), 120)) : 60
   const upper = nextPrefix(prefix)
-  const { results } = await db.prepare(`
-    SELECT sc.entry_id AS id, sc.code, e.ids, e.layout, e.glyph, e.cover_key, e.sightings, e.description
-    FROM (
-      SELECT entry_id, code FROM entry_shape_codes
-      WHERE method = ? AND code >= ? AND code < ?
-      ORDER BY CASE WHEN code = ? THEN 0 ELSE 1 END, code, entry_id
-      LIMIT ?
-    ) sc
-    JOIN entries e ON e.id = sc.entry_id
-    WHERE e.hidden_at IS NULL AND e.merged_into IS NULL
-    ORDER BY CASE WHEN sc.code = ? THEN 0 ELSE 1 END, length(sc.code), e.sightings DESC, sc.code, sc.entry_id
-    LIMIT ?
-  `).bind(method, prefix, upper, prefix, cap * 3, prefix, cap).all<{
-    id: number; code: string; ids: string | null; layout: string | null; glyph: string | null; cover_key: string | null; sightings: number; description: string | null
-  }>()
+  type Row = { id: number; code: string; ids: string | null; layout: string | null; glyph: string | null; cover_key: string | null; sightings: number; description: string | null }
+  const [exactRes, prefixRes] = await db.batch<Row>([
+    db.prepare(`
+      SELECT sc.entry_id AS id, sc.code, e.ids, e.layout, e.glyph, e.cover_key, e.sightings, e.description
+      FROM (
+        SELECT entry_id, code FROM entry_shape_codes
+        WHERE method = ? AND code = ?
+        ORDER BY entry_id
+        LIMIT ?
+      ) sc
+      CROSS JOIN entries e ON e.id = sc.entry_id
+      WHERE e.hidden_at IS NULL AND e.merged_into IS NULL
+    `).bind(method, prefix, cap * 2),
+    db.prepare(`
+      SELECT sc.entry_id AS id, sc.code, e.ids, e.layout, e.glyph, e.cover_key, e.sightings, e.description
+      FROM (
+        SELECT entry_id, code FROM entry_shape_codes
+        WHERE method = ? AND code > ? AND code < ?
+        ORDER BY code, entry_id
+        LIMIT ?
+      ) sc
+      CROSS JOIN entries e ON e.id = sc.entry_id
+      WHERE e.hidden_at IS NULL AND e.merged_into IS NULL
+    `).bind(method, prefix, upper, cap * 2),
+  ])
   const seen = new Set<number>()
   const out: ShapeCandidate[] = []
-  for (const row of results) {
+  // Rank and deduplicate only the capped pools; repeated codes must not consume the result limit.
+  const rows = [...exactRes.results, ...prefixRes.results].sort((a, b) =>
+    Number(b.code === prefix) - Number(a.code === prefix)
+    || a.code.length - b.code.length || b.sightings - a.sightings
+    || (a.code < b.code ? -1 : a.code > b.code ? 1 : 0) || a.id - b.id)
+  for (const row of rows) {
     if (seen.has(row.id)) continue
     seen.add(row.id)
     out.push({
@@ -4077,12 +4094,7 @@ export async function searchByShapeCode(db: D1Database, method: ShapeMethod, pre
       recordCode: recordCode(row.id),
       exact: row.code === prefix,
     })
+    if (out.length >= cap) break
   }
   return out
-}
-
-/** Count distinct indexed records per shape-code method (bounded by method list). */
-export async function shapeCodeMethodCounts(db: D1Database): Promise<Record<string, number>> {
-  const { results } = await db.prepare('SELECT method, COUNT(DISTINCT entry_id) AS n FROM entry_shape_codes GROUP BY method').all<{ method: string; n: number }>()
-  return Object.fromEntries(results.map(r => [r.method, r.n]))
 }

@@ -18,7 +18,7 @@ export const SHAPE_METHOD_INFO: Record<ShapeMethod, ShapeMethodInfo> = {
   cj5: { id: 'cj5', prefixes: ['cj', 'cj5', 'cangjie', 'cangjie5', '倉頡', '仓颉'], keys: 'a–z', maxLen: 5, usesDigits: false },
   wb86: { id: 'wb86', prefixes: ['wb', 'wb86', 'wubi', 'wubi86', '五筆', '五笔'], keys: 'a–y', maxLen: 4, usesDigits: false },
   '4c': { id: '4c', prefixes: ['4c', '4corner', 'fc', '四角', '四角號碼', '四角号码'], keys: '0–9', maxLen: 4, usesDigits: true },
-  ashide: { id: 'ashide', prefixes: ['as', 'ashide', '葦手', '苇手'], keys: 'ア–ン', maxLen: 12, usesDigits: false },
+  ashide: { id: 'ashide', prefixes: ['as', 'ashide', '葦手', '苇手'], keys: 'ア–ン', maxLen: 5, usesDigits: false },
   stroke: { id: 'stroke', prefixes: ['st', 'stroke', '五筆畫', '五笔画', '筆畫', '笔画'], keys: '1–5 / hspnz', maxLen: 32, usesDigits: true },
 }
 
@@ -55,7 +55,7 @@ export function normalizeShapeInput(method: ShapeMethod, raw: string): string {
       return /^[0-9]{1,4}$/.test(trimmed) ? trimmed : ''
     case 'ashide': {
       const kata = trimmed.replace(/[ぁ-ゖ]/g, c => String.fromCharCode(c.charCodeAt(0) + 0x60))
-      return /^[ァ-ヶー]{1,12}$/.test(kata) ? kata : ''
+      return /^[ァ-ヶー]{1,5}$/.test(kata) ? kata : ''
     }
     case 'stroke': {
       const mapped = trimmed.toLowerCase().replace(/[hspnz一丨丿丶乙]/g, c => ({ h: '1', '一': '1', s: '2', '丨': '2', p: '3', '丿': '3', n: '4', '丶': '4', z: '5', '乙': '5' }[c] ?? c))

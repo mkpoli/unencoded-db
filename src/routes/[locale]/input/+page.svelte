@@ -2,7 +2,7 @@
   import { replaceState } from '$app/navigation'
   import { page } from '$app/state'
   import { browser } from '$app/environment'
-  import { untrack } from 'svelte'
+  import { onDestroy, untrack } from 'svelte'
   import CopyButton from '$lib/components/CopyButton.svelte'
   import HandGlyph from '$lib/components/HandGlyph.svelte'
   import IdsGlyph from '$lib/components/IdsGlyph.svelte'
@@ -30,6 +30,18 @@
 
   let requestSeq = 0
   let timer: ReturnType<typeof setTimeout> | null = null
+  let request: AbortController | null = null
+
+  function cancelPending() {
+    requestSeq++
+    if (timer) clearTimeout(timer)
+    timer = null
+    request?.abort()
+    request = null
+    loading = false
+  }
+
+  onDestroy(cancelPending)
 
   function syncUrl(nextMethod: ShapeMethod, nextQuery: string) {
     if (!browser) return
@@ -40,36 +52,45 @@
     replaceState(`${url.pathname}${url.search}`, page.state)
   }
 
-  async function fetchCandidates(nextMethod: ShapeMethod, raw: string) {
-    const clean = normalizeShapeInput(nextMethod, raw)
-    syncUrl(nextMethod, raw)
-    imePage = 0
-    if (!clean) {
-      candidates = []
-      glyphs = {}
-      loading = false
-      return
-    }
-    const seq = ++requestSeq
-    loading = true
+  async function fetchCandidates(nextMethod: ShapeMethod, clean: string, seq: number) {
+    if (seq !== requestSeq) return
+    const controller = new AbortController()
+    request = controller
     try {
-      const res = await fetch(`/api/input?method=${encodeURIComponent(nextMethod)}&q=${encodeURIComponent(clean)}&limit=60`)
+      const res = await fetch(`/api/input?method=${encodeURIComponent(nextMethod)}&q=${encodeURIComponent(clean)}&limit=60`, { signal: controller.signal })
       if (!res.ok || seq !== requestSeq) return
       const payload = await res.json() as { candidates: ShapeCandidate[]; glyphs: Record<number, string> }
       if (seq !== requestSeq) return
       candidates = payload.candidates
       glyphs = payload.glyphs
+    } catch {
+      // Aborted or failed lookups leave the current query's candidate list empty.
     } finally {
-      if (seq === requestSeq) loading = false
+      if (seq === requestSeq) {
+        request = null
+        loading = false
+      }
     }
   }
 
   function scheduleFetch(nextMethod: ShapeMethod, raw: string) {
-    if (timer) clearTimeout(timer)
-    timer = setTimeout(() => { void fetchCandidates(nextMethod, raw) }, 90)
+    cancelPending()
+    candidates = []
+    glyphs = {}
+    imePage = 0
+    syncUrl(nextMethod, raw)
+    const clean = normalizeShapeInput(nextMethod, raw)
+    if (!clean) return
+    const seq = requestSeq
+    loading = true
+    timer = setTimeout(() => {
+      timer = null
+      void fetchCandidates(nextMethod, clean, seq)
+    }, 90)
   }
 
   function selectMethod(next: ShapeMethod) {
+    cancelPending()
     method = next
     query = ''
     candidates = []
@@ -80,6 +101,7 @@
   }
 
   function pickCandidate(item: ShapeCandidate) {
+    cancelPending()
     buffer = buffer ? `${buffer} ${item.recordCode}` : item.recordCode
     query = ''
     candidates = []
@@ -133,7 +155,7 @@
 
   function clearQuery() {
     query = ''
-    void fetchCandidates(method, '')
+    scheduleFetch(method, '')
     inputEl?.focus()
   }
 </script>
@@ -161,7 +183,6 @@
         onclick={() => selectMethod(id)}
       >
         <span>{t(`input.method.${id}`)}</span>
-        {#if data.counts[id]}<span class="n">{data.counts[id]}</span>{/if}
       </button>
     {/each}
   </div>

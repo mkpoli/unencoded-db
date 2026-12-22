@@ -1,147 +1,13 @@
-// Build compact component lookup tables for IDS-based shape-code derivation
-// (Four-Corner, Cangjie 5, Wubi 86, Ashide, Five-Stroke) from han-input's pinned cache.
-// Usage: bun scripts/build-shape-tables.ts [cache-dir]
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+// Build compact component tables from pinned sources; held-out labels never enter this module.
+// Usage: HAN_INPUT_CACHE=<cache-dir> bun scripts/build-shape-tables.ts
+import { writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { isNode, parse, type IdsPart } from 'ids-input'
-
-const CACHE = resolve(
-  process.argv[2]
-    ?? process.env.HAN_INPUT_CACHE
-    ?? (existsSync(resolve(import.meta.dirname, '../../han-input/cache')) ? resolve(import.meta.dirname, '../../han-input/cache') : resolve(import.meta.dirname, '../../../han-input/cache')),
-)
-const OUT = resolve(import.meta.dirname, '../src/lib/data/shape-tables.json')
-
-function mustRead(name: string): Buffer {
-  const path = resolve(CACHE, name)
-  if (!existsSync(path)) throw new Error(`Missing cache file: ${path}`)
-  return readFileSync(path)
-}
-
-// 1. Load CHISE IDS tables to discover all IDS components and evaluate derivation accuracy.
-const idsFiles = readdirSync(CACHE).filter(f => /^IDS-UCS-.*\.txt$/.test(f)).sort()
-if (!idsFiles.length) throw new Error(`No IDS-UCS-*.txt files in ${CACHE}`)
-
-const idsMap = new Map<string, string>()
-const componentSet = new Set<string>()
-for (const file of idsFiles) {
-  for (const line of mustRead(file).toString('utf8').split(/\r?\n/)) {
-    if (!line || line.startsWith(';')) continue
-    const parts = line.split('\t')
-    if (parts.length < 3) continue
-    const ch = parts[1], seq = parts[2]
-    if (!ch || !seq || seq.includes('&') || seq.includes('？')) continue
-    if ([...ch].length === 1 && seq !== ch && !idsMap.has(ch)) idsMap.set(ch, seq)
-    for (const c of seq.replace(/[\u2FF0-\u2FFF\u31EF&;A-Za-z0-9\-？\[\]()]/g, '')) {
-      if ([...c].length === 1) componentSet.add(c)
-    }
-  }
-}
-// Also include CJK Radicals Supplement (2E80–2EFF), Kangxi Radicals (2F00–2FDF), CJK Strokes (31C0–31EF)
-for (let cp = 0x2E80; cp <= 0x2FDF; cp++) componentSet.add(String.fromCodePoint(cp))
-for (let cp = 0x31C0; cp <= 0x31EF; cp++) componentSet.add(String.fromCodePoint(cp))
-
-const allIdsChars = [...idsMap.keys()]
-const testSet = new Set(allIdsChars.filter((_, i) => i % 5 === 0))
-const trainSet = new Set(allIdsChars.filter((_, i) => i % 5 !== 0))
-
-const bump = (m: Map<string, Map<string, number>>, k: string, v: string) => {
-  let inner = m.get(k)
-  if (!inner) { inner = new Map(); m.set(k, inner) }
-  inner.set(v, (inner.get(v) ?? 0) + 1)
-}
-const bestOf = (m: Map<string, Map<string, number>>, minCount = 3, minRatio = 0.5) => {
-  const out = new Map<string, string>()
-  for (const [k, inner] of m) {
-    let bestV = '', bestN = 0, total = 0
-    for (const [v, n] of inner) { total += n; if (n > bestN) { bestN = n; bestV = v } }
-    if (total >= minCount && bestN / total >= minRatio) out.set(k, bestV)
-  }
-  return out
-}
-
-// 2. Load Four-Corner (4corner.cin)
-const fcMap = new Map<string, string[]>()
-{
-  let inDef = false
-  for (const line of mustRead('raw.githubusercontent.com_chinese-opendesktop_cin-tables_HEAD_4corner.cin').toString('utf8').split(/\r?\n/)) {
-    if (line.startsWith('%chardef begin')) { inDef = true; continue }
-    if (line.startsWith('%chardef end')) { inDef = false; continue }
-    if (!inDef || !line) continue
-    const [code, ch] = line.trim().split(/\s+/)
-    if (!code || !ch || [...ch].length !== 1 || !/^\d{4}$/.test(code)) continue
-    const arr = fcMap.get(ch) ?? []
-    if (!arr.includes(code)) arr.push(code)
-    fcMap.set(ch, arr)
-  }
-}
-
-// 3. Load Cangjie 5 (base + extended)
-const cjMap = new Map<string, string[]>()
-for (const file of [
-  'raw.githubusercontent.com_rime_rime-cangjie_HEAD_cangjie5.base.dict.yaml',
-  'raw.githubusercontent.com_rime_rime-cangjie_HEAD_cangjie5.extended.dict.yaml',
-]) {
-  let body = false
-  for (const line of mustRead(file).toString('utf8').split(/\r?\n/)) {
-    if (line === '...') { body = true; continue }
-    if (!body || !line || line.startsWith('#')) continue
-    const [ch, code] = line.split('\t')
-    if (!ch || !code || [...ch].length !== 1 || !/^[a-z]{1,5}$/.test(code)) continue
-    const arr = cjMap.get(ch) ?? []
-    if (!arr.includes(code)) arr.push(code)
-    cjMap.set(ch, arr)
-  }
-}
-
-// 4. Load Wubi 86
-const wbMap = new Map<string, string[]>()
-{
-  let body = false
-  for (const line of mustRead('raw.githubusercontent.com_rime_rime-wubi_HEAD_wubi86.dict.yaml').toString('utf8').split(/\r?\n/)) {
-    if (line === '...') { body = true; continue }
-    if (!body || !line || line.startsWith('#')) continue
-    const [ch, code] = line.split('\t')
-    if (!ch || !code || [...ch].length !== 1 || !/^[a-y]{1,4}$/.test(code)) continue
-    const arr = wbMap.get(ch) ?? []
-    if (!arr.includes(code)) arr.push(code)
-    wbMap.set(ch, arr)
-  }
-}
-const wbFull = new Map<string, string>()
-for (const [ch, codes] of wbMap) {
-  wbFull.set(ch, [...codes].sort((a, b) => b.length - a.length)[0])
-}
-
-// 5. Load Ashide v5
-const ashideMap = new Map<string, string[]>()
-{
-  const toKata = (s: string) => s.replace(/[ぁ-ゖ]/g, c => String.fromCharCode(c.charCodeAt(0) + 0x60))
-  const text = new TextDecoder('utf-16le').decode(mustRead('ashide050.txt'))
-  for (const line of text.split(/\r?\n/)) {
-    if (!line || line.startsWith('!') || line.startsWith('\ufeff!')) continue
-    const [rawCode, ch] = line.split('\t')
-    if (!rawCode || !ch || [...ch].length !== 1) continue
-    const base = toKata(rawCode.replace(/[ぁぃぅぇぉ]$/, ''))
-    if (!base) continue
-    const arr = ashideMap.get(ch) ?? []
-    if (!arr.includes(base)) arr.push(base)
-    ashideMap.set(ch, arr)
-  }
-}
-
-// 6. Load Five-Stroke (rime-stroke)
-const strokeMap = new Map<string, string>()
-{
-  let body = false
-  for (const line of mustRead('raw.githubusercontent.com_rime_rime-stroke_HEAD_stroke.dict.yaml').toString('utf8').split(/\r?\n/)) {
-    if (line === '...') { body = true; continue }
-    if (!body || !line || line.startsWith('#')) continue
-    const [ch, code] = line.split('\t')
-    if (!ch || !code || [...ch].length !== 1 || !/^[hspnz]+$/.test(code)) continue
-    if (!strokeMap.has(ch)) strokeMap.set(ch, code)
-  }
-}
+import { idsMap, componentSet, trainSet, testSet, heldOutLabels, fcMap, cjMap, wbMap, wbFull, ashideMap, strokeMap, bump, bestOf } from './lib/shape-sources'
+const outputArg = process.argv.indexOf('--output')
+const OUT = outputArg >= 0 ? resolve(process.argv[outputArg + 1]) : resolve(import.meta.dirname, '../src/lib/data/shape-tables.json')
+// Keep the evaluation labels out of component dictionaries and every inference step.
+for (const ch of heldOutLabels) for (const map of [fcMap, cjMap, wbMap, wbFull, ashideMap, strokeMap]) map.delete(ch)
 
 // --- Learn positional Four-Corner pairs (L, R, T, B) ---
 const fcPos = { L: new Map<string, Map<string, number>>(), R: new Map<string, Map<string, number>>(), T: new Map<string, Map<string, number>>(), B: new Map<string, Map<string, number>>() }
@@ -215,64 +81,123 @@ const WB86_ROOTS: Record<string, string> = {
   '母': 'x', '弓': 'x', '匕': 'x', '幺': 'x', '糸': 'x', '糹': 'x', '纟': 'x', '⺓': 'x', '乡': 'x',
 }
 
-// Empirically detect the exact root sequence of components appearing on the right of 1-root left radicals!
-// If `a` is a 1-root radical (key `ka`) and `ch = ⿰(a, b)` has 4-letter code `ka + r1 + r2 + r3`:
-// - If `b` has 2 roots: `r3` is a 識別碼, so `b`'s roots are `r1 + r2`.
-// - If `b` has 3+ roots: `b`'s roots are `r1 + r2 + ... + r3` (first 2 + last)!
-const wbRightSuffix = new Map<string, Map<string, number>>()
-const wbLeftPrefix = new Map<string, Map<string, number>>()
-for (const ch of trainSet) {
-  const code = wbFull.get(ch)
-  if (!code || code.length !== 4) continue
-  const p = parse(idsMap.get(ch)!)
-  if (p.problem || !isNode(p.tree) || p.tree.parts.length !== 2) continue
-  const [a, b] = p.tree.parts
-  if (typeof a === 'string' && typeof b === 'string') {
-    const ka = WB86_ROOTS[a]
-    if (ka && code[0] === ka) {
-      // Check if b's own wbFull is 3 letters (2 roots + shibie) or 4 letters
-      const bf = wbFull.get(b)
-      if (bf && bf.length === 4 && bf.startsWith(code.slice(1, 3))) {
-        // code[3] is b's true last root (NOT shibie) whenever b has >=3 roots!
-        bump(wbRightSuffix, b, code.slice(1))
-      }
-    }
-    const kb = WB86_ROOTS[b]
-    if (kb && code[3] === kb) {
-      bump(wbLeftPrefix, a, code.slice(0, 3))
-    }
-  }
-}
-const wbLearnedRight = bestOf(wbRightSuffix, 2, 0.6)
-
-// Compute clean root sequence for every component
-function wbRootsOf(ch: string, depth = 0): string | null {
+// Correct multi-root shapes that occur in mnemonic names but are not atomic roots.
+// Wubi 86 rules and source references: docs/shape-codes.md.
+for (const ch of '革羊占骨丘反瓜且魚鱼角欠久氏主永戶户門糸糹乡矛戏飠饣皮早巾牙东冊册舟辛民眉') delete WB86_ROOTS[ch]
+Object.assign(WB86_ROOTS, { '彡': 'e', '爫': 'e', '⺤': 'e', '⺥': 'e', '𠆢': 'w', '𠂉': 't', '䒑': 'u', '龴': 'c', '巛': 'v', '糹': 'x', '虍': 'ha', '衤': 'pu', '⻂': 'pu' })
+const wbMemo = new Map<string, string | null>()
+function wbRootsOf(ch: string, visiting = new Set<string>()): string | null {
   if (WB86_ROOTS[ch]) return WB86_ROOTS[ch]
-  const learned = wbLearnedRight.get(ch)
-  if (learned) return learned
+  if (visiting.has(ch)) return null
+  if (wbMemo.has(ch)) return wbMemo.get(ch)!
   const full = wbFull.get(ch)
-  if (full) {
-    if (full.length === 4 && full[0] === full[1] && full[1] === full[2] && full[2] === full[3]) return full[0]
-    if (full.length <= 2) return full
-    if (full.length === 3) return full.slice(0, 2) // 2 roots + shibie
-    // 4-letter code: check if IDS decomposition gives exact roots
-    if (depth < 3) {
-      const ids = idsMap.get(ch)
-      if (ids) {
-        const p = parse(ids)
-        if (!p.problem && isNode(p.tree)) {
-          const parts = p.tree.parts.map(part => typeof part === 'string' ? wbRootsOf(part, depth + 1) : null)
-          if (parts.every(Boolean)) {
-            const joined = (parts as string[]).join('')
-            if (joined.length >= 2 && joined.length <= 6) return joined.length <= 4 ? joined : joined.slice(0, 3) + joined[joined.length - 1]
-          }
-        }
-      }
-    }
-    return full
+  visiting.add(ch)
+  function roots(node: IdsPart): string | null {
+    if (typeof node === 'string') return wbRootsOf(node, visiting)
+    if (!isNode(node) || !'⿰⿱⿲⿳⿴⿵⿶⿷⿸⿹⿺'.includes(node.op)) return null
+    const parts = node.parts.map(roots)
+    if (parts.some(p => !p)) return null
+    const raw = typeof node.parts[0] === 'string' ? node.parts[0] : ''
+    if (node.op === '⿺' && raw && '辶⻌⻍⻎廴'.includes(raw)) parts.reverse()
+    return parts.join('')
   }
-  return null
+  const ids = idsMap.get(ch)
+  const parsed = ids ? parse(ids) : null
+  const joined = parsed && !parsed.problem ? roots(parsed.tree) : null
+  visiting.delete(ch)
+  let result: string | null = null
+  if (joined && (!full || (joined.length >= 4
+      ? joined.slice(0, 3) + joined.at(-1) === full
+      : full.startsWith(joined) && full.length === joined.length + 1))) result = joined
+  // Three-letter full codes have two roots and a discriminator, except the root cases above.
+  else if (full) result = full.length === 3 ? full.slice(0, 2) : full
+  wbMemo.set(ch, result)
+  return result
 }
+
+// Recover component roots from training compounds. Only accept candidates that reproduce
+// the complete code, including the discriminator; four-letter suffixes are not assumed atomic.
+const wbContext = new Map<string, Map<string, number>>()
+const idsStroke: Record<string, string> = { h:'g', s:'h', p:'t', n:'y', z:'n' }
+for (const ch of trainSet) {
+  const full = wbFull.get(ch), seq = idsMap.get(ch)!
+  const p = parse(seq)
+  if (!full || p.problem || !isNode(p.tree) || p.tree.op !== '⿰') continue
+  const [a,b] = p.tree.parts
+  if (typeof a !== 'string' || typeof b !== 'string' || WB86_ROOTS[a]?.length !== 1 || !full.startsWith(WB86_ROOTS[a])) continue
+  const tail = full.slice(1), st = strokeMap.get(b)
+  const base = wbRootsOf(b)
+  if (tail.length === 2) bump(wbContext, b, tail.slice(0,1))
+  else if (tail.length === 3) {
+    const end = st ? idsStroke[st.at(-1)!] : null
+    if (base?.length === 2 && tail === base + end) bump(wbContext,b,base)
+    else bump(wbContext,b,tail)
+  }
+}
+const wbLearned = bestOf(wbContext, 3, 0.8)
+
+const wbStructureVotes = new Map<string, Map<string, number>>()
+const wbLastVotes = new Map<string, Map<string, number>>()
+const discriminators = ['gfd', 'hjk', 'tre', 'yui', 'nbv']
+for (const ch of trainSet) {
+  const full = wbFull.get(ch), p = parse(idsMap.get(ch)!)
+  if (!full || p.problem || !isNode(p.tree) || p.tree.parts.length !== 2) continue
+  const [a,b] = p.tree.parts
+  if (typeof a !== 'string' || typeof b !== 'string') continue
+  const ra = wbRootsOf(a), rb = wbLearned.get(b) ?? wbRootsOf(b)
+  if (!ra || !rb || ra + rb !== full.slice(0,-1)) continue
+  const key = full.at(-1)!, zone = discriminators.findIndex(keys => keys.includes(key))
+  if (zone < 0) continue
+  bump(wbStructureVotes, p.tree.op + a, String(discriminators[zone].indexOf(key)))
+  bump(wbLastVotes, b, 'hspnz'[zone])
+}
+const wbStructure = bestOf(wbStructureVotes,3,0.9), wbLast = bestOf(wbLastVotes,3,0.9)
+
+// Positional forms learned only from training targets. Recover a component by stripping
+// a known neighbour, never by looking up the code of an entire test IDS.
+const cjHeadVotes = new Map<string, Map<string, number>>()
+const cjBodyVotes = new Map<string, Map<string, number>>()
+const stVotes = new Map<string, Map<string, number>>()
+const ends = (s: string, n: number) => s.length <= n ? s : s.slice(0, n - 1) + s.at(-1)
+for (const ch of trainSet) {
+  const p = parse(idsMap.get(ch)!)
+  if (p.problem || !isNode(p.tree) || !['⿰', '⿱'].includes(p.tree.op)) continue
+  const [a,b] = p.tree.parts
+  if (typeof a !== 'string' || typeof b !== 'string') continue
+  const truth = cjMap.get(ch)?.[0], ac = cjMap.get(a)?.[0], bc = cjMap.get(b)?.[0]
+  if (truth && ac) {
+    const head = ends(ac,2)
+    if (truth.startsWith(head) && truth.length > head.length && truth.length - head.length <= 3) bump(cjBodyVotes, b, truth.slice(head.length))
+  }
+  if (truth && bc) {
+    const body = ends(bc,3)
+    if (truth.endsWith(body) && truth.length > body.length && truth.length - body.length <= 2) bump(cjHeadVotes, a, truth.slice(0,-body.length))
+  }
+  const stroke = strokeMap.get(ch), sa = strokeMap.get(a), sb = strokeMap.get(b)
+  if (stroke && sb && stroke.endsWith(sb) && stroke.length > sb.length) bump(stVotes, p.tree.op + '0' + a, stroke.slice(0,-sb.length))
+  if (stroke && sa && stroke.startsWith(sa) && stroke.length > sa.length) bump(stVotes, p.tree.op + '1' + b, stroke.slice(sa.length))
+}
+const cjHead = bestOf(cjHeadVotes,3,0.7), cjBody = bestOf(cjBodyVotes,3,0.7)
+const stPos = bestOf(stVotes,3,0.8)
+
+// Corner channels exposed by enclosure operators. Interior and exterior observations
+// stay separate, so this cannot memorize an entire compound.
+const fcExterior = new Map<string, Map<string, number>>()
+const fcInterior = new Map<string, Map<string, number>>()
+const fcChannels: Record<string, [number[], number[]]> = {
+  '⿴': [[0,1],[2,3]], '⿵': [[0,1],[2,3]], '⿶': [[2,3],[0,1]],
+  '⿷': [[0,1,2,3],[]], '⿸': [[0,1,2],[3]], '⿹': [[0,1,3],[2]], '⿺': [[2,3],[0,1]],
+}
+for (const ch of trainSet) {
+  const truth = fcMap.get(ch)?.[0], p = parse(idsMap.get(ch)!)
+  if (!truth || p.problem || !isNode(p.tree)) continue
+  const channels = fcChannels[p.tree.op]
+  if (!channels) continue
+  const [a,b] = p.tree.parts
+  if (typeof a === 'string') bump(fcExterior,p.tree.op+a,channels[0].map(i=>truth[i]).join(''))
+  if (typeof b === 'string' && channels[1].length) bump(fcInterior,p.tree.op+b,channels[1].map(i=>truth[i]).join(''))
+}
+const fcOuter = bestOf(fcExterior,3,0.75), fcInner = bestOf(fcInterior,3,0.75)
 
 // Assemble compact tables restricted to `componentSet`
 const fc: Record<string, string> = {}
@@ -286,8 +211,9 @@ for (const ch of componentSet) {
   if (f) fc[ch] = f
   const c = cjMap.get(ch)?.[0]
   if (c) cj[ch] = c
-  const w = wbRootsOf(ch)
-  if (w) wb[ch] = w
+  const baseRoots = wbRootsOf(ch), contextual = wbLearned.get(ch)
+  const w = baseRoots?.length === 4 && contextual === baseRoots.slice(0,3) ? contextual : baseRoots
+  if (w) wb[ch] = w.length > 4 ? w.slice(0,3) + w.at(-1) : w
   const a = ashideMap.get(ch)?.[0]
   if (a) as[ch] = a
   const s = strokeMap.get(ch)
@@ -302,7 +228,32 @@ const mapToObj = (m: Map<string, string>) => {
   return obj
 }
 
+// Label-free decompositions fill missing component references; depth/cycle checks are
+// performed by the server. Only component IDS are shipped, never target-code pairs.
+const componentIds: Record<string, string> = {}
+for (const ch of componentSet) {
+  const seq = idsMap.get(ch)
+  if (seq && (!cj[ch] && !as[ch] && !st[ch])) componentIds[ch] = seq
+}
+// Omit learned values identical to the reference fallback.
+for (const [ch,v] of cjHead) if (v === ends(cj[ch] ?? '',2)) cjHead.delete(ch)
+for (const [ch,v] of cjBody) if (v === ends(cj[ch] ?? '',3)) cjBody.delete(ch)
+for (const [key,v] of stPos) if (v === st[key.slice(2)]) stPos.delete(key)
+for (const map of [asL, asR]) for (const [ch,v] of map) if (v === as[ch]) map.delete(ch)
+for (const [ch,v] of wbLearned) if (v === wb[ch]) wbLearned.delete(ch)
+for (const [ch,base] of Object.entries(fc)) {
+  if (fcL.get(ch) === base[0] + base[2]) fcL.delete(ch)
+  if (fcR.get(ch) === (base[1] === '0' ? base[0] : base[1]) + (base[3] === '0' ? base[2] : base[3])) fcR.delete(ch)
+  if (fcT.get(ch) === base.slice(0,2)) fcT.delete(ch)
+  if (fcB.get(ch) === base.slice(2)) fcB.delete(ch)
+}
 const payload = {
+  fcOuter: Object.fromEntries(fcOuter), fcInner: Object.fromEntries(fcInner),
+  componentIds,
+  wbRight: mapToObj(wbLearned),
+  wbStructure: Object.fromEntries(wbStructure), wbLast: mapToObj(wbLast),
+  cjHead: mapToObj(cjHead), cjBody: mapToObj(cjBody),
+  stPos: Object.fromEntries(stPos),
   fc,
   fcL: mapToObj(fcL),
   fcR: mapToObj(fcR),
@@ -317,8 +268,9 @@ const payload = {
 }
 
 const json = JSON.stringify(payload)
+if (Buffer.byteLength(json) >= 950_000) throw new Error('Shape tables exceed the 950 KB budget')
 writeFileSync(OUT, json)
-console.log(`Wrote ${OUT} (${(json.length / 1024).toFixed(1)} KB)`)
+console.log(`Wrote src/lib/data/shape-tables.json (${(Buffer.byteLength(json) / 1024).toFixed(1)} KiB)`)
 console.log({
   components: componentSet.size,
   fc: Object.keys(fc).length,
