@@ -12,7 +12,7 @@
         "fast-png": "8.0.0",
         "fflate": "^0.8.3",
         "fonteditor-core": "^2.6.3",
-        "han-compose": "github:mkpoli/han-compose#192a3d8221018c304633c4aecb7200c52c9e0067",
+        "han-compose": "github:mkpoli/han-compose#60d1bc179322d8c25168033e654a52d37763c58d",
         "han-variants": "github:mkpoli/han-variants#226d08a230a5425f607addcd22d97c03e964eb7a",
         "ids-input": "github:mkpoli/ids-input#2db80c1cbf16c7f724dcab77f26ae07dc6e669a3",
         "jose": "^6.2.15",
@@ -375,7 +375,7 @@
 
     "gopd": ["gopd@1.2.0", "", {}, "sha512-ZUKRh6/kUFoAiTAtTYPZJ3hw9wNxx+BIBOijnlG9PnrJsCcSjs1wyyD6vJpaYtgnzDrKYRSqf3OO6Rfa93xsRg=="],
 
-    "han-compose": ["han-compose@github:mkpoli/han-compose#192a3d8", { "dependencies": { "clipper-lib": "6.4.2", "d3-contour": "4.0.2" }, "bin": { "han-compose-typst": "bin/han-compose-typst.js" } }, "mkpoli-han-compose-192a3d8", "sha512-ci+jQabm/NMvoKyyeNYP83Rgkn8Fx7splqArSuaqYcYmgwC/XmO72ZhbhhoMp9KQRcav3ag2BnpzsByvMRb3AA=="],
+    "han-compose": ["han-compose@github:mkpoli/han-compose#60d1bc1", { "dependencies": { "clipper-lib": "6.4.2", "d3-contour": "4.0.2" }, "bin": { "han-compose-typst": "bin/han-compose-typst.js" } }, "mkpoli-han-compose-60d1bc1", "sha512-LwK9jSJNwpUfUn5Cs3m3S8K7j+LdyTEmITlq/dodNx1PxJKqBqMCv9QUL2A4JGzxtxkFj47X4tZm32B7a2mJUA=="],
 
     "han-variants": ["han-variants@github:mkpoli/han-variants#226d08a", {}, "mkpoli-han-variants-226d08a", "sha512-i6X8ef7Abfzg+7Xs1c64+NBMgowJASJkwxVsYjQdaLov3CsD1Ign374F+G7+HM18VCBabnNDtBFJydKX8FNHpg=="],
 
