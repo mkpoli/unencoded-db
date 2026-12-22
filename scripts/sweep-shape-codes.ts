@@ -1,4 +1,4 @@
-import { resolveShapeCodes } from '../src/lib/server/shape-codes'
+import { resolveShapeCodeIndex } from '../src/lib/server/shape-codes'
 import { isShapeMethod, normalizeShapeInput, type DerivedShapeCode } from '../src/lib/shape-codes'
 import { executeD1, importD1 } from './d1'
 
@@ -38,7 +38,7 @@ export function shapeCodeUpdates(held: readonly HeldCode[], described: readonly 
   const updates: string[] = []
 
   for (const [entryId, entry] of byEntry) {
-    for (const { method, code } of resolveShapeCodes(entry.ids, entry.overrides)) {
+    for (const { method, code } of resolveShapeCodeIndex(entry.ids, entry.overrides)) {
       const k = key(entryId, method, code)
       want.add(k)
       if (!have.has(k)) {

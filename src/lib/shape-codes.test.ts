@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { nextPrefix, normalizeShapeInput, parseShapeQuery } from './shape-codes'
-import { deriveShapeCodes, deriveShapeCodesForIds } from './server/shape-codes'
+import { deriveShapeCodeCandidates, deriveShapeCodes, deriveShapeCodesForIds, resolveShapeCodeIndex } from './server/shape-codes'
 
 describe('shape-codes derivation from IDS', () => {
   test('derives Cangjie 5, Wubi 86, Four-Corner, Ashide, and Five-Stroke for ⿰氵青 (清)', () => {
@@ -101,5 +101,17 @@ describe('shape-codes derivation from IDS', () => {
     expect(nextPrefix('abc')).toBe('abd')
     expect(nextPrefix('35')).toBe('36')
     expect(nextPrefix('アシ')).toBe('アジ')
+  })
+
+  test('derives bounded candidates with primary first and respects manual overrides in search index', () => {
+    const primary = Object.fromEntries(deriveShapeCodes('⿺辶首').map(c => [c.method, c.code]))
+    const candidates = deriveShapeCodeCandidates('⿺辶首', 2)
+    for (const [method, code] of Object.entries(primary)) {
+      expect(candidates[method as keyof typeof candidates][0]).toBe(code)
+      expect(candidates[method as keyof typeof candidates].length).toBeLessThanOrEqual(2)
+    }
+    const indexed = resolveShapeCodeIndex(['⿺辶首'], [{ method: 'wb86', code: 'zzzz' }], 2)
+    expect(indexed.filter(item => item.method === 'wb86')).toEqual([{ method: 'wb86', code: 'zzzz' }])
+    expect(indexed.some(item => item.method === 'cj5' && item.code === primary.cj5)).toBe(true)
   })
 })
