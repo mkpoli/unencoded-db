@@ -15,8 +15,10 @@
   import { sourceData } from '$lib/structured-data'
   import { ARCHIVES_MAX, ARCHIVE_URL_MAX } from '$lib/source-archives'
   import { PUBLICATION_KINDS, SOURCE_KINDS } from '$lib/scripts'
+  import { SOURCE_SIGHTING_SORTS, type SourceSightingSort } from '$lib/order'
   let { data, form } = $props()
   const source = $derived(data.source)
+  const sortedHref = (sort: SourceSightingSort) => sort === 'added' ? href(`/source/${source.id}`) : href(`/source/${source.id}?sort=${sort}`)
   const directCount = $derived(data.sightings.filter(sighting => !sighting.via).length)
   const editValues = $derived(form?.citationValues ?? source)
   const heading = $derived(sourceHeading(source, t))
@@ -182,7 +184,12 @@
   {/if}
   {#if data.sightings.length}
   <section class="stack">
-    <div class="row"><h2>{t('entry.sightings')}</h2><span class="badge">{data.sightings.length}</span><span class="badge">{t(records === 1 ? 'source.record' : 'source.records', { n: records })}</span></div>
+    <div class="row sightings-head">
+      <div class="row"><h2>{t('entry.sightings')}</h2><span class="badge">{data.sightings.length}</span><span class="badge">{t(records === 1 ? 'source.record' : 'source.records', { n: records })}</span></div>
+      <nav class="sort" aria-label={t('source.sort')}>
+        {#each SOURCE_SIGHTING_SORTS as sort}<a class="chip" class:on={data.sort === sort} aria-current={data.sort === sort ? 'true' : undefined} href={sortedHref(sort)}>{t(`source.sort.${sort}`)}</a>{/each}
+      </nav>
+    </div>
     {#each data.sightings as sighting (sighting.id)}
       {@const tile = sighting.tile}
       <article class="panel seen" id="sighting-{sighting.id}">
@@ -260,7 +267,8 @@
   .note { margin:0; white-space:pre-wrap; overflow-wrap:anywhere }
   .named-quote { max-width:75ch; margin:0; padding:2px 0 2px 10px; border-left:2px solid var(--line-strong); white-space:pre-wrap; overflow-wrap:anywhere }
   .lineage { gap:12px }
-  .lineage-head { justify-content:space-between; align-items:baseline }
+  .lineage-head, .sightings-head { justify-content:space-between; align-items:baseline }
+  .sort { display:flex; flex-wrap:wrap; gap:4px }
   .lineage-cols { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr)); gap:14px 20px }
   .lineage-col { gap:6px; min-width:0 }
   .lineage-col h3 { font-size:12.5px; color:var(--muted); font-weight:600 }

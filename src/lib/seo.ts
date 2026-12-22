@@ -13,7 +13,9 @@ const LIST_PARAMS: Record<string, readonly string[]> = {
 const PART_LIST_PARAMS = ['func', 'unlabeled', 'after'] as const
 const TAG_LIST_PARAMS = ['after', 'mode'] as const
 const COPY_LIST_PARAMS = ['after'] as const
+const SOURCE_LIST_PARAMS = ['sort', 'before', 'archivesBefore'] as const
 const COPY_PATH = /^\/sources\/copy\/[a-z0-9][a-z0-9-]*$/
+const SOURCE_PATH = /^\/source\/[1-9]\d*$/
 
 function isTagPath(path: string): boolean {
   if (!path.startsWith('/tag/')) return false
@@ -51,6 +53,7 @@ function listParamsFor(path: string): readonly string[] | undefined {
   if (path.startsWith('/part/')) return PART_LIST_PARAMS
   if (path.startsWith('/tag/')) return TAG_LIST_PARAMS
   if (path.startsWith('/sources/copy/')) return COPY_LIST_PARAMS
+  if (SOURCE_PATH.test(path)) return SOURCE_LIST_PARAMS
   return undefined
 }
 

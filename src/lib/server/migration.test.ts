@@ -977,7 +977,7 @@ test('0082 retires existing service identities without touching namesakes or los
   const raw = new Database(':memory:')
   raw.exec('PRAGMA foreign_keys = ON')
   for (const name of readdirSync(join(import.meta.dir, '../../../migrations')).sort()) {
-    if (name < '0082' || name === '0083_entry_fts.sql' || name === '0084_part_script.sql' || name === '0087_status_of.sql') raw.exec(migration(name))
+    if (name < '0082' || name === '0083_entry_fts.sql' || name === '0084_part_script.sql' || name === '0087_status_of.sql' || name === '0090_sighting_book_order.sql') raw.exec(migration(name))
   }
   raw.exec(`INSERT INTO people(id, name, agent, created_at) VALUES
     ('00000000a71a', 'Shared', 1, '2026'), ('00000000a4c1', 'Archive', 1, '2026'),
@@ -991,4 +991,35 @@ test('0082 retires existing service identities without touching namesakes or los
   expect(raw.query('SELECT created_by FROM sightings WHERE entry_id = ?').get(id)).toEqual({ created_by: '00000000a71a' })
   expect(raw.query('SELECT actor FROM revisions WHERE entry_id = ?').all(id)).toEqual([{ actor: '00000000a71a' }, { actor: '00000000a71a' }])
   expect(raw.query('PRAGMA foreign_key_check').all()).toEqual([])
+})
+
+test('0090 backfills page_order and char_order and indexes sightings_by_source_book', () => {
+  const all = readdirSync(join(import.meta.dir, '../../../migrations')).filter(name => name.endsWith('.sql')).sort()
+  const raw = new Database(':memory:')
+  raw.exec('PRAGMA foreign_keys = ON')
+  for (const name of all.filter(name => name < '0090')) raw.exec(migration(name))
+  raw.exec("INSERT INTO people(id, name, created_at) VALUES ('p', 'Person', '2026')")
+  raw.exec("INSERT INTO sources(id, hash, title, records) VALUES (1, 'h1', 'Book', 4)")
+  raw.exec(`INSERT INTO entries(id, sightings, created_by, created_at, updated_at) VALUES
+    (1, 1, 'p', '2026', '2026'), (2, 1, 'p', '2026', '2026'),
+    (3, 1, 'p', '2026', '2026'), (4, 1, 'p', '2026', '2026')`)
+  raw.exec(`INSERT INTO sightings(id, entry_id, first_entry, source_id, place, page, created_by, created_at, updated_at) VALUES
+    (1, 1, 1, 1, 'Book', 'p. 10', 'p', '2026', '2026'),
+    (2, 2, 2, 1, 'Book', '2b', 'p', '2026', '2026'),
+    (3, 3, 3, 1, 'Book', '2a', 'p', '2026', '2026'),
+    (4, 4, 4, 1, 'Book', NULL, 'p', '2026', '2026')`)
+  raw.exec(`INSERT INTO sighting_media(sighting_id, position, image_key, image_type, image_w, image_h, thumb_key, box) VALUES
+    (3, 0, 'k3', 'image/png', 1000, 1000, 't3', '[[850, 100, 40, 40]]')`)
+
+  raw.exec(migration('0090_sighting_book_order.sql'))
+
+  const rows = raw.query('SELECT id, page_order, char_order FROM sightings WHERE source_id = 1 ORDER BY page_order, char_order, id').all() as { id: number; page_order: number; char_order: number }[]
+  expect(rows.map(r => r.id)).toEqual([3, 2, 1, 4])
+  expect(rows[0].page_order).toBe(21)
+  expect(rows[1].page_order).toBe(23)
+  expect(rows[2].page_order).toBe(100)
+  expect(rows[3].page_order).toBe(999_999_999_999)
+  expect(rows[0].char_order).toBeLessThan(999_999_999)
+  expect(rows[1].char_order).toBe(999_999_999)
+  raw.close()
 })
