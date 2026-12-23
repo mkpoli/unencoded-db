@@ -88,8 +88,9 @@ describe('server variant expansion and search', () => {
     expect(item?.sources).toContain('cbeta')
     expect(item?.note).toContain('A00474-002')
 
-    // Non-widening direct borrowing (七 -> 桼) reached via 2-hop widening (七 -> 漆 -> 桼) stays hop 2
-    const qi = await expandQueryVariants('七', localContext)
+    // Non-widening direct borrowing (七 -> 桼) reached via 2-hop widening (七 -> 漆 -> 桼) stays hop 2;
+    // the wide limit keeps the direct variants of 七 from filling the list first
+    const qi = await expandQueryVariants('七', localContext, undefined, 200)
     const qi2 = qi.variantItems.find(v => v.form === '桼')
     expect(qi2?.hop).toBe(2)
     expect(qi2?.sources).toEqual([])
