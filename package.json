@@ -39,7 +39,7 @@
     "fflate": "^0.8.3",
     "fonteditor-core": "^2.6.3",
     "han-compose": "github:mkpoli/han-compose#cee8577ff32d905c7516b1941ad99b7fc0273114",
-    "han-variants": "github:mkpoli/han-variants#226d08a230a5425f607addcd22d97c03e964eb7a",
+    "han-variants": "github:mkpoli/han-variants#b666a4e3f27baea2afbefd4176eac456c271438d",
     "ids-input": "github:mkpoli/ids-input#ae5f01fcafbb9ec984038ff02d5050a689650884",
     "ids2xingma": "github:mkpoli/ids2xingma#fb4339a3f955eed0daf681e0ba960fb0044c2e0a",
     "jose": "^6.2.15",
