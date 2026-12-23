@@ -62,8 +62,8 @@ describe('shape-codes derivation from IDS', () => {
     expect(deriveShapeCodes('⿴囗口').find(c => c.method === '4c')?.code).toBe('6060')
   })
 
-  test('abstains on overlapping stroke sequences and unsupported or excessive IDS', () => {
-    expect(deriveShapeCodes('⿻木一').some(c => c.method === 'stroke')).toBe(false)
+  test('joins overlapping parts in order and abstains on unsupported or excessive IDS', () => {
+    expect(deriveShapeCodes('⿻木一').find(c => c.method === 'stroke')?.code).toBe('12341')
     expect(deriveShapeCodes('⿾木')).toEqual([])
     expect(deriveShapeCodes('⿰木'.repeat(100) + '木')).toEqual([])
     expect(deriveShapeCodes('⿰木'.repeat(2000) + '木')).toEqual([])
