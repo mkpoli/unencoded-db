@@ -24,9 +24,12 @@ jobs:
     outputs:
       moved: ${{ steps.update.outputs.moved }}
       head: ${{ steps.update.outputs.head }}
+      base: ${{ steps.update.outputs.base }}
     steps:
+      # A queued run starts from main as it is now, with the pin the run before it moved.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: main
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
@@ -35,6 +38,7 @@ jobs:
         run: command -v uconv || (sudo apt-get update && sudo apt-get install -y icu-devtools)
       - id: update
         run: |
+          echo "base=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           # `bun update` keeps a commit pin as it is: the pin itself moves to the branch head.
           head=$(git ls-remote https://github.com/mkpoli/han-compose refs/heads/package | cut -f1)
           [ -n "$head" ] || { echo 'han-compose has no package branch' >&2; exit 1; }
@@ -68,6 +72,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.check.outputs.base }}
           fetch-depth: 0
       - if: needs.check.outputs.moved
         uses: actions/download-artifact@v4
