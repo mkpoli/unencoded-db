@@ -2,11 +2,11 @@ name: han-compose
 
 # Takes the newest han-compose package: package.json pins a commit of han-compose's `package` branch, and
 # the pin moves to that branch's head once the checks pass with it, and the site is deployed. han-compose
-# starts this on each package it publishes; the hourly run covers a start that did not arrive.
+# starts this on each package it publishes; the daily run covers a start that did not arrive.
 on:
   workflow_dispatch:
   schedule:
-    - cron: '23 * * * *'
+    - cron: '23 4 * * *'
 
 permissions: {}
 

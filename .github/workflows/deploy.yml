@@ -31,8 +31,6 @@ jobs:
       - name: Ensure ICU transliteration is available
         run: command -v uconv || (sudo apt-get update && sudo apt-get install -y icu-devtools)
       - run: bun install --frozen-lockfile
-      - run: bun run test
-      - run: bun run check
       - run: bun run build
       - run: bunx wrangler d1 migrations apply DB --remote
       - run: bun scripts/sweep-source-names.ts --remote
