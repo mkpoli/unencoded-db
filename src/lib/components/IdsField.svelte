@@ -9,7 +9,7 @@
   // them all, and taking a character writes its description into the field. A lone encoded character, or one the description matches, is the person's to
   // place: the form describes that character and `onfill` receives what is known of it, or it describes a
   // different character of the same form and `onfill` receives the form alone.
-  import { onMount, tick, untrack } from 'svelte'
+  import { onDestroy, onMount, tick, untrack } from 'svelte'
   import { isDescription } from 'ids-input'
   import { cleanIds, codePoints, IDS_MAX, splitIds } from '$lib/ids'
   import { idsMessages } from '$lib/ids-messages'
@@ -119,13 +119,17 @@
   // Records before characters, then IRG working-set candidates, each kind kept to its best few, nearest first.
   const tiers = $derived(TIERS.map(tier => ({ tier, items: [...recordHits, ...encodedHits, ...wsHits].filter(item => item.tier === tier) })).filter(group => group.items.length))
 
+  // A form closed before the details arrive takes none of them.
+  let gone = false
+  onDestroy(() => { gone = true })
+
   // The details of a character the description matches are filled only when asked for.
   // Before the description is whole, the one listed with the character is written into the field, unless
   // the field has changed meanwhile.
   async function fill(char: string, homograph: boolean, ids: string) {
     const typed = sequence
     const facts = await characterFacts(char).catch(() => null)
-    if (!facts || sequence !== typed) return
+    if (gone || !facts || sequence !== typed) return
     if (!whole) first = ids
     onfill?.(fillOf(facts, homograph))
   }

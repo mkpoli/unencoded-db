@@ -11,6 +11,7 @@
     disabled = false,
     label,
     cancel,
+    oncancel,
     sticky = false,
     trackDirty = sticky,
     initialDirty = false,
@@ -20,6 +21,7 @@
     disabled?: boolean
     label?: string
     cancel?: string
+    oncancel?: (event: MouseEvent) => void
     sticky?: boolean
     trackDirty?: boolean
     initialDirty?: boolean
@@ -124,7 +126,7 @@
       aria-disabled={disabled || busy || sent ? 'true' : undefined}
       onclick={event => { if (disabled || busy || sent) event.preventDefault() }}
     >{busy ? t('field.imageWorking') : label ?? t('form.save')}</button>
-    {#if cancel}<a class="button" href={cancel}>{t('form.cancel')}</a>{/if}
+    {#if cancel}<a class="button" href={cancel} onclick={oncancel}>{t('form.cancel')}</a>{/if}
     {#if trackDirty}<span class="dirty" class:sr-only={!showDirty} role="status">{#if showDirty}<span class="dot" aria-hidden="true"></span>{t('form.unsaved')}{/if}</span>{/if}
     {#if !sticky}{@render terms()}{/if}
   </div>

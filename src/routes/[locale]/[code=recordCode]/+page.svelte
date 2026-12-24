@@ -5,7 +5,7 @@
   import EvidenceDate from '$lib/components/EvidenceDate.svelte'
   import { page } from '$app/state'
   import { claimLabel } from '$lib/claim-label'
-  import { afterNavigate } from '$app/navigation'
+  import { afterNavigate, goto } from '$app/navigation'
   import { onMount, tick, untrack, type Snippet } from 'svelte'
   import Seo from '$lib/components/Seo.svelte'
   import CharacterFields from '$lib/components/CharacterFields.svelte'
@@ -176,6 +176,25 @@
     addIds()
   }
   onMount(() => { if (data.idsAdd) addIds(data.idsAdd) })
+  // Closing the form drops what was typed: a new draft mounts the fields again from the record as it stands.
+  // Without scripts the link loads the record afresh, which does the same.
+  let draft = $state(0)
+  let editSummary = $state<HTMLElement>()
+  async function cancelEdit(event: MouseEvent) {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+    event.preventDefault()
+    // Only a refused save or a proposed description is held in the address; otherwise the page stays, with
+    // whatever is being written in the discussion.
+    if (editing || data.idsAdd) await goto(href(`/${recordCode(entry.id)}`), { replaceState: true, noScroll: true, keepFocus: true })
+    else history.replaceState(history.state, '', location.pathname + location.search)
+    filled = null
+    primary = editIds[0] ?? ''
+    draft++
+    editOpen = false
+    await tick()
+    editSummary?.focus({ preventScroll: true })
+    editSummary?.scrollIntoView({ block: 'nearest' })
+  }
   const editIds = $derived(valuesOf(editValues.claims, 'ids'))
   let primary = $state(untrack(() => editIds[0] ?? ''))
   const editComposition = $derived.by(() => { const found = compositionOf(editValues.claims); return found ? JSON.stringify(found) : '' })
@@ -531,11 +550,11 @@
     </p>
   {/if}
   <details class="panel edit-panel" id="edit" bind:open={editOpen}>
-    <summary>{t('entry.edit')}</summary>
+    <summary bind:this={editSummary}>{t('entry.edit')}</summary>
     <form class="stack form" method="POST" action="?/edit">
       {#if editing}<p class="notice bad" role="alert">{t(`error.${form?.error}`)}</p>{/if}
       <input type="hidden" name="rev" value={entry.rev} />
-      {#key `${entry.id}:${entry.rev}:${editing}`}
+      {#key `${entry.id}:${entry.rev}:${editing}:${draft}`}
         <CharacterFields bind:this={fields} anchor="edit-ids" exclude={entry.id} encoded={editValues.claims.some(c => c.kind === 'encoding' || (c.kind === 'relation' && c.data?.relationship === 'homograph'))} values={editIds} layout={primaryLayoutOf(editValues.claims)} glyph={editValues.glyph} bind:primary onfill={facts => filled = facts}>
           <div class="sheet">
             <CompositionField anchor="edit-composition" ids={primary} value={editComposition} scripts={scriptOptions} />
@@ -548,9 +567,9 @@
           <summary class="section-title">{t('field.filing')}</summary>
           <div class="stack filed"><TagFields tags={data.tags} groups={data.groups} selected={valuesOf(editValues.claims, 'tag')} collections={valuesOf(editValues.claims, 'collection')} suggested={sourceTags} /></div>
         </details>
+        <div class="field"><label for="summary">{t('form.summary')}</label><input id="summary" class="input" name="summary" maxlength="500" /></div>
       {/key}
-      <div class="field"><label for="summary">{t('form.summary')}</label><input id="summary" class="input" name="summary" maxlength="500" /></div>
-      <SubmitBar sticky disabled={editing && form?.error === 'conflict'} initialDirty={editing} resetKey={`${entry.id}:${entry.rev}:${editing}`} />
+      <SubmitBar sticky disabled={editing && form?.error === 'conflict'} initialDirty={editing} resetKey={`${entry.id}:${entry.rev}:${editing}:${draft}`} cancel={href(`/${recordCode(entry.id)}`)} oncancel={cancelEdit} />
     </form>
   </details>
   {#if entry.status !== 'encoded'}
