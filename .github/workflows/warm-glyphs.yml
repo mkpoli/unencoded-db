@@ -1,10 +1,8 @@
 name: Warm glyphs
 
-# Draws the head of the default order that no earlier run settled, on a daily schedule (or on demand),
-# rather than restarting from zero on every deploy. Partial progress is cached on failure or cancellation.
+# Draws the head of the default order that no earlier run settled, on demand. Partial progress is cached
+# on failure or cancellation.
 on:
-  schedule:
-    - cron: '17 18 * * *'
   workflow_dispatch:
 
 permissions:
