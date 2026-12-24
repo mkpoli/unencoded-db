@@ -183,7 +183,10 @@
   async function cancelEdit(event: MouseEvent) {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
     event.preventDefault()
-    await goto(href(`/${recordCode(entry.id)}`), { replaceState: true, noScroll: true, keepFocus: true })
+    // Only a refused save or a proposed description is held in the address; otherwise the page stays, with
+    // whatever is being written in the discussion.
+    if (editing || data.idsAdd) await goto(href(`/${recordCode(entry.id)}`), { replaceState: true, noScroll: true, keepFocus: true })
+    else history.replaceState(history.state, '', location.pathname + location.search)
     filled = null
     primary = editIds[0] ?? ''
     draft++
