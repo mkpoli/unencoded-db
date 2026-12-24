@@ -8,8 +8,8 @@ export const GLYPH_STYLE: GlyphStyle = 'sans'
 export const GLYPH_STYLE_COOKIE = 'ug.glyph'
 
 const VERSIONS: Record<GlyphStyle, string> = {
-  sans: '6290a89809fd-sans-compose-layout-v4-f7',
-  serif: '6290a89809fd-serif-compose-layout-v4-serif-f7',
+  sans: 'c66fb03ecbf9-sans-compose-layout-v4-f7+siblings',
+  serif: 'bdfd736a5724-serif-compose-layout-v4-serif-f7+siblings',
   woodblock: '771909314e60-woodblock-compose-layout-v4-woodblock-f7',
   regular: 'c14ee5e08798-regular-compose-layout-v4-regular-f7',
   fangsong: 'b53713c2da0e-fangsong-compose-layout-v4-fangsong-f7+kin',
