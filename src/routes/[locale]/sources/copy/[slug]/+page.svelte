@@ -57,7 +57,7 @@
   .record:hover strong { text-decoration:underline }
   .label { min-width:0 }
   .label strong, .label > span { display:block }
-  .plate { display:grid; place-items:center; width:54px; height:54px; flex:none; overflow:hidden; background:var(--surface-tile); border-radius:6px }
+  .plate { display:grid; grid-template:100% / 100%; place-items:center; width:54px; height:54px; flex:none; overflow:hidden; background:var(--surface-tile); border-radius:6px }
   .scan { object-fit:contain }
   .links { flex:1 1 14rem; min-width:0; font-size:.875rem; overflow-wrap:anywhere }
   .more { align-self:start }

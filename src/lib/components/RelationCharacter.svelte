@@ -36,7 +36,7 @@
   .code { color: var(--muted); font-size: 11px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-numeric: tabular-nums; white-space: nowrap }
   .record { gap: 4px }
   .record:hover .code { color: var(--accent) }
-  .plate { display: grid; place-items: center; width: 48px; height: 48px; overflow: hidden; border-radius: 6px; background: var(--surface-tile); color: var(--ink) }
+  .plate { display: grid; grid-template: 100% / 100%; place-items: center; width: 48px; height: 48px; overflow: hidden; border-radius: 6px; background: var(--surface-tile); color: var(--ink) }
   .plate img { width: 100%; height: 100%; object-fit: contain }
   .record-code { font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-numeric: tabular-nums }
 </style>
