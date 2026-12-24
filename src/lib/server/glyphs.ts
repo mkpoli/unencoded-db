@@ -160,7 +160,7 @@ async function adjusted(from: Source, ids: string, layout: string, name: string,
 
 // A source retains promises for R2 and asset reads. Only drawings owned by this request
 // can await those reads. Finished paths and composer files are shared as settled values:
-// kept in the isolate, at the edge, and in R2.
+// kept in the isolate, at the edge, and in R2. The composer files stay in the isolate parsed too.
 function glyphDrawer(bucket: Bucket, context: Context) {
   const style = context.style ?? GLYPH_STYLE
   const sources = new Map<string, Source>()
@@ -176,7 +176,8 @@ function glyphDrawer(bucket: Bucket, context: Context) {
     const key = sourceKey(ids, context, separate)
     let found = sources.get(key)
     if (!found) {
-      exported ??= exportSource(composerUrl(style), { loaders: composerDataFor(style), fetch: composerReader(bucket, style, context.later, storage), read: bundled(context, storage) })
+      exported ??= exportSource(composerUrl(style), { loaders: composerDataFor(style), fetch: composerReader(bucket, style, context.later, storage), read: bundled(context, storage),
+        kept: keptOf(bucket).parsed(folderOf(style)) })
       found = sourceFor(ids, { base: composerUrl(style), fontStyle: style, traits: traitsOf(ids), separate, exported, loaders: composerDataFor(style), read: bundled(context, storage) })
       sources.set(key, found)
     }

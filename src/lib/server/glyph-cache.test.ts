@@ -99,3 +99,17 @@ test('a missing shard is forgotten after five minutes', async () => {
   setSystemTime(new Date(Date.now() + 1))
   expect(await store.file('m')).toBeNull()
 })
+
+test('parsed composer files are kept by export, the shards apart from the models', () => {
+  const kept = keptOf({}), sans = kept.parsed('composer/sans'), serif = kept.parsed('composer/serif')
+  const table = { a: 1 }
+  sans.set('identity.json', table)
+  expect(sans.get('identity.json')).toBe(table)
+  expect(serif.get('identity.json')).toBeUndefined()
+  // Requests share what is kept, so each asks for the export's store anew.
+  expect(kept.parsed('composer/sans').get('identity.json')).toBe(table)
+  for (let i = 0; i < 300; i++) sans.set(`g/00/${i}.json`, i)
+  expect(sans.get('g/00/0.json')).toBeUndefined()
+  expect(sans.get('g/00/299.json')).toBe(299)
+  expect(sans.get('identity.json')).toBe(table)
+})
