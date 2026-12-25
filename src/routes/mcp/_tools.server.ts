@@ -949,6 +949,7 @@ async function removeSightingFrom(event: RequestEvent, input: Json) {
   return { record: shown(event, id), sighting: sighting.id, removed: true }
 }
 
+const ONLY = 'It is the only evidence of its record. Evidence that came with a merged record counts apart, so that the merge can be undone.'
 // Evidence that is to leave a record, and the revision the agent read it at. What can be refused is refused
 // before the agent is given a row; the store checks again as it writes.
 async function leaving(event: RequestEvent, input: Json) {
@@ -958,11 +959,11 @@ async function leaving(event: RequestEvent, input: Json) {
   if (!sighting) throw new Refusal(`${recordCode(id)} has no sighting ${sightingId}.`)
   const rev = revisionOf(input.rev)
   if (rev !== sighting.rev) throw changed(sighting.rev)
-  if (standsAlone(found.sightings, sighting.id)) throw new Refusal(said('only'))
+  if (standsAlone(found.sightings, sighting.id)) throw new Refusal(ONLY)
   return { id, sighting, rev }
 }
 const stayed = async (db: D1Database, id: number, rev: number, code: 'only' | 'same' | 'crowded' | 'conflict' | 'merged' | 'missing') =>
-  code === 'conflict' ? changed((await getSighting(db, id))?.rev ?? rev) : new Refusal(said(code))
+  code === 'conflict' ? changed((await getSighting(db, id))?.rev ?? rev) : new Refusal(code === 'only' ? ONLY : said(code))
 
 // Like the sighting's move page.
 async function moveSightingTo(event: RequestEvent, input: Json) {
@@ -1789,7 +1790,7 @@ const TOOLS: Tool[] = [
   },
   {
     name: 'move_sighting', title: 'Move evidence to another record', annotations: EDITS, run: moveSightingTo,
-    description: 'Move one sighting to the record of the form it shows, with its pictures, comments and history. What the first record states on this evidence alone goes with it. Cannot take the last evidence of a record. Moving it back undoes it.',
+    description: 'Move one sighting to the record of the form it shows, with its pictures, comments and history. What the first record states on this evidence alone goes with it. Cannot take the only evidence of a record; evidence that came with a merged record counts apart.',
     inputSchema: { type: 'object', required: ['record', 'sighting', 'rev', 'to', 'agent'], properties: {
       agent: AGENT,
       record: RECORD,
@@ -1801,7 +1802,7 @@ const TOOLS: Tool[] = [
   },
   {
     name: 'split_sighting', title: 'Make a record of evidence', annotations: EDITS, run: splitSightingFrom,
-    description: 'Move one sighting to a new record made for the form it shows, when no record describes that form yet. The fields given are the new record\'s own; what the first record states on this evidence alone goes with it. Cannot take the last evidence of a record. Give the new record its tags, script included, with edit_record afterwards. merge_records returns the evidence, and joins what the new record states to the first record.',
+    description: 'Move one sighting to a new record made for the form it shows, when no record describes that form yet. The fields given are the new record\'s own; what the first record states on this evidence alone goes with it. Cannot take the only evidence of a record; evidence that came with a merged record counts apart. Give the new record its tags, script included, with edit_record afterwards. The new record keeps its number for good.',
     inputSchema: { type: 'object', required: ['record', 'sighting', 'rev', 'agent'], properties: {
       agent: AGENT,
       record: RECORD,

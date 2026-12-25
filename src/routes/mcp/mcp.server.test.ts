@@ -994,8 +994,8 @@ test('move_sighting and split_sighting check as their pages do and stand under t
   expect(await call('split_sighting', { ...split, tags: ['nom'] })).toMatchObject({ failed: true, value: expect.stringContaining('edit_record') })
   expect(await call('split_sighting', { ...split, meanings: [{ text: 'a fish', evidence: [other] }] })).toMatchObject({ failed: true, value: expect.stringContaining('edit_record') })
   const lone = (await call('get_record', { record: 2 })).value.sightings[0].id as number
-  expect(await call('move_sighting', { ...move, record: 2, sighting: lone, to: 1 })).toMatchObject({ failed: true, value: 'A record keeps at least one piece of evidence.' })
-  expect(await call('split_sighting', { ...split, record: 2, sighting: lone })).toMatchObject({ failed: true, value: 'A record keeps at least one piece of evidence.' })
+  expect(await call('move_sighting', { ...move, record: 2, sighting: lone, to: 1 })).toMatchObject({ failed: true, value: expect.stringContaining('only evidence') })
+  expect(await call('split_sighting', { ...split, record: 2, sighting: lone })).toMatchObject({ failed: true, value: expect.stringContaining('only evidence') })
   expect([count('people'), count('revisions'), count('entries')]).toEqual([people, revisions, 2])
 
   expect(await call('move_sighting', move)).toMatchObject({ failed: false, value: { sighting: other, from: { id: 1 }, to: { id: 2 }, moved: true } })
@@ -1006,12 +1006,18 @@ test('move_sighting and split_sighting check as their pages do and stand under t
   const made = (await call('get_record', { record: 3 })).value
   expect(made.sightings.map((s: { id: number }) => s.id)).toEqual([other])
   expect(made.claims.map((claim: { kind: string; value: string }) => [claim.kind, claim.value])).toEqual([['ids', '⿺辶東'], ['meaning', 'a fish']])
+  const plain = (await call('add_sighting', { record: 1, place: 'p. 5', url: 'https://example.test/5', agent })).value.sighting as number
+  expect(await call('split_sighting', { ...split, sighting: plain, ids: undefined, undescribed: true })).toMatchObject({ failed: false, value: { record: { id: 4 } } })
+  const bare = (await call('get_record', { record: 4 })).value
+  expect([bare.claims, bare.sightings.map((s: { id: number }) => s.id)]).toEqual([[], [plain]])
   const written = raw.query("SELECT r.entry_id, r.agent, r.summary, p.agent AS person, p.agent_model, p.merged_into FROM revisions r JOIN people p ON p.id = r.actor WHERE json_extract(r.snapshot, '$.moved') IS NOT NULL ORDER BY r.id").all() as Record<string, unknown>[]
-  expect(written).toHaveLength(6)
+  expect(written).toHaveLength(8)
   for (const row of written) expect(row).toMatchObject({ agent: 1, person: 1, agent_model: 'M 2', merged_into: 'testcmd00001' })
   expect(written.filter(row => row.entry_id === 3)).toMatchObject([{ summary: 'Another form' }])
 
   expect(await call('merge_records', { record: 3, duplicate_of: 1, agent })).toMatchObject({ failed: false })
+  // Evidence that came with the merged record is all that record had.
+  expect(await call('move_sighting', { ...move, to: 2 })).toMatchObject({ failed: true, value: expect.stringContaining('merged record') })
   const spare = (await call('add_sighting', { record: 2, place: 'p. 4', url: 'https://example.test/4', agent })).value.sighting as number
   expect(await call('move_sighting', { ...move, record: 2, sighting: spare, to: 3 })).toMatchObject({ failed: true, value: expect.stringContaining('Write to R+0001') })
   expect((await call('get_record', { record: 1 })).value.sightings.map((s: { id: number }) => s.id)).toEqual([first, other])
