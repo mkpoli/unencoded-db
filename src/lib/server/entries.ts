@@ -2914,9 +2914,13 @@ export type TileRow = Pick<Entry, 'id' | 'ids' | 'layout' | 'glyph' | 'cover_key
 export type Tile = Pick<Entry, 'id' | 'ids' | 'layout' | 'glyph' | 'cover_key' | 'sightings' | 'status' | 'status_of'> & { types: SightingType[]; firstYear: string | null; firstYearKind: YearKind | null; marks: string[] }
 export const toTile = ({ types, first_year, first_year_kind, marks, ...row }: TileRow): Tile => ({ ...row, types: parseSightingTypes(types), firstYear: first_year, firstYearKind: first_year_kind, marks: parseMarks(marks) })
 
+/** One page of a listing. A search whose shortest range is at most TOTAL_READ rows is read whole from that range, so
+ * its first page holds its first records; a broader one is tested a window at a time and may need further reads. */
 export async function list(db: D1Database, listing: Listing) {
   const plan = listPlan(listing)
   if (!plan || !cursorOf(listing.order ?? ORDER, listing.after) || (listing.order === 'random' && (listing.seed ?? null) === null)) return null
+  const searched = plan.words.length || plan.spelt.length ? await searchRange(db, listing) : null
+  if (searched && searched.from.size <= TOTAL_READ) return foundPage(db, listing, searched.from)
   // Of several keys the one with the fewest records is read, so a short list is not sought in a long one.
   let range: string | undefined
   if (plan.keys.length > 1) {
@@ -3026,8 +3030,19 @@ function foundFilter(plan: Plan, from: TotalRange) {
   return { tests, values: [...words.values, ...tags, ...plan.exclude, ...yearValues] }
 }
 
+// A search's range and its tests name the same rows, and D1 binds at most 100 values a statement: each value is bound once.
+function bindOnce(db: D1Database, sql: string, values: readonly (string | number)[]) {
+  const distinct = [...new Set(values)]
+  let at = 0
+  return db.prepare(sql.replace(/\?/g, () => `?${distinct.indexOf(values[at++]) + 1}`)).bind(...distinct)
+}
+
+// The rows read of each of a range's branches: all of them where the range is known to be short, else an equal share.
+const branchRows = (from: TotalRange & { size?: number }, branches: number) =>
+  from.size !== undefined && from.size <= TOTAL_READ ? TOTAL_READ : Math.ceil(TOTAL_READ / Math.max(1, branches))
+
 // The records of a range that the search finds, as `d`: at most TOTAL_READ read.
-function rangeFound(plan: Plan, from: TotalRange) {
+function rangeFound(plan: Plan, from: TotalRange & { size?: number }) {
   const { tests, values } = foundFilter(plan, from)
   if (from.shape) {
     const range = `SELECT DISTINCT entry_id FROM (SELECT entry_id FROM entry_shape_codes WHERE method = ? AND code >= ? AND code < ? ORDER BY code, entry_id LIMIT ${TOTAL_READ})`
@@ -3035,8 +3050,7 @@ function rangeFound(plan: Plan, from: TotalRange) {
   }
   const tagBranches = from.tag !== undefined ? [from.tag] : [...(from.words ?? [])]
   const ftsBranches = from.tag !== undefined ? [] : [...(from.fts ?? [])]
-  const branchCount = tagBranches.length + ftsBranches.length
-  const each = Math.ceil(TOTAL_READ / Math.max(1, branchCount))
+  const each = branchRows(from, tagBranches.length + ftsBranches.length)
   let range: string
   let rangeValues: string[]
   if (!ftsBranches.length) {
@@ -3048,22 +3062,23 @@ function rangeFound(plan: Plan, from: TotalRange) {
     range = `SELECT rowid AS entry_id FROM entry_fts WHERE entry_fts MATCH ? LIMIT ${TOTAL_READ}`
     rangeValues = ftsBranches
   } else {
+    // The full-text branches are one MATCH, since D1 caps the terms of a compound SELECT.
     const parts = [
-      ...(tagBranches.length ? [`SELECT entry_id FROM (SELECT entry_id FROM entry_tags WHERE tag ${rowsIn(tagBranches.length)} LIMIT ${each * tagBranches.length})`] : []),
-      ...ftsBranches.map(() => `SELECT entry_id FROM (SELECT rowid AS entry_id FROM entry_fts WHERE entry_fts MATCH ? LIMIT ${each})`),
+      ...(tagBranches.length ? [`SELECT entry_id FROM (SELECT entry_id FROM entry_tags WHERE tag ${rowsIn(tagBranches.length)} LIMIT ${Math.min(TOTAL_READ, each * tagBranches.length)})`] : []),
+      `SELECT entry_id FROM (SELECT rowid AS entry_id FROM entry_fts WHERE entry_fts MATCH ? LIMIT ${Math.min(TOTAL_READ, each * ftsBranches.length)})`,
     ]
     range = parts.join(' UNION ALL ')
-    rangeValues = [...tagBranches, ...ftsBranches]
+    rangeValues = [...tagBranches, ftsBranches.map(match => `(${match})`).join(' OR ')]
   }
   return { range, tests, values: [...rangeValues, ...values] }
 }
-export function totalStatement(db: D1Database, listing: Listing, from: TotalRange) {
+export function totalStatement(db: D1Database, listing: Listing, from: TotalRange & { size?: number }) {
   const plan = listPlan(listing)
   if (!plan) return null
   const { range, tests, values } = rangeFound(plan, from)
   // A single tag or single FTS range holds each record once; several tags or branches can name one record twice.
   const several = from.tag === undefined && ((from.words?.length ?? 0) + (from.fts?.length ?? 0)) > 1
-  return db.prepare(`SELECT ${several ? 'count(DISTINCT d.entry_id)' : 'count(*)'} AS n FROM (${range}) d WHERE ${tests}`).bind(...values)
+  return bindOnce(db, `SELECT ${several ? 'count(DISTINCT d.entry_id)' : 'count(*)'} AS n FROM (${range}) d WHERE ${tests}`, values)
 }
 
 // The shortest range a search is tested against, as `searchTotal` counts it, with the size of the shortest
@@ -3116,6 +3131,35 @@ async function searchRange(db: D1Database, listing: Listing) {
   return { plan, from: ranges.reduce((best, range) => range.size < best.size ? range : best), pool: Math.min(...keys.map(tag => sizes.get(tag) ?? 0)) }
 }
 
+/** The records of a range that the search finds after the listing's cursor, in the listing's order: one page and a row more.
+ * The range holds at most TOTAL_READ rows, which bounds the rows tested and sorted. */
+export function foundPageStatement(db: D1Database, listing: Listing, from: TotalRange & { size?: number }) {
+  const plan = listPlan(listing), order = listing.order ?? ORDER, cursor = cursorOf(order, listing.after)
+  if (!plan || !cursor) return null
+  const { range, tests, values } = rangeFound(plan, from)
+  let by: string, past: string, key: string, places: number[]
+  if (order === 'random') {
+    if (!Number.isSafeInteger(listing.seed)) return null
+    // Whole numbers of our own are written in, which leaves the values one statement may bind to the search.
+    const ranges = shuffleRanges(listing.seed!, cursor[0] ?? null)
+    past = `(${ranges.map(([low, high]) => `(${RANK} >= ${low} AND ${RANK} < ${high})`).join(' OR ') || '0'}) AND ${LISTED}`
+    by = `${RANK} < ${listing.seed}, ${RANK}`
+    key = RANK
+    places = []
+  } else {
+    ({ by, past, key } = ORDER_READS[order])
+    places = cursor
+  }
+  return bindOnce(db, `SELECT ${TILE_COLUMNS}, ${key} AS counted FROM (SELECT DISTINCT entry_id FROM (${range})) d CROSS JOIN entry_tags t ON t.tag = 'all' AND t.entry_id = d.entry_id CROSS JOIN entries e ON e.id = d.entry_id WHERE ${tests} AND ${past} ORDER BY ${by} LIMIT ?`,
+    [...values, ...places, (listing.limit ?? PAGE) + 1])
+}
+async function foundPage(db: D1Database, listing: Listing, from: TotalRange & { size: number }) {
+  const { results } = await foundPageStatement(db, listing, from)!.all<TileRow & { counted: number }>()
+  const shown = results.slice(0, listing.limit ?? PAGE)
+  const next = results.length > shown.length ? cursorAt(listing.order ?? ORDER, shown.at(-1)!) : null
+  return { tiles: shown.map(({ counted: _, ...row }) => toTile(row)), next, partial: false, read: shown.length }
+}
+
 // How many records a search finds, and how many it looks through. Null for a listing that is no search.
 export async function searchTotal(db: D1Database, listing: Listing): Promise<{ n: number; floor: boolean; pool: number } | null> {
   const searched = await searchRange(db, listing)
@@ -3134,7 +3178,7 @@ export const D1_COMPOUND_TERMS_MAX = 5
 // of them in no one order and sorting them all would read every row. D1 caps a compound SELECT at five
 // terms, so the branches are split across statements that `searchFound` batches and merges. Hidden and
 // merged records are left out.
-export function foundStatements(db: D1Database, listing: Listing, from: TotalRange, limit: number) {
+export function foundStatements(db: D1Database, listing: Listing, from: TotalRange & { size?: number }, limit: number) {
   const plan = listPlan(listing)
   if (!plan) return null
   const { tests, values } = foundFilter(plan, from)
@@ -3145,7 +3189,7 @@ export function foundStatements(db: D1Database, listing: Listing, from: TotalRan
   }
   const tagBranches = from.tag !== undefined ? [from.tag] : [...(from.words ?? [])]
   const ftsBranches = from.tag !== undefined ? [] : [...(from.fts ?? [])]
-  const each = Math.ceil(TOTAL_READ / Math.max(1, tagBranches.length + ftsBranches.length))
+  const each = branchRows(from, tagBranches.length + ftsBranches.length)
   const branches = [
     ...tagBranches.map(tag => ({ sql: `SELECT entry_id FROM (SELECT entry_id FROM entry_tags WHERE tag = ? ORDER BY entry_id DESC LIMIT ${each})`, value: tag })),
     ...ftsBranches.map(fts => ({ sql: `SELECT entry_id FROM (SELECT rowid AS entry_id FROM entry_fts WHERE entry_fts MATCH ? ORDER BY rowid DESC LIMIT ${each})`, value: fts })),
