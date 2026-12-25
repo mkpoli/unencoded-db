@@ -345,7 +345,7 @@
   .cand-pill:hover { border-color: var(--accent) }
   .cand-pill.exact { border-color: var(--accent); background: var(--surface-sunken) }
   .cand-pill .idx { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums }
-  .mini-glyph { display: grid; place-items: center; width: 28px; height: 28px; flex: none; overflow: hidden; font-size: 11px; line-height: 1.1; white-space: nowrap }
+  .mini-glyph { display: grid; grid-template: 100% / 100%; place-items: center; width: 28px; height: 28px; flex: none; overflow: hidden; font-size: 11px; line-height: 1.1; white-space: nowrap }
   .mini-glyph :global(.ids) { font-size: 10px; line-height: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100% }
   .mini-glyph img { max-width: 100%; max-height: 100%; object-fit: contain }
   .cand-pill .meta { display: flex; flex-direction: column; align-items: start; line-height: 1.15 }
@@ -357,7 +357,7 @@
   .card.exact { border-color: var(--accent) }
   .card-main { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 12px 10px; color: inherit; text-decoration: none; flex: 1 }
   .card-main:hover .rec { color: var(--accent) }
-  .plate { display: grid; place-items: center; width: 76px; height: 76px; border-radius: 8px; background: var(--surface-tile) }
+  .plate { display: grid; grid-template: 100% / 100%; place-items: center; width: 76px; height: 76px; border-radius: 8px; background: var(--surface-tile) }
   .plate img { max-width: 100%; max-height: 100%; object-fit: contain }
   .card-meta { display: flex; flex-direction: column; align-items: center; gap: 2px; text-align: center; min-width: 0; max-width: 100% }
   .card-meta .rec { font-size: 13px; font-weight: 600 }

@@ -55,7 +55,7 @@
   .related { display: flex; flex-direction: column; gap: 12px; margin: 0; padding: 0; list-style: none }
   .related > li { display: grid; grid-template-columns: minmax(180px, 240px) minmax(0, 1fr); align-items: start; gap: 12px 20px; padding: 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface) }
   .record { display: flex; align-items: center; gap: 12px; min-width: 0 }
-  .plate { flex: none; display: grid; place-items: center; width: 72px; height: 72px; overflow: hidden; border-radius: 8px; background: var(--surface-tile); color: var(--ink) }
+  .plate { flex: none; display: grid; grid-template: 100% / 100%; place-items: center; width: 72px; height: 72px; overflow: hidden; border-radius: 8px; background: var(--surface-tile); color: var(--ink) }
   .plate img { width: 100%; height: 100%; object-fit: contain }
   .named { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0 }
   .code { font-weight: 600; font-variant-numeric: tabular-nums }

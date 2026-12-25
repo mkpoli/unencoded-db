@@ -260,7 +260,7 @@
   .facts { display:flex; flex-wrap:wrap; gap:12px 28px; margin:0 } .facts:empty { display:none } dt { color:var(--muted); font-size:12px } dd { margin:2px 0 0; overflow-wrap:anywhere }
   .seen { display:grid; grid-template-columns:110px minmax(0,1fr); gap:20px; align-items:start }
   .record { display:flex; flex-direction:column; align-items:center; gap:4px; color:inherit; text-decoration:none; min-width:0 }
-  .plate { display:grid; place-items:center; width:96px; height:96px; border-radius:8px; background:var(--surface-sunken); overflow:hidden }
+  .plate { display:grid; grid-template:100% / 100%; place-items:center; width:96px; height:96px; border-radius:8px; background:var(--surface-sunken); overflow:hidden }
   .record .ids { max-width:100%; overflow-wrap:anywhere; text-align:center }
   .record:hover .ids { text-decoration:underline }
   .body { gap:10px; min-width:0 }

@@ -299,7 +299,7 @@
 <style>
   .tile { position: relative; display: flex; flex-direction: column; gap: 3px; min-width: 0; contain: layout style }
   .tile-link { display: flex; flex-direction: column; gap: 3px; min-width: 0; color: inherit; text-decoration: none }
-  .plate { display: grid; place-items: center; aspect-ratio: 1; overflow: hidden; border-radius: 6px; background: var(--surface-tile); color: var(--ink); margin-bottom: 4px; transition: outline-color 240ms ease }
+  .plate { display: grid; grid-template: 100% / 100%; place-items: center; aspect-ratio: 1; overflow: hidden; border-radius: 6px; background: var(--surface-tile); color: var(--ink); margin-bottom: 4px; transition: outline-color 240ms ease }
   .tile-link:hover .plate, .tile:has(.cuts:hover) .plate { outline: 2px solid var(--line-strong); outline-offset: 1px }
   .tile.returned .plate { outline: 2px solid var(--accent); outline-offset: 2px }
   @media (prefers-reduced-motion: reduce) { .plate { transition: none } }
@@ -318,7 +318,7 @@
   .sightings { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
   .cuts-wrap { display: flex; flex-direction: column; gap: 4px; margin-top: auto; padding-top: 6px }
   .cuts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px }
-  .cut { display: grid; place-items: center; aspect-ratio: 1; overflow: hidden; border: 1px solid var(--line); border-radius: 4px; background: var(--surface-tile); padding: 0; text-decoration: none }
+  .cut { display: grid; grid-template: 100% / 100%; place-items: center; aspect-ratio: 1; overflow: hidden; border: 1px solid var(--line); border-radius: 4px; background: var(--surface-tile); padding: 0; text-decoration: none }
   .cut-overflow { background: var(--surface-sunken); color: var(--muted); font: inherit; font-size: 11px; font-weight: 550; font-variant-numeric: tabular-nums; cursor: pointer }
   .cut-uncropped { border-style: dashed; font-size: 13px; letter-spacing: .04em }
   .cut-overflow:hover, .cut-overflow[aria-expanded="true"] { border-color: var(--accent); color: var(--accent); background: var(--accent-light) }

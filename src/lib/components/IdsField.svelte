@@ -304,7 +304,7 @@
   .tier.same h3 { color: var(--accent) }
   ul { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 0; padding: 0; list-style: none }
   li { display: flex; align-items: center; gap: 8px; min-width: 0 }
-  .plate { display: grid; place-items: center; flex: none; width: 40px; height: 40px; overflow: hidden; border-radius: 5px; background: var(--surface-tile); color: var(--ink) }
+  .plate { display: grid; grid-template: 100% / 100%; place-items: center; flex: none; width: 40px; height: 40px; overflow: hidden; border-radius: 5px; background: var(--surface-tile); color: var(--ink) }
   .plate img { width: 100%; height: 100%; object-fit: contain }
   .plate.char { font-size: 26px; line-height: 1 }
   .body { display: grid; min-width: 0 }

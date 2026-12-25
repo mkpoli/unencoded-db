@@ -1,12 +1,12 @@
 import type { Claim } from '../src/lib/claims'
-import { ftsDocument, type SightingFields, type Via, type Cite } from '../src/lib/server/entries'
+import { ftsDocument, type FtsDocument, type SightingFields, type Via, type Cite } from '../src/lib/server/entries'
 import { executeD1, importD1 } from './d1'
+import { ftsUpdates, type HeldDocument } from './fts-updates'
 
-// Populate or reconcile `entry_fts` for all live records (and drop rows for hidden/merged records).
+// Bring `entry_fts` to what the live records say now, writing only the rows that differ, and drop the rows of hidden or merged records.
 const [where] = process.argv.slice(2)
 if (where !== '--local' && where !== '--remote') throw new Error('usage: bun scripts/sweep-fts.ts --local|--remote')
 const read = <Row>(query: string) => JSON.parse(executeD1(where, '--json', '--command', query))[0].results as Row[]
-const literal = (text: string) => `CAST(X'${Buffer.from(text).toString('hex')}' AS TEXT)`
 
 type EntryRow = { id: number; description: string | null }
 type ClaimRow = { entry_id: number; key: string; kind: string; value: string; data: string | null; sightings: string | null; under: string | null }
@@ -105,9 +105,7 @@ const parseJson = (raw: string | null): Record<string, unknown> | null => {
   } catch { return null }
 }
 
-const statements: string[] = [
-  'DELETE FROM entry_fts WHERE rowid NOT IN (SELECT id FROM entries WHERE merged_into IS NULL AND hidden_at IS NULL);',
-]
+const wanted = new Map<number, FtsDocument>()
 for (const entry of entries) {
   const claims: Claim[] = (claimsByEntry.get(entry.id) ?? []).map(row => ({
     key: row.key,
@@ -117,16 +115,21 @@ for (const entry of entries) {
     sightings: [],
     under: [],
   }))
-  const doc = ftsDocument(entry, claims, sightingsByEntry.get(entry.id) ?? [], commentsByEntry.get(entry.id) ?? [])
-  statements.push(
-    `DELETE FROM entry_fts WHERE rowid = ${entry.id};`,
-    `INSERT INTO entry_fts(rowid, description, claims, sources, mentions, comments) VALUES(${entry.id}, ${literal(doc.description)}, ${literal(doc.claims)}, ${literal(doc.sources)}, ${literal(doc.mentions)}, ${literal(doc.comments)});`,
-  )
+  wanted.set(entry.id, ftsDocument(entry, claims, sightingsByEntry.get(entry.id) ?? [], commentsByEntry.get(entry.id) ?? []))
 }
+
+const PAGE = 1000
+const held: HeldDocument[] = []
+for (;;) {
+  const page = read<HeldDocument>(`SELECT rowid AS id, description, claims, sources, mentions, comments FROM entry_fts WHERE rowid > ${held.at(-1)?.id ?? 0} ORDER BY rowid LIMIT ${PAGE}`)
+  held.push(...page)
+  if (page.length < PAGE) break
+}
+const { statements, written } = ftsUpdates(wanted, held)
 
 // Apply in batches so large databases stay well within D1 SQL file size limits.
 const BATCH = 200
 for (let i = 0; i < statements.length; i += BATCH) {
   importD1(where, statements.slice(i, i + BATCH).join('\n'))
 }
-console.log(`${entries.length} live records indexed in entry_fts.`)
+console.log(`${entries.length} live records checked, ${written} written to entry_fts.`)
