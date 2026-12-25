@@ -51,3 +51,5 @@ jobs:
       - run: bun scripts/sweep-status-of.ts --remote
       - run: bun scripts/sweep-fts.ts --remote
       - run: bun scripts/sweep-shape-codes.ts --remote
+      # The published site finds records it holds, from the page and from the browser's own read.
+      - run: bun scripts/check-search.ts https://rare.glyphatlas.org
