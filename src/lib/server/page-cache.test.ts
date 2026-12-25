@@ -1,11 +1,13 @@
 import { expect, test } from 'bun:test'
+import { handle } from '../../hooks.server'
 import { isCacheablePageResponse, matchCachedPage, pageCacheKey, storeCachedPage, type PageCache } from './page-cache'
 
-function makeEvent(url: string, options: { method?: string; headers?: Record<string, string>; cookies?: Record<string, string>; theme?: 'system' | 'light' | 'dark'; glyphStyle?: 'zhuque' | 'kureedo' | 'tw-kai'; tileSize?: number; listView?: 'scroll' | 'paged' } = {}) {
+function makeEvent(url: string, options: { method?: string; headers?: Record<string, string>; cookies?: Record<string, string>; theme?: 'system' | 'light' | 'dark'; glyphStyle?: 'zhuque' | 'kureedo' | 'tw-kai'; tileSize?: number; listView?: 'scroll' | 'paged'; isDataRequest?: boolean } = {}) {
   const cookies = options.cookies ?? {}
   return {
     request: new Request(url, { method: options.method ?? 'GET', headers: options.headers }),
     url: new URL(url),
+    isDataRequest: options.isDataRequest ?? false,
     cookies: { get: (name: string) => cookies[name] },
     locals: {
       theme: options.theme ?? 'system',
@@ -39,9 +41,6 @@ test('pageCacheKey caches public localized pages and varies by view preferences'
   const dark = pageCacheKey(makeEvent('https://rare.glyphatlas.org/zh-Hans?q=test&page=2', { theme: 'dark' }))
   expect(dark!.url).not.toBe(a!.url)
 
-  const dataReq = pageCacheKey(makeEvent('https://rare.glyphatlas.org/zh-Hans/R+0001/__data.json'))
-  expect(dataReq).not.toBeNull()
-
   const seededRandom = pageCacheKey(makeEvent('https://rare.glyphatlas.org/zh-Hans?sort=random&seed=123'))
   expect(seededRandom).not.toBeNull()
 })
@@ -61,7 +60,6 @@ test('pageCacheKey bypasses private routes, sessions, browse prefs, auth, writes
     '/zh-Hans/notifications',
     '/zh-Hans/favourites',
     '/zh-Hans/fonts',
-    '/zh-Hans/fonts/__data.json',
     '/zh-Hans/R+0001/edit',
     '/zh-Hans/R+0001/sighting/new',
     '/zh-Hans/R+0001/card.png',
@@ -72,11 +70,11 @@ test('pageCacheKey bypasses private routes, sessions, browse prefs, auth, writes
 
 test('isCacheablePageResponse and store/match preserve edge/client cache headers cleanly', async () => {
   const pageRes = new Response('<html>ok</html>', { status: 200, headers: { 'content-type': 'text/html', 'x-sveltekit-page': 'true' } })
-  expect(isCacheablePageResponse('/zh-Hans', pageRes)).toBe(true)
-  expect(isCacheablePageResponse('/zh-Hans', new Response('err', { status: 500, headers: { 'x-sveltekit-page': 'true' } }))).toBe(false)
-  expect(isCacheablePageResponse('/zh-Hans', new Response('ok', { status: 200, headers: { 'x-sveltekit-page': 'true', 'set-cookie': 'a=1' } }))).toBe(false)
-  expect(isCacheablePageResponse('/zh-Hans', new Response('ok', { status: 200, headers: { 'x-sveltekit-page': 'true', 'cache-control': 'no-store' } }))).toBe(false)
-  expect(isCacheablePageResponse('/zh-Hans/__data.json', new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } }))).toBe(true)
+  expect(isCacheablePageResponse(pageRes)).toBe(true)
+  expect(isCacheablePageResponse(new Response('err', { status: 500, headers: { 'x-sveltekit-page': 'true' } }))).toBe(false)
+  expect(isCacheablePageResponse(new Response('ok', { status: 200, headers: { 'x-sveltekit-page': 'true', 'set-cookie': 'a=1' } }))).toBe(false)
+  expect(isCacheablePageResponse(new Response('ok', { status: 200, headers: { 'x-sveltekit-page': 'true', 'cache-control': 'no-store' } }))).toBe(false)
+  expect(isCacheablePageResponse(new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } }))).toBe(false)
 
   const cache = memoryCache()
   const key = pageCacheKey(makeEvent('https://rare.glyphatlas.org/zh-Hans'))!
@@ -100,4 +98,26 @@ test('isCacheablePageResponse and store/match preserve edge/client cache headers
   expect(hit!.headers.get('x-page-cache')).toBe('HIT')
   expect(hit!.headers.get('vary')).toBe('Cookie')
   expect(await hit!.text()).toBe('<html>ok</html>')
+})
+
+// SvelteKit hands the hook a data request under its page's own URL, told apart by `isDataRequest` alone.
+test('a data request is answered with data after its page was kept', async () => {
+  const globals = globalThis as unknown as { caches?: unknown }
+  const original = globals.caches
+  const cache = memoryCache()
+  globals.caches = { default: cache }
+  try {
+    const url = 'https://rare.glyphatlas.org/zh-Hant?q=test&after=3.4742'
+    const ask = (isDataRequest: boolean) => handle({
+      event: { ...makeEvent(url, { isDataRequest }), route: { id: '/[locale]' }, platform: undefined },
+      resolve: async () => isDataRequest
+        ? new Response('{"type":"data"}', { headers: { 'content-type': 'application/json', 'cache-control': 'private, no-store' } })
+        : new Response('<!doctype html>', { headers: { 'content-type': 'text/html', 'x-sveltekit-page': 'true' } }),
+    } as never)
+    expect(await (await ask(false)).text()).toBe('<!doctype html>')
+    expect((await ask(false)).headers.get('x-page-cache')).toBe('HIT')
+    const data = await ask(true)
+    expect(data.headers.get('content-type')).toBe('application/json')
+    expect(await data.json()).toEqual({ type: 'data' })
+  } finally { globals.caches = original }
 })
