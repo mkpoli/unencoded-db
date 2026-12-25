@@ -28,11 +28,33 @@ export function executeD1(where: string, ...args: string[]) {
   })
 }
 
+/** SQL up to this many bytes is sent as a query. D1 takes 100 KB a statement and Linux 128 KB an argument. */
+export const QUERY_BYTES_MAX = 90_000
+
+/** How SQL reaches D1. A query answers readers before and after it; a file is an import, and D1 refuses every
+ * other request until an import ends. Either way the statements are applied together or not at all. */
+export const sqlArgs = (sql: string, writeSql: (sql: string) => string) =>
+  Buffer.byteLength(sql) <= QUERY_BYTES_MAX ? [`--command=${sql}`] : ['--file', writeSql(sql)]
+
+/** SQL statements joined into as few pieces as `QUERY_BYTES_MAX` allows, in their order. A longer statement is a piece of its own. */
+export function sqlPieces(statements: readonly string[], max = QUERY_BYTES_MAX) {
+  const pieces: string[] = []
+  let size = 0
+  for (const statement of statements) {
+    const bytes = Buffer.byteLength(statement) + 1
+    if (pieces.length && size + bytes <= max) { pieces[pieces.length - 1] += `\n${statement}`; size += bytes }
+    else { pieces.push(statement); size = bytes }
+  }
+  return pieces
+}
+
 export function importD1(where: string, sql: string) {
   const folder = mkdtempSync(join(tmpdir(), 'citation-sweep-'))
   try {
-    const file = join(folder, 'sweep.sql')
-    writeFileSync(file, sql)
-    executeD1(where, '--file', file)
+    executeD1(where, ...sqlArgs(sql, text => {
+      const file = join(folder, 'sweep.sql')
+      writeFileSync(file, text)
+      return file
+    }))
   } finally { rmSync(folder, { recursive: true, force: true }) }
 }

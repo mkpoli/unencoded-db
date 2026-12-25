@@ -1,5 +1,9 @@
 import { describe, expect, test } from 'bun:test'
-import { isD1Overloaded, runWithD1Retry } from '../../../scripts/d1'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { WS2024_ACTIVE } from '$lib/ext-k'
+import { isD1Overloaded, QUERY_BYTES_MAX, runWithD1Retry, sqlArgs, sqlPieces } from '../../../scripts/d1'
+import { extKTagsSql } from './ext-k-tags'
 
 describe('scripts/d1 overload retry', () => {
   test('detects Cloudflare D1 7429 overload errors', () => {
@@ -49,5 +53,31 @@ describe('scripts/d1 overload retry', () => {
       ),
     ).toThrow('7429')
     expect(slept).toEqual([10, 20])
+  })
+})
+
+describe('scripts/d1 writes', () => {
+  const never = () => { throw new Error('sent as an import') }
+
+  test('the sweeps every release runs are queries, which leave the site answering', () => {
+    const extK = extKTagsSql(WS2024_ACTIVE)
+    // In one argument with its flag: the SQL opens with `--`, which reads as a flag of its own otherwise.
+    expect(sqlArgs(extK, never)).toEqual([`--command=${extK}`])
+    const dates = readFileSync(join(import.meta.dir, '../../../scripts/reindex-dates.sql'), 'utf8')
+    expect(sqlArgs(dates, never)).toEqual([`--command=${dates}`])
+  })
+
+  test('SQL too long for a query is written to a file, measured in bytes', () => {
+    const written: string[] = [], write = (sql: string) => { written.push(sql); return 'sweep.sql' }
+    const long = '字'.repeat(QUERY_BYTES_MAX / 3)
+    expect(sqlArgs(long, write)).toEqual([`--command=${long}`])
+    expect(sqlArgs(`${long}字`, write)).toEqual(['--file', 'sweep.sql'])
+    expect(written).toEqual([`${long}字`])
+  })
+
+  test('statements are grouped in order up to the limit, and a longer one stands alone', () => {
+    expect(sqlPieces([])).toEqual([])
+    expect(sqlPieces(['aa', 'bb', 'cc'], 6)).toEqual(['aa\nbb', 'cc'])
+    expect(sqlPieces(['a', 'long-one', 'b', 'c'], 6)).toEqual(['a', 'long-one', 'b\nc'])
   })
 })
