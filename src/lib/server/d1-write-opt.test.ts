@@ -125,7 +125,9 @@ test('every save leaves the rows a search reads: full text in the same batch, pa
     return send(statements)
   }
   const saved = () => {
-    expect(batches.splice(0)).toContain(true)
+    const journal = batches.splice(0)
+    expect(journal.length).toBeGreaterThan(0)
+    expect(journal).not.toContain(false)
     counted()
   }
   const counted = () => {
@@ -145,6 +147,7 @@ test('every save leaves the rows a search reads: full text in the same batch, pa
   raw.query("INSERT INTO entry_tags(tag, entry_id) VALUES ('w:firstnote', ?)").run(id)
   expect(await editEntry(db, id, 1, record('secondnote', '⿰亻木', '⿰氵水'), who, null)).toMatchObject({ ok: true })
   saved()
+  expect(raw.query("SELECT tag FROM entry_tags WHERE tag GLOB 'w:*'").all()).toEqual([])
   expect([finds('firstnote'), finds('secondnote')]).toEqual([[], [id]])
   expect(parts(id)).toEqual(partsOf('⿰亻木', '⿰氵水'))
 

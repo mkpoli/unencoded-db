@@ -136,10 +136,12 @@ test('a record that names a character the parts make comes back as naming it, wh
   const found = await ask(event, `${q('⿰亻木')}&made=${encodeURIComponent('休')}`) as { id: number; named?: boolean }[]
   expect(found.map(record => record.id)).toEqual([1, 5, 2, 3])
   expect(found.map(record => record.named ?? false)).toEqual([false, false, false, true])
+  const rare = await ask(event, `${q('⿰女子')}&made=${encodeURIComponent('𱏂')}`) as { id: number; named?: boolean }[]
+  expect(rare.filter(record => record.named).map(record => record.id)).toEqual([2])
   const { sql, values } = namingStatement(db, '"𱏂"') as unknown as { sql: string; values: unknown[] }
   expect(raw.query(sql).all(...values as never[])).toEqual([{ entry_id: 2 }])
   const details = (raw.query(`EXPLAIN QUERY PLAN ${sql}`).all(...values as never[]) as { detail: string }[]).map(row => row.detail)
-  expect(details.join('\n')).toMatch(/^SCAN entry_fts VIRTUAL TABLE INDEX/)
+  expect(details.join('\n')).toMatch(/^SCAN entry_fts VIRTUAL TABLE INDEX \S+$/)
 })
 
 test('abstract-structure spellings surface positional, IVS, and BMP-tail duplicates via p:s: rows', async () => {

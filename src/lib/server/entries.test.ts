@@ -448,7 +448,9 @@ describe('search', () => {
 describe('the wiki', () => {
   test('rolls back an entry edit when its index fails', async () => {
     const id = await createEntry(db, fields({ description: 'old' }), seen(), [], who)
-    raw.exec("CREATE TRIGGER fail_edit_index BEFORE UPDATE OF cover_key ON entries BEGIN SELECT RAISE(ABORT, 'index failure'); END")
+    // A row the save has to take away, so the index write has something to fail on.
+    raw.query("INSERT INTO entry_tags(tag, entry_id) VALUES ('w:stale', ?)").run(id)
+    raw.exec("CREATE TRIGGER fail_edit_index BEFORE DELETE ON entry_tags BEGIN SELECT RAISE(ABORT, 'index failure'); END")
     await expect(editEntry(db, id, 1, fields({ description: 'new' }), who, null)).rejects.toThrow('index failure')
     expect((await getEntry(db, id))!.entry).toMatchObject({ rev: 1, description: 'old' })
     expect((await history(db, id))).toHaveLength(2)
@@ -531,8 +533,8 @@ describe('the wiki', () => {
 
   test('rolls back a sighting when indexing fails', async () => {
     const id = await createEntry(db, fields(), seen(), [], who)
-    raw.exec("CREATE TRIGGER fail_sighting_index BEFORE UPDATE OF cover_key ON entries BEGIN SELECT RAISE(ABORT, 'index failure'); END")
-    await expect(addSighting(db, id, seen({ place: 'uniqueplace' }), [image], who)).rejects.toThrow('index failure')
+    raw.exec("CREATE TRIGGER fail_sighting_index BEFORE INSERT ON entry_tags BEGIN SELECT RAISE(ABORT, 'index failure'); END")
+    await expect(addSighting(db, id, seen({ place: 'uniqueplace', report_date: '1999' }), [image], who)).rejects.toThrow('index failure')
     const found = await getEntry(db, id)
     expect(found!.sightings).toHaveLength(1)
     expect(found!.entry).toMatchObject({ sightings: 1, cover_key: null })
@@ -862,7 +864,9 @@ describe('the wiki', () => {
     const id = await createEntry(db, fields(), seen({ place: 'firstword' }), [image], who)
     const sid = (await getEntry(db, id))!.sightings[0].id
     await addSighting(db, id, seen({ place: 'secondword' }), [{ ...image, image_key: 'b.webp', thumb_key: 'b-thumb.webp' }], who)
-    raw.exec("CREATE TRIGGER fail_remove_index BEFORE UPDATE OF cover_key ON entries BEGIN SELECT RAISE(ABORT, 'index failure'); END")
+    // A row the save has to take away, so the index write has something to fail on.
+    raw.query("INSERT INTO entry_tags(tag, entry_id) VALUES ('w:stale', ?)").run(id)
+    raw.exec("CREATE TRIGGER fail_remove_index BEFORE DELETE ON entry_tags BEGIN SELECT RAISE(ABORT, 'index failure'); END")
     await expect(editSighting(db, sid, 1, seen({ place: 'newword' }), [], who, null, id)).rejects.toThrow('index failure')
     expect((await getEntry(db, id))!.sightings.find(s => s.id === sid)).toMatchObject({ rev: 1, media: [image], place: 'firstword' })
     expect((await getEntry(db, id))!.entry.cover_key).toBe('t.webp')
@@ -878,7 +882,9 @@ describe('the wiki', () => {
     const id = await createEntry(db, fields(), seen({ place: 'oldword' }), [], who)
     const sid = (await getEntry(db, id))!.sightings[0].id
     expect(await editSighting(db, sid, 1, seen(), null, who, null, id + 1)).toEqual({ ok: false, code: 'missing' })
-    raw.exec("CREATE TRIGGER fail_sighting_edit BEFORE UPDATE OF cover_key ON entries BEGIN SELECT RAISE(ABORT, 'index failure'); END")
+    // A row the save has to take away, so the index write has something to fail on.
+    raw.query("INSERT INTO entry_tags(tag, entry_id) VALUES ('w:stale', ?)").run(id)
+    raw.exec("CREATE TRIGGER fail_sighting_edit BEFORE DELETE ON entry_tags BEGIN SELECT RAISE(ABORT, 'index failure'); END")
     await expect(editSighting(db, sid, 1, seen({ place: 'newword' }), null, who, null, id)).rejects.toThrow('index failure')
     expect((await getEntry(db, id))!.sightings[0]).toMatchObject({ rev: 1, place: 'oldword' })
     raw.exec('DROP TRIGGER fail_sighting_edit')
