@@ -96,7 +96,7 @@ export const handle: Handle = async ({ event, resolve }) => {
   response.headers.set('x-content-type-options', 'nosniff')
   response.headers.set('referrer-policy', 'strict-origin-when-cross-origin')
   response.headers.set('x-frame-options', 'SAMEORIGIN')
-  if (cacheKey && isCacheablePageResponse(pathname, response)) {
+  if (cacheKey && isCacheablePageResponse(response)) {
     response = storeCachedPage(cacheKey, response, event.platform?.ctx?.waitUntil?.bind(event.platform.ctx))
   }
   return response

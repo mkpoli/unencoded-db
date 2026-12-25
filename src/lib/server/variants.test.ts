@@ -242,6 +242,17 @@ describe('server variant expansion and search', () => {
     }
   })
 
+  test('a structure finds the records related to its character, not those whose text happens to hold it', async () => {
+    const { db } = openTestDb()
+    const who = { actor: (await createPerson(db)).id, ip: null }
+    const drawn = await createEntry(db, fields({ claims: [newClaim('ids', '⿰月⿳丿车一')] }), seen('p.1'), [], who)
+    const related = await createEntry(db, fields({ claims: [newClaim('ids', '⿱艹力'), newClaim('relation', '重', { relationship: 'variant' })] }), seen('p.2'), [], who)
+    await createEntry(db, fields({ description: '重複の字', claims: [newClaim('ids', '⿰魚遂')] }), { ...seen('p.3'), title: '度量衡重量表' }, [], who)
+    for (const variants of [['重'], ['重', '緟']])
+      expect((await list(db, { query: '⿳丿车一', variants, order: 'old' }))!.tiles.map(tile => tile.id)).toEqual([drawn, related])
+    expect(await searchTotal(db, { query: '⿳丿车一', variants: ['重', '緟'] })).toMatchObject({ n: 2 })
+  })
+
   test('caps variant tags and stays well below D1 100-parameter bind limit', () => {
     const { db } = openTestDb()
     const many = Array.from({ length: 50 }, (_, i) => String.fromCodePoint(0x4e00 + i))
