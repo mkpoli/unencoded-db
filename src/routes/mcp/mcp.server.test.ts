@@ -340,6 +340,38 @@ test('a sighting is added to a record, with a picture the site already shows', a
   expect(count('sightings')).toBe(3)
 })
 
+test('a single character finds one encoded form across source-specific abbreviations', async () => {
+  const { call } = fixture()
+  const added = await call('add_record', {
+    encodings: [{ charset: 'unicode', code: 'U+5E7F' }],
+    related: [
+      { character: '廉', relationship: 'variant', evidence: [1] },
+      { character: '廣', relationship: 'variant', evidence: [2] },
+    ],
+    sightings: [sighting, { ...sighting, url: 'https://example.test/second' }],
+  })
+  expect(added.failed).toBe(false)
+  await call('add_record', { ids: ['⿸广農'], sightings: [sighting] })
+  const { claims, sightings } = (await call('get_record', { record: added.value.id })).value
+  expect(claims.filter((claim: { kind: string }) => claim.kind === 'relation')).toMatchObject([
+    { value: '廉', evidence: [sightings[0].id] },
+    { value: '廣', evidence: [sightings[1].id] },
+  ])
+  expect((await call('find_similar_records', { ids: '广' })).value).toMatchObject({
+    same: [{ id: 1, ids: null }],
+    similar: [{ id: 2, ids: '⿸广農' }],
+  })
+  expect((await call('find_similar_records', { ids: '廉' })).value.same).toEqual([])
+})
+
+test('a supplementary compatibility character keeps its own Unicode code in a lookup', async () => {
+  const { call } = fixture()
+  const ids = String.fromCodePoint(0x2f800)
+  await call('add_record', { encodings: [{ charset: 'unicode', code: 'U+2f800' }], sightings: [sighting] })
+  expect((await call('find_similar_records', { ids })).value.same).toMatchObject([{ id: 1 }])
+  expect((await call('find_similar_records', { ids: ids.normalize('NFC') })).value.same).toEqual([])
+})
+
 test('records are found by description, by word and by parts', async () => {
   const { call } = fixture()
   await call('add_record', { ids: ['⿰山東'], readings: [{ text: 'tōge' }], sightings: [sighting] })

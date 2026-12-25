@@ -18,7 +18,7 @@ import { decadeOf } from '$lib/dates'
 import { WS2024_ACTIVE } from '$lib/ext-k'
 import { recordCode } from '$lib/code'
 import { readDates, sightingDates } from './date-readings'
-import { type Via, evidenceOrder, addSighting, moveSighting, getSighting, claimedBy, counts, countsStatement, creatorCounts, creatorCountsStatement, createEntry, cursorOf, pageCount, pageCursor, pageOf, PAGES_MAX, PAGED_MAX, entryScriptTags, entryScriptTagsStatement, facetTag, editEntry, editSighting, entryFieldsOf, exportPage, getEntry, history, list, listStatement, mediaVisible, mergeEntry, mergedInto, readBoxes, redactRevision, readEntryFields, readSightingFields, refresh, restoreSighting, revertEntry, SEARCH_WINDOW, searchTotal, TOTAL_READ, totalStatement, wordSize, searchProblem, alsoSearchIds, alsoSearchParts, PART_ALSO_MAX, searchParts, ALSO_MAX, earliestSighting, CHRONICLE_PAGE, chronicleBackStatement, chroniclePlace, chronicleStatement, chronology, decadeCountsStatement, parseSourceCursor, radicalCounts, radicalCountsStatement, shuffleRanges, sourceList, sourcePage, SOURCES_PAGE, setHidden, SightingLimitError, terms, unmergeEntry, searchFound, foundStatements, D1_COMPOUND_TERMS_MAX, allUnicodeBlockCounts, allUnicodeBlockCountsStatement, unicodeBlockCounts, unicodeBlockCountsStatement, type EntryFields, type SightingFields, type StoredImage } from './entries'
+import { type Via, evidenceOrder, addSighting, moveSighting, getSighting, claimedBy, counts, countsStatement, creatorCounts, creatorCountsStatement, createEntry, cursorOf, pageCount, pageCursor, pageOf, PAGES_MAX, PAGED_MAX, entryScriptTags, entryScriptTagsStatement, facetTag, editEntry, editSighting, encodedAs, encodedAsStatement, entryFieldsOf, exportPage, getEntry, history, list, listStatement, mediaVisible, mergeEntry, mergedInto, readBoxes, redactRevision, readEntryFields, readSightingFields, refresh, restoreSighting, revertEntry, SEARCH_WINDOW, searchTotal, TOTAL_READ, totalStatement, wordSize, searchProblem, alsoSearchIds, alsoSearchParts, PART_ALSO_MAX, searchParts, ALSO_MAX, earliestSighting, CHRONICLE_PAGE, chronicleBackStatement, chroniclePlace, chronicleStatement, chronology, decadeCountsStatement, parseSourceCursor, radicalCounts, radicalCountsStatement, shuffleRanges, sourceList, sourcePage, SOURCES_PAGE, setHidden, SightingLimitError, terms, unmergeEntry, searchFound, foundStatements, D1_COMPOUND_TERMS_MAX, allUnicodeBlockCounts, allUnicodeBlockCountsStatement, unicodeBlockCounts, unicodeBlockCountsStatement, type EntryFields, type SightingFields, type StoredImage } from './entries'
 import { PAGE, PAGE_SIZES, pageSizeOf } from '$lib/order'
 import { joinAtlas, createPerson, personOf, startSession } from './people'
 import { addComment, setCommentHidden } from './comments'
@@ -38,6 +38,41 @@ let db: D1Database, raw: ReturnType<typeof openTestDb>['raw'], who: { actor: str
 beforeEach(async () => {
   ({ db, raw } = openTestDb())
   who = { actor: (await createPerson(db)).id, ip: null }
+})
+
+test('Unicode matches use the code at the start of a claim and visit records in index order', async () => {
+  const add = (...values: string[]) => createEntry(db, fields({ claims: values.map(value => claim('encoding', value, { charset: 'unicode' })) }), seen(), [], who)
+  await add('U+5e7f', 'U+005E7F')
+  await add('u+05E7f (广)')
+  await add('U+5E7F0', 'U+005E7F1', 'U+5E7', 'U+5E7Z', 'U+D800')
+  expect(await encodedAs(db, '\ud800')).toEqual([])
+  await createEntry(db, fields({ claims: [claim('encoding', 'U+5E7F', { charset: 'other' })] }), seen(), [], who)
+  expect((await encodedAs(db, '广')).map(row => row.id)).toEqual([1, 2])
+  expect((await encodedAs(db, '广', 1)).map(row => row.id)).toEqual([1])
+  await setHidden(db, { entry: 1 }, true, who, null)
+  expect((await encodedAs(db, '广')).map(row => row.id)).toEqual([2])
+})
+
+test('repeated annotations of one code cannot crowd out other records', async () => {
+  for (const count of [20, 20, 10]) {
+    const claims = Array.from({ length: count }, (_, i) => claim('encoding', `U+005E7F (${i})`, { charset: 'unicode' }))
+    await createEntry(db, fields({ claims }), seen(), [], who)
+  }
+  await createEntry(db, fields({ claims: [claim('encoding', 'U+5E7F', { charset: 'unicode' })] }), seen(), [], who)
+  expect((await encodedAs(db, '广')).map(row => row.id)).toEqual([1, 2, 3, 4])
+})
+
+test('the Unicode lookup needs its index for an ordered search', () => {
+  const plan = (indexed: boolean) => {
+    const { db, raw } = openTestDb()
+    if (!indexed) raw.exec('DROP INDEX claims_by_unicode')
+    const { sql, values } = encodedAsStatement(db, 0x5e7f) as unknown as { sql: string; values: never[] }
+    return (raw.query('EXPLAIN QUERY PLAN ' + sql).all(...values) as { detail: string }[]).map(row => row.detail).join('\n')
+  }
+  const indexed = plan(true)
+  expect(indexed).toMatch(/SEARCH k USING (COVERING )?INDEX claims_by_unicode/)
+  expect(indexed).not.toMatch(/SCAN |TEMP B-TREE/)
+  expect(plan(false)).toMatch(/SCAN k\b/)
 })
 
 test('structured comparisons retain evidence across edits and restoration', async () => {

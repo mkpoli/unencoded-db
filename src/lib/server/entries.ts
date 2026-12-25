@@ -11,7 +11,7 @@ import { authorKeys, nameKey, nameLabel, sourceKeys, sourceNameKey } from '../na
 // Each list reads one range of `entry_tags`, so its cost does not grow with the table, and a record is
 // in a list only while it holds that list's tag.
 import { CITES_MAX, closenessOf, closenessRank, CONTEXTS, datesOriginal, datingOriginal, isCiteKind, NEEDS, publicationKind, sourceKind, parseContexts, parseSightingTypes, SIGHTING_TYPES, STATUSES, storeChosen, STYLES, VIAS_MAX, type CiteKind, type Context, type Need, type SightingType, type Status } from '$lib/scripts'
-import { cleanIds, codePoints, encodedCharacter } from '$lib/ids'
+import { cleanIds, encodedCharacter } from '$lib/ids'
 import { idsAtLevel, isDescription } from 'ids-input'
 import { referenceComplete } from '$lib/readiness'
 import { statusClaim, statusOf } from '$lib/status'
@@ -3526,14 +3526,18 @@ export async function claimedBy(db: D1Database, kind: Claim['kind'], value: stri
   return results
 }
 
-// The records that carry this character's Unicode code, however the code was typed: in either case, with or
-// without text after it. Each spelling is one range of the index, and the code is then read from what was stored.
+// The generated key preserves claim text while grouping padded and mixed-case Unicode codes.
+export const encodedAsStatement = (db: D1Database, point: number) =>
+  db.prepare(`SELECT e.id, e.ids, e.layout, e.cover_key FROM claims k CROSS JOIN entries e ON e.id = k.entry_id
+    WHERE k.unicode_point = ? AND e.merged_into IS NULL AND e.hidden_at IS NULL
+    GROUP BY k.entry_id ORDER BY k.entry_id LIMIT 50`)
+    .bind(point.toString(16).toUpperCase())
+
 export async function encodedAs(db: D1Database, char: string, limit = 6) {
-  const code = codePoints(char)
-  const read = (prefix: string) => db.prepare("SELECT e.id, e.ids, e.layout, e.cover_key, k.value FROM claims k CROSS JOIN entries e ON e.id = k.entry_id WHERE k.kind = 'encoding' AND k.value >= ? AND k.value < ? AND json_extract(k.data, '$.charset') = 'unicode' AND e.merged_into IS NULL AND e.hidden_at IS NULL ORDER BY k.entry_id LIMIT 50").bind(prefix, `${prefix}\uffff`)
-  const found = await db.batch<{ id: number; ids: string | null; layout: string | null; cover_key: string | null; value: string }>([code, code.toLowerCase()].map(read))
-  const records = new Map(found.flatMap(({ results }) => results).filter(row => encodedCharacter(row.value) === char).map(({ value: _, ...record }) => [record.id, record]))
-  return [...records.values()].sort((a, b) => a.id - b.id).slice(0, limit)
+  const point = char.codePointAt(0)
+  if (point === undefined || point < 0x20 || (point >= 0xd800 && point <= 0xdfff) || [...char].length !== 1) return []
+  const { results } = await encodedAsStatement(db, point).all<{ id: number; ids: string | null; layout: string | null; cover_key: string | null }>()
+  return results.slice(0, limit)
 }
 
 // Records already described by exactly this sequence, offered while someone is adding one.
