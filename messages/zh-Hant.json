@@ -980,6 +980,8 @@
   "mcp.tool.link_sightings": "將一筆證據連結到它所引用、重刊或衍生自的早期文獻。",
   "mcp.tool.remove_record": "從目錄中移除不必要的記錄（可復原）。",
   "mcp.tool.remove_sighting": "從記錄中移除誤收的證據（可復原）。",
+  "mcp.tool.move_sighting": "將證據移至其所呈現字形的記錄。",
+  "mcp.tool.split_sighting": "為呈現另一字形的證據建立新記錄。",
   "mcp.tool.merge_records": "合併兩筆相同字形的重複記錄。",
   "mcp.tool.unmerge_record": "撤銷記錄合併。",
   "mcp.tool.add_comment": "對記錄或單筆證據發表討論留言。",

@@ -92,7 +92,7 @@ test('the protocol answers its own methods and refuses the rest', async () => {
   expect(result.tools.map((tool: { name: string }) => tool.name)).toEqual([
     'find_similar_records', 'search_records', 'get_record', 'list_tags', 'get_history',
     'add_record', 'add_sighting', 'edit_record', 'edit_sighting', 'edit_source', 'link_sightings',
-    'remove_record', 'remove_sighting', 'merge_records', 'unmerge_record', 'add_comment', 'edit_source_alias', 'create_tag', 'edit_tag', 'restore_revision',
+    'remove_record', 'remove_sighting', 'move_sighting', 'split_sighting', 'merge_records', 'unmerge_record', 'add_comment', 'edit_source_alias', 'create_tag', 'edit_tag', 'restore_revision',
   ])
   expect(result.tools.every((tool: Record<string, unknown>) => !('run' in tool) && (tool.inputSchema as any).type === 'object')).toBe(true)
   expect((await (await send({ jsonrpc: '2.0', id: 3, method: 'resources/list' })).json() as any).error.code).toBe(-32601)
@@ -966,6 +966,52 @@ test('remove_sighting, merge_records, unmerge_record, get_history, and restore_r
   expect((await call('get_record', { record: 2 })).value.sightings).toHaveLength(1)
   expect((await call('get_record', { record: 2 })).value.merged_into).toBeUndefined()
   expect(await call('unmerge_record', { record: 2, agent: { harness: 'Test' } })).toMatchObject({ failed: true })
+})
+
+test('move_sighting and split_sighting check as their pages do and stand under the agent', async () => {
+  const { call, raw, count } = fixture()
+  const agent = { harness: 'Test', model: 'M 1' }
+  await call('add_record', { ids: ['⿰山東'], sightings: [{ place: 'p. 1', url: 'https://example.test/1' }], agent })
+  await call('add_record', { ids: ['⿱山東'], sightings: [{ place: 'p. 2', url: 'https://example.test/2' }], agent })
+  const first = (await call('get_record', { record: 1 })).value.sightings[0].id as number
+  const other = (await call('add_sighting', { record: 1, place: 'p. 3', url: 'https://example.test/3', agent })).value.sighting as number
+  const people = count('people'), revisions = count('revisions')
+
+  const move = { record: 1, sighting: other, rev: 1, to: 'R+0002', summary: 'Shows ⿱', agent }
+  expect(await call('move_sighting', { ...move, rev: 2 })).toMatchObject({ failed: true, value: expect.stringContaining('rev 1') })
+  expect(await call('move_sighting', { ...move, rev: undefined })).toMatchObject({ failed: true })
+  expect(await call('move_sighting', { ...move, to: 1 })).toMatchObject({ failed: true, value: 'This evidence is on that record already.' })
+  expect(await call('move_sighting', { ...move, to: 9 })).toMatchObject({ failed: true, value: 'That record does not exist.' })
+  expect(await call('move_sighting', { ...move, record: 2 })).toMatchObject({ failed: true, value: expect.stringContaining('no sighting') })
+  const split = { record: 1, sighting: other, rev: 1, ids: ['⿺辶東'], summary: 'Another form', agent }
+  expect(await call('split_sighting', { ...split, rev: 2 })).toMatchObject({ failed: true, value: expect.stringContaining('rev 1') })
+  expect(await call('split_sighting', { ...split, ids: undefined })).toMatchObject({ failed: true, value: expect.stringContaining('undescribed') })
+  expect(await call('split_sighting', { ...split, ids: ['⿱木'] })).toMatchObject({ failed: true })
+  expect(await call('split_sighting', { ...split, ids: ['⿰山東'] })).toMatchObject({ failed: true, value: expect.stringContaining('describes this form already') })
+  expect(await call('split_sighting', { ...split, ids: ['⿱山東'] })).toMatchObject({ failed: true, value: expect.stringMatching(/R\+0002.*move_sighting/) })
+  expect(await call('split_sighting', { ...split, tags: ['nom'] })).toMatchObject({ failed: true, value: expect.stringContaining('edit_record') })
+  expect(await call('split_sighting', { ...split, meanings: [{ text: 'a fish', evidence: [other] }] })).toMatchObject({ failed: true, value: expect.stringContaining('edit_record') })
+  expect([count('people'), count('revisions'), count('entries')]).toEqual([people, revisions, 2])
+
+  expect(await call('move_sighting', move)).toMatchObject({ failed: false, value: { sighting: other, from: { id: 1 }, to: { id: 2 }, moved: true } })
+  expect((await call('get_record', { record: 2 })).value.sightings.map((s: { id: number }) => s.id)).toContain(other)
+  // The one left is the last of its record.
+  expect(await call('move_sighting', { ...move, sighting: first })).toMatchObject({ failed: true, value: 'A record keeps at least one piece of evidence.' })
+  expect(await call('split_sighting', { ...split, sighting: first })).toMatchObject({ failed: true, value: 'A record keeps at least one piece of evidence.' })
+  expect(await call('move_sighting', { ...move, record: 2, to: 1 })).toMatchObject({ failed: false })
+
+  expect(await call('split_sighting', { ...split, meanings: [{ text: 'a fish' }] })).toMatchObject({ failed: false, value: { sighting: other, from: { id: 1 }, record: { id: 3, code: 'R+0003' }, split: true } })
+  const made = (await call('get_record', { record: 3 })).value
+  expect(made.sightings.map((s: { id: number }) => s.id)).toEqual([other])
+  expect(made.claims.map((claim: { kind: string; value: string }) => [claim.kind, claim.value])).toEqual([['ids', '⿺辶東'], ['meaning', 'a fish']])
+  const written = raw.query("SELECT r.entry_id, r.agent, r.summary, p.agent AS person, p.agent_model, p.merged_into FROM revisions r JOIN people p ON p.id = r.actor WHERE json_extract(r.snapshot, '$.moved') IS NOT NULL ORDER BY r.id").all() as Record<string, unknown>[]
+  expect(written).toHaveLength(6)
+  for (const row of written) expect(row).toMatchObject({ agent: 1, person: 1, agent_model: 'M 1', merged_into: 'testcmd00001' })
+  expect(written.filter(row => row.entry_id === 3)).toMatchObject([{ summary: 'Another form' }])
+
+  expect(await call('merge_records', { record: 3, duplicate_of: 1, agent })).toMatchObject({ failed: false })
+  expect(await call('move_sighting', { ...move, to: 3 })).toMatchObject({ failed: true, value: expect.stringContaining('Write to R+0001') })
+  expect((await call('get_record', { record: 1 })).value.sightings.map((s: { id: number }) => s.id)).toEqual([first, other])
 })
 
 test('moderator MCP tools are advertised and callable only by unbanned moderators, even when writes are paused', async () => {

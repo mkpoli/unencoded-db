@@ -980,6 +980,8 @@
   "mcp.tool.link_sightings": "증거를 그것이 인용하거나 다시 조판하거나 바탕으로 삼은 이전 저작물에 연결합니다.",
   "mcp.tool.remove_record": "불필요한 기록을 목록에서 제외합니다(복구 가능).",
   "mcp.tool.remove_sighting": "잘못된 증거를 기록에서 뺍니다(복구 가능).",
+  "mcp.tool.move_sighting": "증거를 그 증거가 보여주는 자형의 기록으로 옮깁니다.",
+  "mcp.tool.split_sighting": "다른 자형을 보여주는 증거로 새 기록을 만듭니다.",
   "mcp.tool.merge_records": "같은 자형의 중복 기록 둘을 합칩니다.",
   "mcp.tool.unmerge_record": "기록 합치기를 되돌립니다.",
   "mcp.tool.add_comment": "기록이나 증거에 댓글을 남깁니다.",

@@ -980,6 +980,8 @@
   "mcp.tool.link_sightings": "将一条证据关联到它所引用、重刊或衍生自的早期文献。",
   "mcp.tool.remove_record": "从目录中移除不必要的记录（可恢复）。",
   "mcp.tool.remove_sighting": "从记录中移除误收的证据（可恢复）。",
+  "mcp.tool.move_sighting": "将证据移至其所呈现字形的记录。",
+  "mcp.tool.split_sighting": "为呈现另一字形的证据新建记录。",
   "mcp.tool.merge_records": "合并两条相同字形的重复记录。",
   "mcp.tool.unmerge_record": "撤销记录合并。",
   "mcp.tool.add_comment": "对记录或单条证据发表讨论留言。",

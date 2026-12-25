@@ -980,6 +980,8 @@
   "mcp.tool.link_sightings": "Link a piece of evidence to an older work it quotes, re-sets, or derives from.",
   "mcp.tool.remove_record": "Remove an unnecessary record from the catalogue (reversible).",
   "mcp.tool.remove_sighting": "Remove an erroneous sighting from a record (reversible).",
+  "mcp.tool.move_sighting": "Move a piece of evidence to the record of the form it shows.",
+  "mcp.tool.split_sighting": "Make a new record of a piece of evidence that shows another form.",
   "mcp.tool.merge_records": "Merge two duplicate records of the same written form.",
   "mcp.tool.unmerge_record": "Undo a record merge.",
   "mcp.tool.add_comment": "Post a discussion comment on a record or sighting.",
