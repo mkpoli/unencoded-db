@@ -89,3 +89,19 @@ test('reindex skips entry_fts and t:* tag rewrites when unchanged, and diffs t:*
     { tag: 't:tag-b', n: 1 },
   ])
 })
+
+test('a record is saved without word rows, and one that still holds them loses them on its next edit', async () => {
+  const { raw, db } = openTestDb()
+  const who = { actor: (await createPerson(db)).id, ip: null }
+  const form = new FormData()
+  form.set('place', 'Book')
+  const record = { radical: null, strokes: null, claims: [newClaim('ids', '⿰亻木')], description: 'A note on 休' }
+  const id = await createEntry(db, record, readSightingFields(form), [], who)
+  const words = () => raw.query("SELECT tag FROM entry_tags WHERE tag GLOB 'w:*'").all()
+  expect(words()).toEqual([])
+  raw.query("INSERT INTO entry_tags(tag, entry_id) VALUES ('w:note', ?), ('w:休', ?)").run(id, id)
+  expect(await editEntry(db, id, 1, { ...record, strokes: 6 }, who, null)).toMatchObject({ ok: true })
+  expect(words()).toEqual([])
+  expect(raw.query("SELECT tag FROM entry_tags WHERE tag = 'p:木'").all()).toEqual([{ tag: 'p:木' }])
+  expect(raw.query("SELECT rowid AS id FROM entry_fts WHERE entry_fts MATCH '休'").all()).toEqual([{ id }])
+})
