@@ -2,6 +2,7 @@ import { recordCode } from '../src/lib/code'
 import { PAGE } from '../src/lib/order'
 import { executeD1 } from './d1'
 
+// Run after a deploy, from a home connection: Cloudflare answers GitHub runners with 403.
 // Search the deployed site for records it holds, as a visitor without a session does. Up to five records are read by key:
 // the newest, and others spread over the catalogue with a single sighting, which every order by evidence lists last.
 const [origin] = process.argv.slice(2)
