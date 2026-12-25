@@ -46,3 +46,11 @@ test('a hidden record loses its row, and one created since the read keeps it', (
   db.exec(ftsUpdates(wanted, held).statements.join('\n'))
   expect(read(db).map(row => row.id)).toEqual([1, 2, 4])
 })
+
+test('a row filed by an edit since the read does not stop the run', () => {
+  const db = store(), wanted = new Map([[1, doc('one')], [2, doc('two')]])
+  const { statements } = ftsUpdates(wanted, read(db))
+  db.exec("INSERT INTO entry_fts(rowid, description) VALUES (1, 'edited meanwhile')")
+  db.exec(statements.join('\n'))
+  expect(read(db).map(row => row.id)).toEqual([1, 2])
+})
