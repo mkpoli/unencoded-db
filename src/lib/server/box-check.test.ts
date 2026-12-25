@@ -1,0 +1,53 @@
+import { expect, test } from 'bun:test'
+import { encode } from 'fast-png'
+import type { Box } from '$lib/picture'
+import { around, boxFaults, READ_SIDE } from './box-check'
+import { grayRegion } from './pixels'
+
+const W = 400, H = 400
+/** A page of 田-shaped characters, 40 pixels a side, on a grid 60 pixels apart: strokes 4 pixels wide. */
+function page({ paper = 235, ink = 30, rule = false, only }: { paper?: number; ink?: number; rule?: boolean; only?: [number, number] } = {}) {
+  const data = new Uint8Array(W * H).fill(paper)
+  const bar = (x: number, y: number, w: number, h: number) => { for (let v = y; v < y + h; v++) for (let u = x; u < x + w; u++) data[v * W + u] = ink }
+  for (let row = 0; row < 6; row++) for (let column = 0; column < 6; column++) {
+    if (only && (only[0] !== column || only[1] !== row)) continue
+    const x = 20 + column * 60, y = 20 + row * 60
+    for (const at of [0, 18, 36]) { bar(x, y + at, 40, 4); bar(x + at, y, 4, 40) }
+  }
+  if (rule) for (let column = 0; column <= 6; column++) bar(9 + column * 60, 0, 2, H)
+  return encode({ width: W, height: H, data, channels: 1 })
+}
+const judge = async (png: Uint8Array, box: Box) => {
+  const region = around(box, W, H)
+  return boxFaults(await grayRegion(png, 'image/png', { width: W, height: H }, region, READ_SIDE), region, box)
+}
+
+test('a box around one whole character has no fault, in dark or light ink and beside column lines', async () => {
+  for (const png of [page(), page({ paper: 20, ink: 220 }), page({ rule: true })]) expect(await judge(png, [137, 137, 46, 46])).toEqual([])
+})
+
+test('a box half off the character cuts strokes, and the answer names a place where it does not', async () => {
+  const [fault, ...rest] = await judge(page(), [157, 141, 46, 46])
+  expect(rest).toEqual([])
+  if (fault?.kind !== 'cuts') throw new Error(JSON.stringify(fault))
+  // The nearest characters stand at x 140 and 200; a box free of cuts holds one of them whole.
+  const [x, y] = fault.free
+  expect([140, 200].some(left => x <= left && x + 46 >= left + 40)).toBe(true)
+  expect(y <= 140 && y + 46 >= 180).toBe(true)
+})
+
+test('blank paper is told apart from a picture without contrast', async () => {
+  expect(await judge(page({ only: [2, 2] }), [190, 150, 30, 30])).toEqual([{ kind: 'blank' }])
+  expect(await judge(page({ only: [0, 0] }), [300, 300, 40, 40])).toEqual([{ kind: 'faint' }])
+})
+
+test('a box much larger than the character, or over several, is told', async () => {
+  expect((await judge(page({ only: [2, 2] }), [100, 100, 120, 120])).map(fault => fault.kind)).toEqual(['loose'])
+  expect((await judge(page(), [137, 137, 166, 166])).map(fault => fault.kind)).toEqual(['several'])
+  expect((await judge(page(), [137, 137, 166, 46])).map(fault => fault.kind)).toEqual(['several'])
+})
+
+test('a picture that cannot be decoded is an error, not blank paper', async () => {
+  const broken = page().slice(0, 60)
+  expect(grayRegion(broken, 'image/png', { width: W, height: H }, [0, 0, 50, 50], READ_SIDE)).rejects.toThrow()
+})

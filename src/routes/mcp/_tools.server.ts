@@ -25,6 +25,7 @@ import { exactTagMatches, extractHashTags } from '$lib/tag-search'
 import { addSighting, CITATION_FIELDS, citesEvidence, CiteValidationError, createEntry, editEntry, editSighting, editSource, ENTRY_HISTORY_PAGE, getEntry, getEntryRow, getSighting, getVisibleSource, heldPictures, history, linkedSightings, linkSightings, list, mediaVisible, mergeEntry, mergedInto, namedVias, openReports, preserveHiddenCites, putBackEntry, putBackSighting, rawCitesOfSighting, readBoxes, readCitationFields, readEntryFields, readSightingFields, redactRevision, removeEntry, removeSighting, resolveReport, restoreSighting, sameIds, SEARCH_LENGTH_MAX, SEARCH_TEXT_TERMS_MAX, setHidden, SHARED_SYNC_MAX, SIGHTING_FIELDS, SightingLimitError, SIGHTINGS_MAX, syncLinkedSightings, unmergeEntry, validateBatchCites, validateCiteTargets, viaKey, viaRows, type Cite, type SightingFields, type StoredImage, type ViaPicture } from '$lib/server/entries'
 import { chargeWrites, env, guardWrite, ipHash } from '$lib/server/guard'
 import { archiveCited } from '$lib/server/archive'
+import { checkInk, checkQuotes, checkReadings, checkRepeats, type MarkedPicture } from '$lib/server/entry-check'
 import { citedBy, notifyIndexNow } from '$lib/server/indexnow'
 import { IRG_ORT_BATCH_MAX, OrtAttributionError, syncOrtBatch } from '$lib/server/irg-ort-sync'
 import { MAX_WRITE_BODY } from '$lib/server/body-limit'
@@ -398,6 +399,22 @@ function sightingForm(input: Json, allowDraftCites = false) {
   return form
 }
 
+const readMarks = ({ image, box }: ReadImage): MarkedPicture => ({ key: image.key, type: image.type, width: image.width, height: image.height, box, bytes: async () => image.bytes })
+const storedMarks = (media: R2Bucket, picture: StoredImage): MarkedPicture => ({
+  key: picture.image_key, type: picture.image_type, width: picture.image_w, height: picture.image_h, box: picture.box,
+  bytes: async () => { const object = await media.get(picture.image_key); return object && object.size <= MAX_IMAGE ? new Uint8Array(await object.arrayBuffer()) : null },
+})
+
+// The marks a call states, read against the pictures and against the sightings that show them, before anything
+// is stored. What is surely wrong is refused, and the rest goes back as warnings.
+async function markWarnings(db: D1Database, sightings: readonly MarkedPicture[][], entry: number | null, except: number | null = null): Promise<string[]> {
+  const repeats = await checkRepeats(db, sightings, entry, except)
+  if (repeats.refused.length) throw new Refusal(`${repeats.refused.join(' ')} Nothing was saved.`)
+  const ink = await checkInk(sightings.flat())
+  if (ink.refused.length) throw new Refusal(`${ink.refused.join(' ')} Look at the picture, give the place of the character in its pixels, and send the call again. Nothing was saved.`)
+  return [...new Set([...repeats.warnings, ...ink.warnings])]
+}
+
 async function citeDateWarnings(db: D1Database, list: readonly SightingFields[]): Promise<string[]> {
   try {
     const targetIds = [...new Set(list.flatMap(fields => (fields.cites ?? []).map(cite => cite.sighting)).filter((id): id is number => id !== null))]
@@ -673,6 +690,7 @@ async function addRecord(event: RequestEvent, input: Json) {
       : await readViaPictures(event, planViaPictures(event, vias, seedViaPictures), budget)
     read.push({ fields: readSightingFields(form, via.pictures.map(row => row ?? [])), pictures: own, seedMedia, files: via.files })
   }
+  const marks = await markWarnings(DB, read.map(({ pictures, seedMedia }) => seedMedia ? seedMedia.map(picture => storedMarks(MEDIA, picture)) : pictures.map(readMarks)), null)
   const drafts = []
   for (const { fields, pictures, seedMedia, files } of read) {
     await storeImages(MEDIA, files)
@@ -682,7 +700,11 @@ async function addRecord(event: RequestEvent, input: Json) {
   const id = await createEntry(DB, entry, drafts[0].fields, drafts[0].media, { actor: person.id, ip: await ipHash(event) }, drafts.slice(1))
   notifyIndexNow(event, { entries: [id] })
   archiveCited(event, person.id, drafts.map(draft => draft.fields))
-  const warnings = await citeDateWarnings(DB, drafts.map(draft => draft.fields))
+  const warnings = [
+    ...marks, ...checkQuotes(entry.claims, drafts.map(draft => draft.fields)),
+    ...await checkReadings(DB, entry.claims, new Map(drafts.map((draft, index) => [index + 1, draft.fields.title])), id),
+    ...await citeDateWarnings(DB, drafts.map(draft => draft.fields)),
+  ]
   return { ...shown(event, id), ...(warnings.length ? { warnings } : {}) }
 }
 
@@ -706,6 +728,7 @@ async function addSightingTo(event: RequestEvent, input: Json) {
     ? { pictures: items(merged.vias).map(row => (record(row).pictures as ViaPicture[] | undefined) ?? []), files: [] as ReadImage[] }
     : await readViaPictures(event, planViaPictures(event, vias, seedViaPictures), budget)
   const fields = readSightingFields(form, via.pictures.map(row => row ?? []))
+  const marks = await markWarnings(DB, [seedMedia ? seedMedia.map(picture => storedMarks(MEDIA, picture)) : pictures.map(readMarks)], id)
   await storeImages(MEDIA, via.files)
   const media = seedMedia ?? await storeImages(MEDIA, pictures)
   const person = await agentWriter(event, DB, agentSaid(input))
@@ -718,7 +741,7 @@ async function addSightingTo(event: RequestEvent, input: Json) {
   if (!sighting) throw new Refusal(said('missing'))
   notifyIndexNow(event, { entries: [id] })
   archiveCited(event, person.id, [fields])
-  const warnings = await citeDateWarnings(DB, [fields])
+  const warnings = [...marks, ...checkQuotes(found.claims, [fields]), ...await citeDateWarnings(DB, [fields])]
   return { record: shown(event, id), sighting, ...(warnings.length ? { warnings } : {}) }
 }
 
@@ -742,7 +765,14 @@ async function editRecordOf(event: RequestEvent, input: Json) {
   const result = await editEntry(DB, id, rev, fields, { actor: person.id, ip: await ipHash(event) }, summaryOf(input))
   if (!result.ok) throw result.code === 'conflict' ? changed((await getEntry(DB, id))?.entry.rev ?? rev) : new Refusal(said(result.code))
   notifyIndexNow(event, { entries: [id] })
-  return { record: shown(event, id), rev: result.rev }
+  const visible = found.sightings.filter(sighting => !sighting.hidden_at)
+  const claims = fields.claims
+  const was = new Set(found.claims.filter(claim => claim.kind === 'reading').map(claim => claim.value))
+  const warnings = [
+    ...(input.ids === undefined ? [] : checkQuotes(claims, visible)),
+    ...await checkReadings(DB, claims.filter(claim => claim.kind === 'reading' && !was.has(claim.value)), new Map(visible.map(sighting => [sighting.id, sighting.title])), id),
+  ]
+  return { record: shown(event, id), rev: result.rev, ...(warnings.length ? { warnings } : {}) }
 }
 
 // Like the sighting's edit form. Given pictures are the whole list: a picture the sighting holds is named
@@ -790,6 +820,10 @@ async function editSightingOf(event: RequestEvent, input: Json) {
   const via = await readViaPictures(event, planned, budget)
   const fields = { ...read, cites: citesToSave, vias: chain(via.pictures) }
   if (!(pictures ?? sighting.media).length && !citesEvidence(fields) && !fields.place) throw new Refusal(said('evidence'))
+  // A picture kept with the marks it had was judged when it came in, and an edit of other fields goes through.
+  const held = new Set(sighting.media.map(picture => `${picture.image_key} ${picture.box}`))
+  const stating = (pictures ?? []).map(picture => 'image_key' in picture ? storedMarks(MEDIA, picture) : readMarks(picture)).filter(picture => !held.has(`${picture.key} ${picture.box}`))
+  const marks = await markWarnings(DB, [stating], id, sighting.id)
   await storeImages(MEDIA, via.files)
   let media: StoredImage[] | null = null
   if (pictures) {
@@ -819,7 +853,7 @@ async function editSightingOf(event: RequestEvent, input: Json) {
   }
   notifyIndexNow(event, { entries: [...new Set([id, ...synced.map(item => item.record.id)])], sources: citedBy(sighting) })
   archiveCited(event, person.id, [fields])
-  const warnings = await citeDateWarnings(DB, [fields])
+  const warnings = [...marks, ...(input.quotes === undefined ? [] : checkQuotes(found.claims, [fields])), ...await citeDateWarnings(DB, [fields])]
   return { record: shown(event, id), sighting: sighting.id, rev: result.rev, ...(synced.length ? { synced } : {}), ...(skipped ? { skipped } : {}), ...(warnings.length ? { warnings } : {}) }
 }
 
@@ -1477,6 +1511,8 @@ To add a character:
 4. A chat message, a forum post or a personal communication is evidence and is cited as one: the author as they sign, the date of that message, the words quoted, the group or channel as container, the service as publisher, and no title. A private message, a letter or a conversation has no container and takes source_kind personal. Each message is its own citation; never reuse another message's author or date.
 
 To correct a record or a sighting, read it with get_record and call edit_record or edit_sighting with the rev it shows, giving only what changes. Say what changed and why in summary. When multiple characters share one evidence image or source, pass from_sighting (and optional marks) on add_record or add_sighting to reuse its citation and pictures; pass sync_linked: true on edit_sighting or call edit_source to update the shared citation across all linked sightings at once. Merge two records with merge_records only when their evidence pictures clearly show the exact same written form; when unsure, leave them separate and add a related claim with relationship "uncertain". Use get_history and restore_revision to inspect or revert earlier changes. Call list_tags before create_tag or edit_tag to check existing tags, types, groups and implications (a tag's parent in the tree is determined by the same-type tag it implies).
+
+An answer may carry warnings: what was saved looks wrong against its picture, its quotation or its source. Look at the picture again for each, and correct the entry with edit_record or edit_sighting when the warning is right. A box on blank paper and the same picture with the same box twice on one record are refused.
 
 Every change you make is shown as an agent's. Say what you are in agent on each add and edit: the harness you run in and the model you run on.
 
