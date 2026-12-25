@@ -935,18 +935,22 @@ const OCCURRENCE_MARKS = OCCURRENCE_FIELDS.map(() => '?').join(', ')
 export type SightingDraft = { fields: SightingFields; media: StoredImage[] }
 
 // Counts again the visible records that cite each source a record's sightings cite, and the sources in
-// `also`, which a sighting cited before this write. Runs after the write in the same batch.
+// `also`, which a sighting cited before this write. A source whose count stands is not written, since the
+// count is in most of the table's indexes. Runs after the write in the same batch.
 const LIVE = 'e.hidden_at IS NULL AND e.merged_into IS NULL'
 const CITING = `SELECT s.entry_id FROM sightings s INDEXED BY sightings_by_source CROSS JOIN entries e ON e.id = s.entry_id WHERE s.source_id = sources.id AND s.hidden_at IS NULL AND ${LIVE}`
 const CITING_AS_VIA = `SELECT s.entry_id FROM sighting_vias v INDEXED BY sighting_vias_by_source CROSS JOIN sightings s ON s.id = v.sighting_id CROSS JOIN entries e ON e.id = s.entry_id WHERE v.source_id = sources.id AND s.hidden_at IS NULL AND ${LIVE}`
 const NAMED_UNSEEN = `SELECT s.entry_id FROM sighting_cites sc INDEXED BY sighting_cites_by_source CROSS JOIN sightings s ON s.id = sc.sighting_id CROSS JOIN entries e ON e.id = s.entry_id LEFT JOIN sightings cs ON cs.id = sc.cited_id LEFT JOIN entries ce ON ce.id = cs.entry_id WHERE sc.source_id = sources.id AND s.hidden_at IS NULL AND ${LIVE} AND (sc.cited_id IS NULL OR cs.id IS NULL OR cs.hidden_at IS NOT NULL OR ce.hidden_at IS NOT NULL OR ce.merged_into IS NOT NULL)`
 export function recountStatement(db: D1Database, entry: number | string, also: (number | null)[] = []) {
   const { sql, values } = owned(entry)
-  return db.prepare(`UPDATE sources SET records = (SELECT count(*) FROM (${CITING} UNION ${CITING_AS_VIA})) WHERE id IN (
-      SELECT source_id FROM sightings WHERE entry_id = ${sql}
-      UNION SELECT v.source_id FROM sightings s CROSS JOIN sighting_vias v ON v.sighting_id = s.id WHERE s.entry_id = ${sql}
-      UNION SELECT value FROM json_each(?)
-    )`)
+  return db.prepare(`WITH counted(id, n) AS MATERIALIZED (
+      SELECT sources.id, (SELECT count(*) FROM (${CITING} UNION ${CITING_AS_VIA})) FROM sources WHERE sources.id IN (
+        SELECT source_id FROM sightings WHERE entry_id = ${sql}
+        UNION SELECT v.source_id FROM sightings s CROSS JOIN sighting_vias v ON v.sighting_id = s.id WHERE s.entry_id = ${sql}
+        UNION SELECT value FROM json_each(?)
+      )
+    )
+    UPDATE sources SET records = counted.n FROM counted WHERE sources.id = counted.id AND sources.records <> counted.n`)
     .bind(...values, ...values, JSON.stringify(also.filter(id => id !== null)))
 }
 const recount = recountStatement
