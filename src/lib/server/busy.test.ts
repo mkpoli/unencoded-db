@@ -3,6 +3,7 @@ import { isHttpError } from '@sveltejs/kit'
 import { handle } from '../../hooks.server'
 import { catalogues, LOCALES } from '$lib/i18n'
 import { patientReads } from './busy'
+import { load as loadFonts } from '../../routes/[locale]/fonts/+page'
 import { sessionName } from './people'
 import { openTestDb } from './testdb'
 
@@ -120,6 +121,20 @@ test('a reader whose session cannot be read gets the plain page, after one more 
   const { site, state } = busy(9)
   const response = await visit(site, async () => { throw new Error('not reached') }, { path: '/vi', session: true })
   expect(response.status).toBe(503)
+  expect(response.headers.get('x-frame-options')).toBe('SAMEORIGIN')
   expect(await response.text()).toContain(catalogues.vi['error.busy'])
   expect(state.asked).toBe(2)
+})
+
+test('data asked for by a reader whose session cannot be read says when to come back', async () => {
+  for (const options of [{ path: '/api/entries' }, { path: '/vi', data: true }]) {
+    const response = await visit(busy(9).site, async () => { throw new Error('not reached') }, { ...options, session: true })
+    expect([response.status, response.headers.get('retry-after'), response.headers.get('cache-control'), response.headers.get('x-content-type-options')]).toEqual([503, '10', 'no-store', 'nosniff'])
+    expect(await response.json()).toEqual({ message: 'busy' })
+  }
+})
+
+test('the fonts page passes on that the site is busy', async () => {
+  const work = loadFonts({ fetch: async () => new Response(null, { status: 503 }), depends: () => {}, setHeaders: () => {} } as never)
+  expect(await turnedAway(work as Promise<unknown>)).toBe(true)
 })

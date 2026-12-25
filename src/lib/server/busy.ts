@@ -79,3 +79,6 @@ export function busyPage(locale: string) {
     headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'retry-after': String(BUSY_SECONDS) },
   })
 }
+
+/** The same for a request that wants data, in the shape SvelteKit gives an error. */
+export const busyData = () => Response.json({ message: 'busy' }, { status: 503, headers: { 'cache-control': 'no-store', 'retry-after': String(BUSY_SECONDS) } })
