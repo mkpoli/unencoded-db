@@ -187,6 +187,8 @@
   }
   .plate {
     display: grid;
+    /* A sized row, so a tall cut is fitted to the plate instead of running past its foot. */
+    grid-template: 100% / 100%;
     place-items: center;
     width: 100%;
     aspect-ratio: 1;

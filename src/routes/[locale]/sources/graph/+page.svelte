@@ -163,7 +163,7 @@
   .pair-item { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 14px; align-items: start; padding-top: 12px; border-top: 1px solid var(--line) }
   .pair-item:first-child { padding-top: 0; border-top: 0 }
   .record { display: flex; flex-direction: column; align-items: center; gap: 4px; color: inherit; text-decoration: none; min-width: 0 }
-  .plate { display: grid; place-items: center; width: 64px; height: 64px; border-radius: 6px; background: var(--surface-sunken); overflow: hidden }
+  .plate { display: grid; grid-template: 100% / 100%; place-items: center; width: 64px; height: 64px; border-radius: 6px; background: var(--surface-sunken); overflow: hidden }
   .code { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums }
   .body { gap: 6px; min-width: 0 }
   .quote { max-width: 75ch; margin: 0; padding: 2px 0 2px 10px; border-left: 2px solid var(--line-strong); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px }

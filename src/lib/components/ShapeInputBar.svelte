@@ -222,7 +222,7 @@
   .cand-pill:hover { border-color: var(--accent) }
   .cand-pill.exact { border-color: var(--accent); background: var(--surface-sunken) }
   .cand-pill .idx { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums }
-  .mini-glyph { display: grid; place-items: center; width: 24px; height: 24px; flex: none; overflow: hidden; font-size: 10px; line-height: 1; white-space: nowrap }
+  .mini-glyph { display: grid; grid-template: 100% / 100%; place-items: center; width: 24px; height: 24px; flex: none; overflow: hidden; font-size: 10px; line-height: 1; white-space: nowrap }
   .mini-glyph :global(.ids) { font-size: 10px; line-height: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100% }
   .mini-glyph img { max-width: 100%; max-height: 100%; object-fit: contain }
   .cand-pill .meta { display: flex; flex-direction: column; align-items: start; line-height: 1.15 }

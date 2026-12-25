@@ -49,7 +49,7 @@
   .records { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px }
   .record { display: flex; flex-direction: column; gap: 8px; min-width: 0; container-type: inline-size }
   .plates { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; border-radius: 6px }
-  .plate { display: grid; place-items: center; aspect-ratio: 1; min-width: 0; overflow: hidden; border-radius: 6px; background: var(--surface-tile); color: var(--ink) }
+  .plate { display: grid; grid-template: 100% / 100%; place-items: center; aspect-ratio: 1; min-width: 0; overflow: hidden; border-radius: 6px; background: var(--surface-tile); color: var(--ink) }
   .plates:hover .plate { outline: 2px solid var(--line-strong); outline-offset: 1px }
   img { display: block; width: 100%; height: 100%; object-fit: contain }
   .blank { padding: 8px; color: var(--muted); font-size: 12px; text-align: center }
