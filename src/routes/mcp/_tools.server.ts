@@ -22,7 +22,7 @@ import { candidates } from '$lib/server/candidates'
 import { addComment, cleanComment, commentsOf, setCommentHidden } from '$lib/server/comments'
 import { createTag, implyTag, moveTag, renameTag, tagList, taxonomy, unimplyTag } from '$lib/server/tags'
 import { exactTagMatches, extractHashTags } from '$lib/tag-search'
-import { addSighting, CITATION_FIELDS, citesEvidence, CiteValidationError, createEntry, editEntry, editSighting, editSource, ENTRY_HISTORY_PAGE, getEntry, getEntryRow, getSighting, getVisibleSource, heldPictures, history, linkedSightings, linkSightings, list, mediaVisible, mergeEntry, mergedInto, moveSighting, namedVias, openReports, preserveHiddenCites, putBackEntry, putBackSighting, rawCitesOfSighting, readBoxes, readCitationFields, readEntryFields, readSightingFields, redactRevision, removeEntry, removeSighting, resolveReport, restoreSighting, sameIds, SEARCH_LENGTH_MAX, SEARCH_TEXT_TERMS_MAX, setHidden, SHARED_SYNC_MAX, SIGHTING_FIELDS, SightingLimitError, SIGHTINGS_MAX, splitSighting, syncLinkedSightings, unmergeEntry, validateBatchCites, validateCiteTargets, viaKey, viaRows, type Cite, type SightingFields, type StoredImage, type ViaPicture } from '$lib/server/entries'
+import { addSighting, CITATION_FIELDS, citesEvidence, CiteValidationError, createEntry, describedBy, editEntry, editSighting, editSource, ENTRY_HISTORY_PAGE, getEntry, getEntryRow, getSighting, getVisibleSource, heldPictures, history, linkedSightings, linkSightings, list, mediaVisible, mergeEntry, mergedInto, moveSighting, namedVias, openReports, preserveHiddenCites, putBackEntry, putBackSighting, rawCitesOfSighting, readBoxes, readCitationFields, readEntryFields, readSightingFields, redactRevision, removeEntry, removeSighting, resolveReport, restoreSighting, sameIds, SEARCH_LENGTH_MAX, SEARCH_TEXT_TERMS_MAX, setHidden, SHARED_SYNC_MAX, SIGHTING_FIELDS, SightingLimitError, SIGHTINGS_MAX, splitSighting, standsAlone, syncLinkedSightings, unmergeEntry, validateBatchCites, validateCiteTargets, viaKey, viaRows, type Cite, type SightingFields, type StoredImage, type ViaPicture } from '$lib/server/entries'
 import { chargeWrites, env, guardWrite, ipHash } from '$lib/server/guard'
 import { archiveCited } from '$lib/server/archive'
 import { citedBy, notifyIndexNow } from '$lib/server/indexnow'
@@ -949,7 +949,8 @@ async function removeSightingFrom(event: RequestEvent, input: Json) {
   return { record: shown(event, id), sighting: sighting.id, removed: true }
 }
 
-// Evidence that is to leave a record, and the revision the agent read it at.
+// Evidence that is to leave a record, and the revision the agent read it at. What can be refused is refused
+// before the agent is given a row; the store checks again as it writes.
 async function leaving(event: RequestEvent, input: Json) {
   const { id, found } = await openRecord(event, input.record)
   const sightingId = positiveInt(input.sighting, 'sighting')
@@ -957,6 +958,7 @@ async function leaving(event: RequestEvent, input: Json) {
   if (!sighting) throw new Refusal(`${recordCode(id)} has no sighting ${sightingId}.`)
   const rev = revisionOf(input.rev)
   if (rev !== sighting.rev) throw changed(sighting.rev)
+  if (standsAlone(found.sightings, sighting.id)) throw new Refusal(said('only'))
   return { id, sighting, rev }
 }
 const stayed = async (db: D1Database, id: number, rev: number, code: 'only' | 'same' | 'crowded' | 'conflict' | 'merged' | 'missing') =>
@@ -966,9 +968,10 @@ const stayed = async (db: D1Database, id: number, rev: number, code: 'only' | 's
 async function moveSightingTo(event: RequestEvent, input: Json) {
   await guard(event, 'EDITS')
   const { id, sighting, rev } = await leaving(event, input)
-  const { id: to } = await openRecord(event, input.to)
-  const { DB } = env(event)
+  const { id: to, found: target } = await openRecord(event, input.to)
   if (to === id) throw new Refusal(said('same'))
+  if (target.sightings.length >= SIGHTINGS_MAX) throw new Refusal(said('crowded'))
+  const { DB } = env(event)
   const person = await agentWriter(event, DB, agentSaid(input))
   const result = await moveSighting(DB, id, sighting.id, rev, to, { actor: person.id, ip: await ipHash(event) }, summaryOf(input))
   if (result !== 'done') throw await stayed(DB, sighting.id, rev, result)
@@ -991,12 +994,13 @@ async function splitSightingFrom(event: RequestEvent, input: Json) {
   if (error) throw new Refusal(said(error))
   // A record number is never given back, so a record left undescribed is made on purpose.
   if (!fields.claims.some(claim => claim.kind === 'ids' && isDescription(claim.value)) && input.undescribed !== true) throw new Refusal('Give the form\'s ids, or undescribed: true when it cannot be described.')
+  const elsewhere = (described: number) => new Refusal(described === id ? 'The record it is on describes this form already.' : `${said('described', { id: recordCode(described) })} Move the evidence there with move_sighting.`)
+  const described = await describedBy(DB, fields.claims)
+  if (described !== null) throw elsewhere(described)
   const person = await agentWriter(event, DB, agentSaid(input))
   const result = await splitSighting(DB, id, sighting.id, rev, fields, { actor: person.id, ip: await ipHash(event) }, summaryOf(input))
   if (typeof result === 'string') throw await stayed(DB, sighting.id, rev, result)
-  if ('described' in result) {
-    throw new Refusal(result.described === id ? 'The record it is on describes this form already.' : `${said('described', { id: recordCode(result.described) })} Move the evidence there with move_sighting.`)
-  }
+  if ('described' in result) throw elsewhere(result.described)
   notifyIndexNow(event, { entries: [id, result.id], sources: citedBy(sighting) })
   return { sighting: sighting.id, from: shown(event, id), record: shown(event, result.id), split: true }
 }
@@ -1669,7 +1673,7 @@ const ADDS = { readOnlyHint: false, destructiveHint: false, idempotentHint: fals
 const EDITS = { readOnlyHint: false, destructiveHint: true, idempotentHint: false }
 
 // A record made of evidence takes its tags, and what its evidence supports, in an edit of its own.
-const { categories: _categories, collections: _collections, tags: _tags, ...SPLIT_FIELDS } = recordFields()
+const { categories: _categories, collections: _collections, tags: _tags, ids: _ids, ...SPLIT_FIELDS } = recordFields()
 
 const TOOLS: Tool[] = [
   {
@@ -1797,7 +1801,7 @@ const TOOLS: Tool[] = [
   },
   {
     name: 'split_sighting', title: 'Make a record of evidence', annotations: EDITS, run: splitSightingFrom,
-    description: 'Move one sighting to a new record made for the form it shows, when no record describes that form yet. The fields given are the new record\'s own; what the first record states on this evidence alone goes with it. Cannot take the last evidence of a record. Give the new record its tags, script included, with edit_record afterwards. merge_records undoes it.',
+    description: 'Move one sighting to a new record made for the form it shows, when no record describes that form yet. The fields given are the new record\'s own; what the first record states on this evidence alone goes with it. Cannot take the last evidence of a record. Give the new record its tags, script included, with edit_record afterwards. merge_records returns the evidence, and joins what the new record states to the first record.',
     inputSchema: { type: 'object', required: ['record', 'sighting', 'rev', 'agent'], properties: {
       agent: AGENT,
       record: RECORD,
@@ -1805,6 +1809,7 @@ const TOOLS: Tool[] = [
       rev: { type: 'integer', minimum: 1, description: 'The sighting\'s rev in get_record.' },
       summary: SUMMARY,
       undescribed: { type: 'boolean', description: 'Set true to make the record without ids, when the form cannot be described.' },
+      ids: { type: 'array', minItems: 1, items: { type: 'string' }, description: 'Ideographic description sequences of the form as the picture shows it. The first one draws the glyph. Required unless undescribed is true.' },
       ...SPLIT_FIELDS,
     } },
   },
