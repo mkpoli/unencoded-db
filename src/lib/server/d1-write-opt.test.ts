@@ -1,5 +1,7 @@
 import { expect, test } from 'bun:test'
-import { createEntry, editEntry, getEntry, readSightingFields } from './entries'
+import { addSighting, createEntry, editEntry, editSighting, getEntry, mergeEntry, readSightingFields, setHidden } from './entries'
+import { addComment, setCommentHidden } from './comments'
+import { abstractStructureRows, partRowsOf } from '../structure'
 import { prepareDates } from './date-readings'
 import { openTestDb } from './testdb'
 import { createPerson } from './people'
@@ -104,4 +106,74 @@ test('a record is saved without word rows, and one that still holds them loses t
   expect(words()).toEqual([])
   expect(raw.query("SELECT tag FROM entry_tags WHERE tag = 'p:木'").all()).toEqual([{ tag: 'p:木' }])
   expect(raw.query("SELECT rowid AS id FROM entry_fts WHERE entry_fts MATCH '休'").all()).toEqual([{ id }])
+})
+
+test('every save leaves the rows a search reads: full text in the same batch, part rows of every description, exact counts', async () => {
+  const { raw, db } = openTestDb()
+  const who = { actor: (await createPerson(db)).id, ip: null }
+  const evidence = (place: string, via: string, cite?: string) => {
+    const form = new FormData()
+    for (const [name, value] of Object.entries({ place, title: 'Book', report_date: '1935', via_title: via, via_author: 'Poster', ...(cite ? { cite_kind: 'follows', cite_title: cite, cite_author: 'Elder' } : {}) })) form.set(name, value)
+    return readSightingFields(form)
+  }
+  const finds = (word: string) => (raw.query('SELECT rowid AS id FROM entry_fts WHERE entry_fts MATCH ? ORDER BY rowid').all(word) as { id: number }[]).map(row => row.id)
+  // The batches that write the journal, and whether each also writes the full text.
+  const batches: boolean[] = [], send = db.batch.bind(db)
+  db.batch = async statements => {
+    const sql = statements.map(statement => (statement as unknown as { sql: string }).sql)
+    if (sql.some(text => /^INSERT INTO revisions\(entry_id, (sighting_id, )?kind, rev, snapshot, (summary, )?actor, at, ip_hash\)/.test(text))) batches.push(sql.some(text => /^(INSERT INTO|DELETE FROM) entry_fts/.test(text)))
+    return send(statements)
+  }
+  const saved = () => {
+    expect(batches.splice(0)).toContain(true)
+    counted()
+  }
+  const counted = () => {
+    const held = raw.query("SELECT tag, count(*) AS n FROM entry_tags WHERE tag NOT GLOB '[wp]:*' GROUP BY tag ORDER BY tag").all()
+    expect(raw.query('SELECT tag, n FROM tag_counts WHERE n != 0 ORDER BY tag').all()).toEqual(held)
+  }
+  const parts = (id: number) => (raw.query("SELECT tag FROM entry_tags WHERE entry_id = ? AND tag GLOB 'p:*' ORDER BY tag").all(id) as { tag: string }[]).map(row => row.tag).sort()
+  const partsOf = (...ids: string[]) => [...new Set(ids.flatMap(value => [...partRowsOf(value), ...abstractStructureRows(value)]))].sort()
+  const record = (description: string, ...ids: string[]) => ({ radical: null, strokes: null, description, claims: ids.map(value => newClaim('ids', value)) })
+
+  const id = await createEntry(db, record('firstnote', '⿰亻木', '⿱艹日'), evidence('firstplace', 'firstpost', 'firstcited'), [], who)
+  saved()
+  for (const word of ['firstnote', 'firstplace', 'firstpost', 'firstcited']) expect(finds(word)).toEqual([id])
+  expect(parts(id)).toEqual(partsOf('⿰亻木', '⿱艹日'))
+
+  // A record saved while word rows were still written loses them and keeps every other row.
+  raw.query("INSERT INTO entry_tags(tag, entry_id) VALUES ('w:firstnote', ?)").run(id)
+  expect(await editEntry(db, id, 1, record('secondnote', '⿰亻木', '⿰氵水'), who, null)).toMatchObject({ ok: true })
+  saved()
+  expect([finds('firstnote'), finds('secondnote')]).toEqual([[], [id]])
+  expect(parts(id)).toEqual(partsOf('⿰亻木', '⿰氵水'))
+
+  const first = (await getEntry(db, id))!.sightings[0].id
+  expect(await editSighting(db, first, 1, evidence('secondplace', 'secondpost', 'secondcited'), null, who, null, id)).toMatchObject({ ok: true })
+  saved()
+  for (const word of ['firstplace', 'firstpost', 'firstcited']) expect(finds(word)).toEqual([])
+  for (const word of ['secondplace', 'secondpost', 'secondcited']) expect(finds(word)).toEqual([id])
+
+  await addSighting(db, id, evidence('thirdplace', 'thirdpost'), [], who)
+  saved()
+  expect(finds('thirdpost')).toEqual([id])
+  const added = (await getEntry(db, id))!.sightings.find(row => row.id !== first)!.id
+  await setHidden(db, { entry: id, sighting: added }, true, who, null)
+  saved()
+  expect(finds('thirdplace')).toEqual([])
+
+  const comment = await addComment(db, { entry: id }, 'remarkable', who)
+  expect(finds('remarkable')).toEqual([id])
+  await setCommentHidden(db, id, comment, true, who.actor)
+  expect(finds('remarkable')).toEqual([])
+
+  const other = await createEntry(db, record('othernote', '⿰女子'), evidence('otherplace', 'otherpost'), [], who)
+  saved()
+  expect(await mergeEntry(db, other, id, who, null)).toMatchObject({ ok: true })
+  counted()
+  expect([finds('otherplace'), parts(other)]).toEqual([[id], []])
+  expect(parts(id)).toEqual(partsOf('⿰亻木', '⿰氵水', '⿰女子'))
+  await setHidden(db, { entry: id }, true, who, null)
+  counted()
+  expect([finds('secondnote'), parts(id)]).toEqual([[], []])
 })
