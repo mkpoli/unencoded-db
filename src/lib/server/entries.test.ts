@@ -18,7 +18,7 @@ import { decadeOf } from '$lib/dates'
 import { WS2024_ACTIVE } from '$lib/ext-k'
 import { recordCode } from '$lib/code'
 import { readDates, sightingDates } from './date-readings'
-import { type Via, evidenceOrder, addSighting, moveSighting, getSighting, claimedBy, counts, countsStatement, creatorCounts, creatorCountsStatement, createEntry, cursorOf, pageCount, pageCursor, pageOf, PAGES_MAX, PAGED_MAX, entryScriptTags, entryScriptTagsStatement, facetTag, editEntry, editSighting, entryFieldsOf, exportPage, getEntry, history, list, listStatement, mediaVisible, mergeEntry, mergedInto, readBoxes, redactRevision, readEntryFields, readSightingFields, refresh, restoreSighting, revertEntry, SEARCH_WINDOW, searchTotal, TOTAL_READ, totalStatement, wordSize, searchProblem, alsoSearchIds, alsoSearchParts, PART_ALSO_MAX, searchParts, ALSO_MAX, earliestSighting, CHRONICLE_PAGE, chronicleBackStatement, chroniclePlace, chronicleStatement, chronology, decadeCountsStatement, parseSourceCursor, radicalCounts, radicalCountsStatement, shuffleRanges, sourceList, sourcePage, SOURCES_PAGE, setHidden, SightingLimitError, terms, unmergeEntry, searchFound, foundStatements, D1_COMPOUND_TERMS_MAX, allUnicodeBlockCounts, allUnicodeBlockCountsStatement, unicodeBlockCounts, unicodeBlockCountsStatement, type EntryFields, type SightingFields, type StoredImage } from './entries'
+import { type Via, evidenceOrder, foundPageStatement, addSighting, moveSighting, getSighting, claimedBy, counts, countsStatement, creatorCounts, creatorCountsStatement, createEntry, cursorOf, pageCount, pageCursor, pageOf, PAGES_MAX, PAGED_MAX, entryScriptTags, entryScriptTagsStatement, facetTag, editEntry, editSighting, entryFieldsOf, exportPage, getEntry, history, list, listStatement, mediaVisible, mergeEntry, mergedInto, readBoxes, redactRevision, readEntryFields, readSightingFields, refresh, restoreSighting, revertEntry, SEARCH_WINDOW, searchTotal, TOTAL_READ, totalStatement, wordSize, searchProblem, alsoSearchIds, alsoSearchParts, PART_ALSO_MAX, searchParts, ALSO_MAX, earliestSighting, CHRONICLE_PAGE, chronicleBackStatement, chroniclePlace, chronicleStatement, chronology, decadeCountsStatement, parseSourceCursor, radicalCounts, radicalCountsStatement, shuffleRanges, sourceList, sourcePage, SOURCES_PAGE, setHidden, SightingLimitError, terms, unmergeEntry, searchFound, foundStatements, D1_COMPOUND_TERMS_MAX, allUnicodeBlockCounts, allUnicodeBlockCountsStatement, unicodeBlockCounts, unicodeBlockCountsStatement, type EntryFields, type SightingFields, type StoredImage } from './entries'
 import { PAGE, PAGE_SIZES, pageSizeOf } from '$lib/order'
 import { joinAtlas, createPerson, personOf, startSession } from './people'
 import { addComment, setCommentHidden } from './comments'
@@ -418,8 +418,8 @@ describe('search', () => {
       } while (after !== null)
       expect(found).toEqual(query === 'absent' ? [] : query === 'rare' ? [700, 520, 300, 100, 2] : [700, 300, 2])
     }
-    const first = (await list(db, { order: 'new', query: 'absent' }))!
-    expect(first).toMatchObject({ tiles: [], next: String(n - SEARCH_WINDOW + 1), partial: true })
+    // The first page already says that there is nothing more.
+    expect(await list(db, { order: 'new', query: 'absent' })).toEqual({ tiles: [], next: null, partial: false, read: 0 })
     const candidates = (await listStatement(db, { query: 'absent' })!.all<{ matches: number }>()).results
     expect(candidates).toHaveLength(SEARCH_WINDOW + 1)
     expect(candidates.every(row => row.matches === 0)).toBe(true)
@@ -431,6 +431,60 @@ describe('search', () => {
     const run = Bun.spawnSync(['python3', '-c', python, instrumented, JSON.stringify(statement.values)], { stdin: raw.serialize() })
     expect(run.exitCode).toBe(0)
     expect(Number(run.stdout.toString().trim())).toBe(SEARCH_WINDOW + 1)
+  })
+
+  // Every record is found on the first page by each thing it says, however many better attested records come before it.
+  test('the first page finds each record by its sequence, related character, description, source and note', async () => {
+    const letter = (i: number) => String.fromCodePoint(0x5000 + i)
+    const made: { id: number; queries: string[] }[] = []
+    for (let i = 0; i < 12; i++) {
+      const at = (group: number) => letter(group * 100 + i)
+      const id = await createEntry(db, { ...described(`⿰魚${at(0)}`), description: `說明${at(1)}字`, claims: [...described(`⿰魚${at(0)}`).claims, relation(at(2), 'variant')] },
+        seen({ title: `書名${at(3)}集`, author: `作者${at(4)}人`, note: `註記${at(5)}語` }), [], who)
+      made.push({ id, queries: [`⿰魚${at(0)}`, at(2), `說明${at(1)}字`, `書名${at(3)}集`, `作者${at(4)}人`, `註記${at(5)}語`] })
+    }
+    const n = SEARCH_WINDOW * 2
+    raw.prepare(`WITH RECURSIVE seq(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM seq WHERE x < ?)
+      INSERT INTO entries(id, sightings, created_by, created_at, updated_at) SELECT x + 1000, 9, ?, '2026', '2026' FROM seq`).run(n, who.actor)
+    raw.exec("INSERT INTO entry_tags(tag, entry_id, sightings) SELECT 'all', id, 9 FROM entries WHERE id > 1000")
+    const finds = async (query: string, id: number) => {
+      for (const order of ['most', 'new', 'fewest', 'random'] as const) {
+        const page = (await list(db, { query, order, seed: 7 }))!
+        expect({ query, order, ids: page.tiles.map(tile => tile.id), next: page.next, partial: page.partial }).toEqual({ query, order, ids: [id], next: null, partial: false })
+      }
+    }
+    for (const { id, queries } of made) for (const query of queries) await finds(query, id)
+    // An edit is searched by what the record says now.
+    expect(await editEntry(db, made[0].id, 1, { ...described('⿰魚◎'), description: '改寫後' }, who, null)).toBeTruthy()
+    await finds('⿰魚◎', made[0].id)
+    await finds('改寫後', made[0].id)
+    expect((await list(db, { query: made[0].queries[2] }))!.tiles).toEqual([])
+  })
+
+  test('a search read from its shortest range pages in every order without skipping', async () => {
+    const n = SEARCH_WINDOW + 200
+    raw.prepare(`WITH RECURSIVE seq(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM seq WHERE x < ?)
+      INSERT INTO entries(id, sightings, created_by, created_at, updated_at) SELECT x, x % 7, ?, '2026', '2026' FROM seq`).run(n, who.actor)
+    raw.exec("INSERT INTO entry_tags(tag, entry_id, sightings, year) SELECT 'all', id, sightings, 1900 + id % 5 FROM entries")
+    raw.exec("INSERT INTO entry_tags(tag, entry_id) SELECT 'p:木', id FROM entries WHERE id % 9 = 0")
+    // A record held by a tag and by its text is listed once.
+    raw.exec("INSERT INTO entry_fts(rowid, description, claims, sources, mentions, comments) SELECT id, CASE WHEN id % 6 = 0 THEN '木' ELSE '' END, '', '', '', '' FROM entries")
+    const wanted = Array.from({ length: n }, (_, i) => i + 1).filter(id => id % 9 === 0 || id % 6 === 0)
+    for (const order of ['new', 'old', 'most', 'fewest', 'earliest', 'latest', 'random'] as const) {
+      const found: number[] = []
+      let after: string | null = null
+      do {
+        const page: NonNullable<Awaited<ReturnType<typeof list>>> = (await list(db, { query: '木', order, seed: 2 ** 31, after, limit: 20 }))!
+        expect(page.partial).toBe(false)
+        found.push(...page.tiles.map(tile => tile.id))
+        after = page.next
+      } while (after !== null)
+      expect(found).toHaveLength(wanted.length)
+      expect([...found].sort((a, b) => a - b)).toEqual(wanted)
+      const whole = [...wanted], count = (id: number) => id % 7, year = (id: number) => id % 5
+      if (order === 'most') expect(found).toEqual(whole.sort((a, b) => count(b) - count(a) || b - a))
+      if (order === 'earliest') expect(found).toEqual(whole.sort((a, b) => year(a) - year(b) || a - b))
+    }
   })
 
   test('rejects excess distinct terms and queries without searchable terms', async () => {
@@ -2457,6 +2511,14 @@ test('parts typed with no structure find the records that spell them another way
   expect(bound(listStatement(db, widest))).toBeLessThanOrEqual(100)
   expect(bound(listStatement(db, widestMixed))).toBeLessThanOrEqual(100)
   expect(bound(totalStatement(db, widest, { words: Array(16).fill('p:一') }))).toBeLessThanOrEqual(100)
+  // The first page binds each value once, so the tags of its range cost nothing over the tests that name them again.
+  const every = { ...widest, order: 'most' as const, excludeTags: 'abcdefghij'.split(''), yearFrom: 1600, yearTo: 1949 }
+  const rows = (parts: string) => [...parts].flatMap(part => [`p:${part}`, `p:s:${part}`])
+  const spelt = { words: rows('㔾兹叉夂') }
+  const oneCharacter = { ...every, query: '木', variants: Array.from({ length: 15 }, (_, i) => String.fromCodePoint(0x5000 + i)) }
+  for (const statement of [foundPageStatement(db, every, spelt), totalStatement(db, every, spelt), foundPageStatement(db, oneCharacter, { ...spelt, fts: ['"木"'] }), totalStatement(db, oneCharacter, { ...spelt, fts: ['"木"'] })])
+    expect(bound(statement)).toBeLessThanOrEqual(100)
+  expect((await list(db, every))!.tiles).toEqual([])
 })
 
 describe('search total', () => {
@@ -2483,6 +2545,25 @@ describe('search total', () => {
     raw.prepare("INSERT INTO tag_counts(tag, n) VALUES ('all', ?)").run(n)
     expect(await searchTotal(db, { query: 'wide' })).toEqual({ n: TOTAL_READ, floor: true, pool: n })
     expect(await searchTotal(db, { query: 'wide even' })).toEqual({ n: Math.floor(n / 2), floor: false, pool: n })
+  })
+
+  test('a page of a search reads one short range and looks up the rest by key', () => {
+    const plan = (sql: string, values: unknown[]) => (raw.query(`EXPLAIN QUERY PLAN ${sql}`).all(...(values as never[])) as { detail: string }[]).map(row => row.detail)
+    const orders = ['new', 'old', 'most', 'fewest', 'earliest', 'latest', 'random'] as const
+    const shapes: [Parameters<typeof foundPageStatement>[1], Parameters<typeof foundPageStatement>[2]][] = [
+      [{ query: '⿰木木' }, { words: ['p:⿰木木'] }],
+      [{ query: 'word' }, { fts: ['"word"*'] }],
+      [{ query: '木' }, { words: ['p:木', 'p:s:木'], fts: ['"木"'] }],
+      [{ query: '木', filter: 'variant' }, { tag: 'f:variant' }],
+      [{ query: 'cj:a' }, { shape: { method: 'cj5', code: 'a' } }],
+    ]
+    for (const order of orders) for (const [listing, from] of shapes) {
+      const { sql, values } = foundPageStatement(db, { ...listing, order, seed: 7 }, { ...from, size: 5 }) as unknown as { sql: string; values: unknown[] }
+      const details = plan(sql, values)
+      for (const detail of details) expect(detail).not.toMatch(/^SCAN (?!d\b|\(|.*VIRTUAL TABLE INDEX \d+:=?M|.*CONSTANT)/)
+      expect(details.join('\n')).toMatch(/SEARCH t USING PRIMARY KEY \(tag=\? AND entry_id=\?\)|SEARCH t USING (?:COVERING )?INDEX \S+ \([^\n]*entry_id/)
+      expect(details.join('\n')).toMatch(/SEARCH e USING INTEGER PRIMARY KEY/)
+    }
   })
 
   test('each read is a range of an index', () => {
