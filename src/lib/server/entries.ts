@@ -2733,8 +2733,9 @@ function listPlan({ filter, block, facet, facets, hashTags, matchedTags, exclude
       const spellings = keys.length === 1 ? [key, ...assimilationStructures(key), ...others] : [key, ...assimilationStructures(key)]
       const primary = sIdx === 0 && kIdx === 0 && keys.length === 1
       const tags = [...new Set([...spellings.map(row => `p:${row}`), ...spellings.flatMap(abstractOf), ...(primary ? extraIdsVariants.rows : [])])]
+      // A character the description is written for is sought in what records state, their readings and relations among it, never in their prose or citations.
       const variantFts = primary && extraIdsVariants.chars.length ? ftsOrTerms(extraIdsVariants.chars) : null
-      return variantFts ? { tags, fts: variantFts } : { tags }
+      return variantFts ? { tags, fts: `{claims} : ${variantFts}` } : { tags }
     })),
   ]
   const baseKey = unicodeBlock ?? (base !== 'all' ? base : null)
