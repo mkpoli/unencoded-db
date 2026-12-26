@@ -29,12 +29,23 @@ export type BoxFault =
 /** The least step in lightness, of 255, that counts as a stroke on paper. */
 const STROKE = 30
 
-/** Whether a part of a picture is bare: next to none of it differs from its middle lightness. */
-export function bare(values: readonly number[] | Uint8Array) {
-  const sorted = Uint8Array.from(values).sort(), middle = sorted[sorted.length >> 1]
-  let drawn = 0
-  for (const value of sorted) if (Math.abs(value - middle) >= STROKE) drawn++
-  return drawn <= sorted.length * 0.002
+/** Whether a part of a picture is bare: next to none of it differs from its middle lightness, apart from what reaches in
+ * at the edges, such as a column rule or a neighbour. Strokes along two edges or more, as of a thin 厂 or 囗, are a
+ * character. */
+export function bare({ data, width, height }: Pick<Gray, 'data' | 'width' | 'height'>) {
+  const middle = Uint8Array.from(data).sort()[data.length >> 1], across = Math.floor(width * 0.05), down = Math.floor(height * 0.05)
+  const left = new Set<number>(), right = new Set<number>(), top = new Set<number>(), bottom = new Set<number>()
+  let within = 0
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    if (Math.abs(data[y * width + x] - middle) < STROKE) continue
+    if (x >= across && x < width - across && y >= down && y < height - down) within++
+    if (x < across) left.add(y)
+    if (x >= width - across) right.add(y)
+    if (y < down) top.add(x)
+    if (y >= height - down) bottom.add(x)
+  }
+  const along = [left.size / height, right.size / height, top.size / width, bottom.size / width].filter(reach => reach > 1 / 3)
+  return within <= data.length * 0.002 && along.length < 2
 }
 
 /** The two classes of lightness that part a region best (Otsu), and the lightness between them. */
@@ -103,9 +114,9 @@ export function boxFaults(gray: Gray, region: Box, box: Box): BoxFault[] {
   }
   const held = inside(x, y, w, h), share = held / (w * h)
 
-  const values: number[] = []
-  for (let v = y; v < Math.min(height, y + h); v++) for (let u = x; u < Math.min(width, x + w); u++) values.push(data[v * width + u])
-  if (contrast >= 50 && bare(values)) return [{ kind: 'blank' }]
+  const wide = Math.min(w, width - x), tall = Math.min(h, height - y), values = new Uint8Array(wide * tall)
+  for (let v = 0; v < tall; v++) values.set(data.subarray((y + v) * width + x, (y + v) * width + x + wide), v * wide)
+  if (contrast >= 50 && bare({ data: values, width: wide, height: tall })) return [{ kind: 'blank' }]
   const columns = Array.from({ length: w }, (_, u) => x + u < width && inside(x + u, y, 1, h) > 0)
   const rows = Array.from({ length: h }, (_, v) => y + v < height && inside(x, y + v, w, 1) > 0)
   const extent = (profile: readonly boolean[]) => profile.lastIndexOf(true) - profile.indexOf(true) + 1

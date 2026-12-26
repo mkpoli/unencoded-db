@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import { encode } from 'fast-png'
 import type { Box } from '$lib/picture'
-import { around, boxFaults, READ_SIDE } from './box-check'
+import { bare, around, boxFaults, READ_SIDE } from './box-check'
 import { grayRegion } from './pixels'
 
 const W = 400, H = 400
@@ -51,6 +51,20 @@ test('a thin or pale stroke beside heavy ink is not blank paper', async () => {
   for (const strokes of [[heavy, [87, 100, 25, 1, 20]], [heavy, [85, 90, 30, 3, 180], [98, 85, 3, 30, 180]]] as [number, number, number, number, number][][]) {
     expect((await judge(draw(strokes), [80, 80, 40, 40])).map(fault => fault.kind)).not.toContain('blank')
   }
+})
+
+test('a sliver of a neighbour leaves a box blank, and a thin enclosure does not', () => {
+  const box = (strokes: [number, number, number, number][]) => {
+    const data = new Uint8Array(100 * 100).fill(235)
+    for (const [x, y, w, h] of strokes) for (let v = y; v < y + h; v++) data.fill(20, v * 100 + x, v * 100 + x + w)
+    return bare({ data, width: 100, height: 100 })
+  }
+  expect(box([])).toBe(true)
+  expect(box([[97, 10, 3, 60]])).toBe(true)
+  expect(box([[98, 0, 2, 100], [85, 0, 15, 3]])).toBe(true)
+  expect(box([[0, 0, 100, 1], [0, 0, 1, 100]])).toBe(false)
+  expect(box([[0, 0, 100, 1], [0, 99, 100, 1], [0, 0, 1, 100], [99, 0, 1, 100]])).toBe(false)
+  expect(box([[20, 50, 60, 1]])).toBe(false)
 })
 
 test('a box much larger than the character, or over several, is told', async () => {
