@@ -12,7 +12,12 @@ import { boxView, grayRegion } from '$lib/server/pixels'
 export type Findings = { refused: string[]; warnings: string[] }
 
 /** A marked place cut from its picture with some of its surroundings, the box drawn in red, as a PNG. */
-export type View = { picture: number; box: Box; png: Uint8Array }
+export type View = {
+  /** Its place among the pictures of the call with a new mark, from 1. */
+  picture: number
+  box: Box
+  png: Uint8Array
+}
 
 /** A picture an entry marks, with a way to its bytes. `key` names the content. */
 export type MarkedPicture = { key: string; type: string; width: number; height: number; box: string | null; bytes: () => Promise<Uint8Array | null> }
@@ -47,9 +52,11 @@ const FAULTS: Record<BoxFault['kind'], (box: Box, fault: BoxFault) => string> = 
 export async function checkInk(pictures: readonly MarkedPicture[], show = false): Promise<Findings & { views: View[] }> {
   const found: Findings & { views: View[] } = { refused: [], warnings: [], views: [] }
   let left = BOXES_READ, skipped = 0, unread = 0
-  for (const [index, picture] of pictures.entries()) {
+  let order = 0
+  for (const picture of pictures) {
     const boxes = boxesOf(picture.box)
     if (!boxes.length) continue
+    const place = ++order
     if (picture.width * picture.height > READ_PIXELS) { skipped += boxes.length; continue }
     const judged = boxes.slice(0, left)
     skipped += boxes.length - judged.length
@@ -68,7 +75,7 @@ export async function checkInk(pictures: readonly MarkedPicture[], show = false)
           ;(blank ? found.refused : found.warnings).push(FAULTS[kind](box, fault))
         }
         // The judgement stands without its view.
-        if (show) await boxView(bytes, picture.type as ImageType, picture, region, box, VIEW_SIDE).then(png => found.views.push({ picture: index + 1, box, png })).catch(cause => console.warn('entry-check: a marked place was not drawn:', cause))
+        if (show) await boxView(bytes, picture.type as ImageType, picture, region, box, VIEW_SIDE).then(png => found.views.push({ picture: place, box, png })).catch(cause => console.warn('entry-check: a marked place was not drawn:', cause))
       }
     } catch (cause) {
       unread++

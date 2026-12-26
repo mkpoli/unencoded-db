@@ -1424,7 +1424,7 @@ test('an answer shows each place its call marked, with the box in red and the de
   const added = await answer('add_record', { ids: ['⿰山東'], sightings: [{ place: 'A book', pictures: [{ url: page, marks: [[77, 77, 46, 46], [17, 77, 46, 46]] }] }] })
   expect(added.map(part => part.type)).toEqual(['text', 'text', 'text', 'image', 'text', 'image'])
   expect(added[1].text).toContain('compare the character inside the box with the description ⿰山東')
-  expect([added[2].text, added[4].text]).toEqual(['Marked picture 1, box [77, 77, 46, 46]:', 'Marked picture 1, box [17, 77, 46, 46]:'])
+  expect([added[2].text, added[4].text]).toEqual(['Newly marked picture 1, box [77, 77, 46, 46]:', 'Newly marked picture 1, box [17, 77, 46, 46]:'])
   expect(added[3].mimeType).toBe('image/png')
   const view = decode(Buffer.from(added[3].data!, 'base64'))
   expect(Math.max(view.width, view.height)).toBe(320)
@@ -1433,7 +1433,7 @@ test('an answer shows each place its call marked, with the box in red and the de
   // A refused box is shown where it stands; an edit shows the marks it adds, and none when it adds none.
   expect((await answer('add_sighting', { record: 1, ...marked([206, 150, 40, 40]) })).map(part => part.type)).toEqual(['text', 'text', 'text', 'image'])
   const moved = await answer('edit_sighting', { record: 1, sighting: 1, rev: 1, pictures: [{ url: JSON.parse((await answer('get_record', { record: 1 }))[0].text!).sightings[0].pictures[0].url, marks: [[77, 77, 46, 46], [137, 77, 46, 46]] }] })
-  expect(moved.filter(part => part.type === 'text').at(-1)?.text).toBe('Marked picture 1, box [137, 77, 46, 46]:')
+  expect(moved.filter(part => part.type === 'text').at(-1)?.text).toBe('Newly marked picture 1, box [137, 77, 46, 46]:')
   expect(moved.filter(part => part.type === 'image')).toHaveLength(1)
   expect(await answer('edit_sighting', { record: 1, sighting: 1, rev: 2, page: '4' })).toHaveLength(1)
 })

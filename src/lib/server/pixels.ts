@@ -119,9 +119,9 @@ export async function boxView(bytes: Uint8Array, type: ImageType, size: { width:
   try {
     const drawn = drawing.render()
     try {
-      // Sixteen steps of each colour show a stroke as well, in a fraction of the bytes.
+      // Thirty-two steps of each colour show a stroke as well, in a fraction of the bytes.
       const pixels = drawn.pixels, data = new Uint8Array(width * height * 3)
-      for (let at = 0; at < width * height; at++) for (let channel = 0; channel < 3; channel++) data[at * 3 + channel] = Math.round(pixels[at * 4 + channel] / 17) * 17
+      for (let at = 0; at < width * height; at++) for (let channel = 0; channel < 3; channel++) data[at * 3 + channel] = Math.round(Math.round(pixels[at * 4 + channel] * 31 / 255) * 255 / 31)
       return encodePng({ width, height, data, channels: 3 })
     } finally { drawn.free() }
   } finally { drawing.free() }

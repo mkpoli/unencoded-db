@@ -76,13 +76,16 @@ test('a box close around one solid stroke is not blank paper', async () => {
 })
 
 test('a stroke that ends inside the edge of a box is not blank paper, and a line that goes on is', async () => {
-  const kinds = async (stroke: [number, number, number, number]) => {
+  const kinds = async (...strokes: [number, number, number, number][]) => {
     const data = new Uint8Array(W * H).fill(235)
-    for (const [x, y, w, h] of [[20, 20, 100, 100], stroke]) for (let v = y; v < y + h; v++) data.fill(20, v * W + x, v * W + x + w)
+    for (const [x, y, w, h] of [[20, 20, 100, 100], ...strokes]) for (let v = y; v < y + h; v++) data.fill(20, v * W + x, v * W + x + w)
     return (await judge(encode({ width: W, height: H, data, channels: 1 }), [150, 150, 100, 100])).map(fault => fault.kind)
   }
   expect(await kinds([160, 151, 80, 3])).toEqual(['faint'])
   expect(await kinds([130, 151, 200, 3])).toEqual(['blank'])
+  // A neighbour's speck does not speak for the stroke, and dust does not make a character.
+  expect(await kinds([160, 151, 80, 3], [249, 200, 3, 2])).toEqual(['faint'])
+  expect(await kinds([200, 200, 2, 2])).toEqual(['blank'])
 })
 
 test('a view holds the whole red outline at a picture\'s edge', async () => {
