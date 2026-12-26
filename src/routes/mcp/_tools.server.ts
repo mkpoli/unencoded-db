@@ -1040,19 +1040,32 @@ async function leaving(event: RequestEvent, input: Json) {
 const stayed = async (db: D1Database, id: number, rev: number, code: 'only' | 'same' | 'crowded' | 'conflict' | 'merged' | 'missing') =>
   code === 'conflict' ? changed((await getSighting(db, id))?.rev ?? rev) : new Refusal(code === 'only' ? ONLY : said(code))
 
-// Like the sighting's move page.
+// The marks of evidence that is to move, each once: a box it holds twice already does not hold it back.
+function marksOf(media: R2Bucket, held: readonly StoredImage[]): MarkedPicture[] {
+  const boxes = new Map<string, Set<string>>()
+  return held.flatMap(picture => {
+    const seen = boxes.get(picture.image_key) ?? new Set<string>()
+    boxes.set(picture.image_key, seen)
+    const fresh = boxesOf(picture.box).filter(box => !seen.has(String(box)) && seen.add(String(box)))
+    return fresh.length ? [{ ...storedMarks(media, picture), box: JSON.stringify(fresh) }] : []
+  })
+}
+
+// Like the sighting's move page, and held to one sighting for a place in a source, as an addition is.
 async function moveSightingTo(event: RequestEvent, input: Json) {
   await guard(event, 'EDITS')
   const { id, sighting, rev } = await leaving(event, input)
   const { id: to, found: target } = await openRecord(event, input.to)
   if (to === id) throw new Refusal(said('same'))
   if (target.sightings.length >= SIGHTINGS_MAX) throw new Refusal(said('crowded'))
-  const { DB } = env(event)
+  const { DB, MEDIA } = env(event)
+  const repeats = await checkRepeats(DB, [marksOf(MEDIA, sighting.media)], to, { id: sighting.id, kept: [] })
+  if (repeats.refused.length) throw new Refusal(`${repeats.refused.join(' ')} Nothing was moved. Put what this sighting adds into that one, and take this one away with remove_sighting.`)
   const person = await agentWriter(event, DB, agentSaid(input))
   const result = await moveSighting(DB, id, sighting.id, rev, to, { actor: person.id, ip: await ipHash(event) }, summaryOf(input))
   if (result !== 'done') throw await stayed(DB, sighting.id, rev, result)
   notifyIndexNow(event, { entries: [id, to], sources: citedBy(sighting) })
-  return { sighting: sighting.id, from: shown(event, id), to: shown(event, to), moved: true }
+  return { sighting: sighting.id, from: shown(event, id), to: shown(event, to), moved: true, ...(repeats.warnings.length ? { warnings: repeats.warnings } : {}) }
 }
 
 // Like the sighting's split page.
@@ -1869,7 +1882,7 @@ const TOOLS: Tool[] = [
   },
   {
     name: 'move_sighting', title: 'Move evidence to another record', annotations: EDITS, run: moveSightingTo,
-    description: 'Move one sighting to the record of the form it shows, with its pictures, comments and history. What the first record states on this evidence alone goes with it. Cannot take the only evidence of a record; evidence that came with a merged record counts apart.',
+    description: 'Move one sighting to the record of the form it shows, with its pictures, comments and history. Refused when that record shows the same picture with the same box already. What the first record states on this evidence alone goes with it. Cannot take the only evidence of a record; evidence that came with a merged record counts apart.',
     inputSchema: { type: 'object', required: ['record', 'sighting', 'rev', 'to', 'agent'], properties: {
       agent: AGENT,
       record: RECORD,
