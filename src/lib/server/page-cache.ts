@@ -3,8 +3,8 @@ import { BROWSE_PREFS_COOKIE } from '$lib/browse-prefs'
 import { isLocale } from '$lib/i18n'
 import { sessionName } from '$lib/server/people'
 
-const EDGE_CACHE_CONTROL = 'public, max-age=300'
-// The SvelteKit adapter keeps any answer not marked `private` by its address alone, before the hooks read a cookie.
+const EDGE_CACHE_CONTROL = 'private, max-age=300'
+// Private, because the SvelteKit adapter keeps a public answer by its address alone and serves it before the hooks read a cookie.
 const CLIENT_CACHE_CONTROL = 'private, max-age=30, stale-while-revalidate=60'
 
 // Localized pages that hold account-specific state, forms, or live-only views must never be shared in edge cache.
