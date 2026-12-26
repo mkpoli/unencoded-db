@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto'
-import { afterEach, expect, test } from 'bun:test'
+import { afterEach, expect, test, spyOn } from 'bun:test'
+import * as pixels from '$lib/server/pixels'
+import { decode, encode } from 'fast-png'
 import { LOCALE_COOKIE } from '$lib/i18n'
 import { handle } from '../../hooks.server'
 import { openTestDb } from '$lib/server/testdb'
@@ -132,7 +134,7 @@ test('a record is added with its claims, sightings and fetched pictures', async 
       { place: 'A dictionary', title: 'Book', author: 'Someone', report_date: '1936', page: '12', types: ['definition', 'reading'], contexts: ['running_text', 'heading'], vias: [{ url: 'https://example.test/post/1', author: '@poster', publisher: 'X', report_date: '2026-11-14', container: null, source_kind: null, publication_kind: null, volume: null, number: null, quote: '書影 p. 3' }] },
     ],
   })
-  expect(added).toEqual({ failed: false, value: { id: 1, code: 'R+0001', url: `${ORIGIN}/R+0001` } })
+  expect(added).toEqual({ failed: false, value: { id: 1, code: 'R+0001', url: `${ORIGIN}/R+0001`, warnings: [expect.stringContaining('could not be read')] } })
   expect(asked).toEqual(['https://img.example/sign.png'])
   // Some image hosts refuse a request without one.
   expect(agents.at(-1)).toBe(`GlyphAtlasRare/1.0 (+${ORIGIN}/mcp)`)
@@ -1373,4 +1375,135 @@ test('a simplification distinguishes the source character from the model record'
       expected.map(([character, relationship], index) => ({ value: character, data: { relationship }, evidence: [value.sightings[index].id] })),
     )
   }
+})
+
+/** A page of box-shaped characters, 40 pixels a side and 60 apart, from (20, 20). `size` makes another picture of the same page. */
+function inkPage(size = 260) {
+  const data = new Uint8Array(size * size).fill(235)
+  for (let v = 0; v < size; v++) for (let u = 0; u < size; u++) {
+    const x = (u + 40) % 60, y = (v + 40) % 60
+    if (u >= 20 && v >= 20 && x < 40 && y < 40 && (x % 18 < 4 || y % 18 < 4) && u < 200 && v < 200) data[v * size + u] = 30
+  }
+  return encode({ width: size, height: size, data, channels: 1 })
+}
+const page = 'https://img.example/page.png'
+const inked = () => pictures(url => new Response(inkPage(url.includes('other') ? 270 : 260) as BodyInit, { headers: { 'content-type': 'image/png' } }))
+const marked = (box: number[], url = page) => ({ place: 'A book', title: 'Book', pictures: [{ url, marks: [box] }] })
+
+test('a box on blank paper is refused before anything is stored, and one through strokes is stored with a warning', async () => {
+  const { call, count, objects } = fixture()
+  inked()
+  const blank = await call('add_record', { ids: ['⿰山東'], sightings: [marked([206, 150, 40, 40])] })
+  expect(blank).toMatchObject({ failed: true, value: expect.stringContaining('blank paper') })
+  expect([count('entries'), count('sightings'), objects.size]).toEqual([0, 0, 0])
+  const cut = await call('add_record', { ids: ['⿰山東'], sightings: [marked([98, 77, 46, 46])] })
+  expect(cut.failed).toBe(false)
+  expect(cut.value.warnings).toEqual([expect.stringContaining('[98, 77, 46, 46] cuts through strokes')])
+  const whole = await call('add_record', { ids: ['⿰山西'], sightings: [marked([77, 77, 46, 46])] })
+  expect(whole.value.warnings).toBeUndefined()
+})
+
+test('the same picture and box twice is refused on one record and told on another', async () => {
+  const { call, count } = fixture()
+  inked()
+  const box = [77, 77, 46, 46], next = [17, 77, 46, 46]
+  expect(await call('add_record', { ids: ['⿰山東'], sightings: [marked(box), { ...marked(box), title: 'Other title' }] })).toMatchObject({ failed: true, value: expect.stringContaining('twice') })
+  expect(count('entries')).toBe(0)
+  await call('add_record', { ids: ['⿰山東'], sightings: [marked(box)] })
+  expect(await call('add_sighting', { record: 1, ...marked(box) })).toMatchObject({ failed: true, value: expect.stringContaining('R+0001, sighting 1, already shows') })
+  expect(await call('add_sighting', { record: 1, from_sighting: 1, marks: [box] })).toMatchObject({ failed: true, value: expect.stringContaining('sighting 1') })
+  expect((await call('add_sighting', { record: 1, ...marked(next) })).value.warnings).toBeUndefined()
+  // One box of several repeated is the same evidence too, and the answer names it.
+  const several = { place: 'A book', pictures: [{ url: page, marks: [[137, 137, 46, 46], box] }] }
+  expect((await call('add_sighting', { record: 1, ...several })).value).toContain('[77, 77, 46, 46]')
+  // Another file of the same page is another picture.
+  expect((await call('add_sighting', { record: 1, ...marked(box, 'https://img.example/other.png') })).value.warnings).toBeUndefined()
+  const second = await call('add_record', { ids: ['⿰山西'], sightings: [marked([78, 77, 46, 46])] })
+  expect(second.value.warnings).toEqual([expect.stringContaining('R+0001, sighting 1, already marks the place')])
+})
+
+test('an edit is held to the marks it changes', async () => {
+  const { call, raw } = fixture()
+  inked()
+  await call('add_record', { ids: ['⿰山東'], sightings: [marked([77, 77, 46, 46]), marked([17, 77, 46, 46])] })
+  // A box that came in before the check, such as one drawn by a person on the page.
+  raw.run("UPDATE sighting_media SET box = '[[206,150,40,40]]' WHERE sighting_id = 1")
+  const [first] = (await call('get_record', { record: 1 })).value.sightings
+  const kept = { url: first.pictures[0].url, marks: first.pictures[0].marks }
+  expect(await call('edit_sighting', { record: 1, sighting: 1, rev: 1, place: 'Another book', pictures: [kept] })).toMatchObject({ failed: false, value: { rev: 2 } })
+  expect((await call('edit_sighting', { record: 1, sighting: 1, rev: 2, pictures: [{ url: kept.url, marks: [[207, 150, 40, 40]] }] })).value).toContain('blank paper')
+  expect((await call('edit_sighting', { record: 1, sighting: 1, rev: 2, pictures: [{ url: kept.url, marks: [[17, 77, 46, 46]] }] })).value).toContain('sighting 2, already shows')
+  // The old mark stays while another is added beside it, and the same mark twice is refused.
+  const both = await call('edit_sighting', { record: 1, sighting: 1, rev: 2, pictures: [{ url: kept.url, marks: [[206, 150, 40, 40], [77, 137, 46, 46]] }] })
+  expect(both).toMatchObject({ failed: false, value: { rev: 3 } })
+  expect((await call('edit_sighting', { record: 1, sighting: 1, rev: 3, pictures: [{ url: kept.url, marks: [[77, 137, 46, 46]] }, { url: kept.url, marks: [[77, 137, 46, 46]] }] })).value).toContain('twice')
+  const moved = await call('edit_sighting', { record: 1, sighting: 1, rev: 3, pictures: [{ url: kept.url, marks: [[137, 77, 46, 46]] }] })
+  expect(moved).toMatchObject({ failed: false, value: { rev: 4 } })
+  expect(moved.value.warnings).toBeUndefined()
+})
+
+test('a description missing from its own quotation is told, on each tool that can bring it in', async () => {
+  const { call } = fixture()
+  const quoting = (text: string) => ({ ...sighting, quotes: [{ text }] })
+  const added = await call('add_record', { ids: ['⿰口杉'], sightings: [quoting('⿰口彬，pin')] })
+  expect(added.value.warnings).toEqual([expect.stringMatching(/⿰口彬.*⿰口杉/)])
+  expect((await call('add_sighting', { record: 1, ...quoting('⿰口杉') })).value.warnings).toBeUndefined()
+  expect((await call('add_sighting', { record: 1, ...quoting('⿱口杉') })).value.warnings).toHaveLength(1)
+  expect((await call('edit_sighting', { record: 1, sighting: 2, rev: 1, quotes: [{ text: '⿰口林' }] })).value.warnings).toHaveLength(1)
+  expect((await call('edit_sighting', { record: 1, sighting: 2, rev: 2, page: '3' })).value.warnings).toBeUndefined()
+  expect((await call('edit_record', { record: 1, rev: 1, description: 'A note.' })).value.warnings).toBeUndefined()
+  expect((await call('edit_record', { record: 1, rev: 2, ids: ['⿰口彭'] })).value.warnings).toHaveLength(1)
+})
+
+test('a reading with a letter its work uses nowhere else is told', async () => {
+  const { call, raw } = fixture()
+  const from = { place: 'A page', title: 'Word list', url: 'https://example.test/list' }
+  const reading = (text: string, doculect = 'pcc') => ({ text, doculect, evidence: [1] })
+  await call('add_record', { ids: ['⿰山東'], readings: [reading('mɯ5')], sightings: [from] })
+  // The work's other readings, on records of their own.
+  raw.exec('CREATE TEMP TABLE numbers AS WITH RECURSIVE n(value) AS (VALUES(2) UNION ALL SELECT value + 1 FROM n WHERE value < 60) SELECT value FROM n')
+  raw.exec(`INSERT INTO entries SELECT ${(raw.query("SELECT name FROM pragma_table_info('entries')").all() as { name: string }[]).map(({ name }) => name === 'id' ? 'n.value' : `e.${name}`).join(', ')} FROM entries e, numbers n WHERE e.id = 1`)
+  raw.exec(`INSERT INTO sightings SELECT ${(raw.query("SELECT name FROM pragma_table_info('sightings')").all() as { name: string }[]).map(({ name }) => name === 'id' || name === 'entry_id' || name === 'first_entry' ? 'n.value' : `s.${name}`).join(', ')} FROM sightings s, numbers n WHERE s.id = 1`)
+  raw.exec("INSERT INTO claims(entry_id, position, key, kind, value, data, sightings) SELECT n.value, 9, 'reading1', 'reading', 'mɯ5', '{\"doculect\":\"pcc\"}', json_array(n.value) FROM numbers n")
+  const strange = await call('add_record', { ids: ['⿰山西'], readings: [reading('mu5')], sightings: [from] })
+  expect(strange.value.warnings).toEqual([expect.stringMatching(/mu5 uses u,.*Word list/)])
+  expect((await call('add_record', { ids: ['⿰山南'], readings: [reading('mɯ5'), reading('mu5', 'cmn')], sightings: [from] })).value.warnings).toBeUndefined()
+  const { rev } = (await call('get_record', { record: strange.value.id })).value
+  expect((await call('edit_record', { record: strange.value.id, rev, description: 'A note.' })).value.warnings).toBeUndefined()
+})
+
+test('an answer shows each place its call marked, with the box in red and the description to compare it with', async () => {
+  const { send, ensureAuth } = fixture()
+  inked()
+  let id = 0
+  const answer = async (name: string, args: unknown) => (await (await send({ jsonrpc: '2.0', id: ++id, method: 'tools/call', params: { name, arguments: args } }, ensureAuth())).json() as any).result.content as { type: string; text?: string; data?: string; mimeType?: string }[]
+  const added = await answer('add_record', { ids: ['⿰山東'], sightings: [{ place: 'A book', pictures: [{ url: page, marks: [[77, 77, 46, 46], [17, 77, 46, 46]] }] }] })
+  expect(added.map(part => part.type)).toEqual(['text', 'text', 'text', 'image', 'text', 'image'])
+  expect(added[1].text).toContain('compare the character inside the box with the description ⿰山東')
+  expect([added[2].text, added[4].text]).toEqual(['Newly marked picture 1, box [77, 77, 46, 46]:', 'Newly marked picture 1, box [17, 77, 46, 46]:'])
+  expect(added[3].mimeType).toBe('image/png')
+  const view = decode(Buffer.from(added[3].data!, 'base64'))
+  expect(Math.max(view.width, view.height)).toBe(320)
+  const reds = Array.from({ length: view.width * view.height }, (_, at) => view.data.slice(at * view.channels, at * view.channels + 3)).filter(([r, g, b]) => r > 180 && g < 60 && b < 80)
+  expect(reds.length).toBeGreaterThan(200)
+  // A refused box is shown where it stands; an edit shows the marks it adds, and none when it adds none.
+  expect((await answer('add_sighting', { record: 1, ...marked([206, 150, 40, 40]) })).map(part => part.type)).toEqual(['text', 'text', 'text', 'image'])
+  const again = await answer('add_sighting', { record: 1, ...marked([17, 77, 46, 46]) })
+  expect(again.map(part => part.type)).toEqual(['text', 'text', 'text', 'image'])
+  expect(again[0].text).toMatch(/already shows.*Nothing was saved/)
+  const moved = await answer('edit_sighting', { record: 1, sighting: 1, rev: 1, pictures: [{ url: JSON.parse((await answer('get_record', { record: 1 }))[0].text!).sightings[0].pictures[0].url, marks: [[77, 77, 46, 46], [137, 77, 46, 46]] }] })
+  expect(moved.filter(part => part.type === 'text').at(-1)?.text).toBe('Newly marked picture 1, box [137, 77, 46, 46]:')
+  expect(moved.filter(part => part.type === 'image')).toHaveLength(1)
+  expect(await answer('edit_sighting', { record: 1, sighting: 1, rev: 2, page: '4' })).toHaveLength(1)
+})
+
+test('a marked place that cannot be shown is told, on a stored entry and on a refused one', async () => {
+  const { call } = fixture()
+  inked()
+  const draw = spyOn(pixels, 'boxView').mockRejectedValue(new Error('no renderer')), log = spyOn(console, 'warn').mockImplementation(() => {})
+  try {
+    const stored = await call('add_record', { ids: ['⿰山東'], sightings: [marked([77, 77, 46, 46])] })
+    expect(stored).toMatchObject({ failed: false, value: { warnings: [expect.stringContaining('One marked place could not be shown')] } })
+    expect((await call('add_sighting', { record: 1, ...marked([206, 150, 40, 40]) })).value).toMatch(/blank paper.*could not be shown.*Nothing was saved/)
+  } finally { draw.mockRestore(); log.mockRestore() }
 })
