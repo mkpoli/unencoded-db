@@ -88,6 +88,18 @@ test('a stroke that ends inside the edge of a box is not blank paper, and a line
   expect(await kinds([200, 200, 2, 2])).toEqual(['blank'])
 })
 
+test('a stroke in a crowded or specked place is not taken for blank paper', async () => {
+  const kinds = async (paper: number, box: Box, rects: [number, number, number, number, number][]) => {
+    const data = new Uint8Array(W * H).fill(paper)
+    for (const [x, y, w, h, tone] of rects) for (let v = y; v < y + h; v++) data.fill(tone, v * W + x, v * W + x + w)
+    return (await judge(encode({ width: W, height: H, data, channels: 1 }), box)).map(fault => fault.kind)
+  }
+  // More ink than paper around a solid stroke; a speck diagonally off a stroke; a bright speck beside a dark one.
+  expect(await kinds(235, [80, 100, 40, 20], [[80, 100, 40, 20, 30], [50, 70, 58, 29, 30], [92, 121, 58, 29, 30]])).not.toContain('blank')
+  expect(await kinds(235, [150, 150, 80, 80], [[20, 20, 100, 100, 20], [160, 150, 60, 3, 20], [159, 149, 1, 1, 20]])).not.toContain('blank')
+  expect(await kinds(215, [150, 150, 80, 80], [[20, 20, 100, 100, 20], [150, 150, 60, 3, 20], [149, 150, 1, 3, 255]])).not.toContain('blank')
+})
+
 test('a view holds the whole red outline at a picture\'s edge', async () => {
   const red = (view: ReturnType<typeof decode>, x: number, y: number) => { const at = (y * view.width + x) * view.channels; return view.data[at] > 180 && view.data[at + 1] < 60 }
   const view = decode(await boxView(page(), 'image/png', { width: W, height: H }, [0, 0, W, H], [0, 0, W, H], 320))

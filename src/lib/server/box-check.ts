@@ -119,22 +119,24 @@ export function boxFaults(gray: Gray, region: Box, box: Box): BoxFault[] {
   const wide = Math.min(w, width - x), tall = Math.min(h, height - y), values = new Uint8Array(wide * tall)
   for (let v = 0; v < tall; v++) values.set(data.subarray((y + v) * width + x, (y + v) * width + x + wide), v * wide)
   // A box drawn close around one solid stroke is as even as paper, and is ink.
-  const middle = middleOf(values), paper = Math.abs(middle - middleOf(data)) < STROKE
+  const middle = middleOf(values), paper = share < 0.5 && Math.abs(middle - middleOf(data)) < STROKE
   if (contrast >= 50 && paper && bare({ data: values, width: wide, height: tall })) {
     // A line or a neighbour goes on outside the box. A stroke that ends inside it may be the character, so what
     // is joined to ink outside is taken away, and the rest has to be next to nothing.
-    const drawn = (u: number, v: number) => u >= 0 && v >= 0 && u < width && v < height && Math.abs(data[v * width + u] - middle) >= STROKE
-    const within = (u: number, v: number) => u >= x && u < x + wide && v >= y && v < y + tall
+    // Darker than the paper is -1 and lighter 1; only cells of one tone, side by side, are joined.
+    const tone = (u: number, v: number) => { const apart = u >= 0 && v >= 0 && u < width && v < height ? data[v * width + u] - middle : 0; return Math.abs(apart) < STROKE ? 0 : Math.sign(apart) }
     const joined = new Set<number>(), next: [number, number][] = []
-    const follow = (u: number, v: number) => {
-      for (let b = v - 1; b <= v + 1; b++) for (let a = u - 1; a <= u + 1; a++) {
-        if (!within(a, b) || !drawn(a, b) || joined.has(b * width + a)) continue
-        joined.add(b * width + a)
-        next.push([a, b])
-      }
+    const join = (u: number, v: number, from: number) => {
+      if (u < x || u >= x + wide || v < y || v >= y + tall || !from || tone(u, v) !== from || joined.has(v * width + u)) return
+      joined.add(v * width + u)
+      next.push([u, v])
     }
-    for (let v = y - 1; v <= y + tall; v++) for (let u = x - 1; u <= x + wide; u++) if (!within(u, v) && drawn(u, v)) follow(u, v)
-    for (let cell = next.pop(); cell; cell = next.pop()) follow(...cell)
+    for (let v = y; v < y + tall; v++) { join(x, v, tone(x - 1, v)); join(x + wide - 1, v, tone(x + wide, v)) }
+    for (let u = x; u < x + wide; u++) { join(u, y, tone(u, y - 1)); join(u, y + tall - 1, tone(u, y + tall)) }
+    for (let cell = next.pop(); cell; cell = next.pop()) {
+      const [u, v] = cell, own = tone(u, v)
+      join(u - 1, v, own); join(u + 1, v, own); join(u, v - 1, own); join(u, v + 1, own)
+    }
     const left = values.reduce((count, value) => count + Number(Math.abs(value - middle) >= STROKE), 0) - joined.size
     return [{ kind: left <= values.length * 0.002 ? 'blank' : 'faint' }]
   }
