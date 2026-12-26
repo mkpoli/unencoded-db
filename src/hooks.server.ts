@@ -1,13 +1,13 @@
 import { canonicalRecordSubpath } from '$lib/code'
 import { GLYPH_STYLE_COOKIE, glyphStyleOf } from '$lib/composer'
 import { LIST_VIEW_COOKIE, listViewOf } from '$lib/list-view'
-import { redirect, type Handle, type RequestEvent } from '@sveltejs/kit'
+import { isHttpError, redirect, type Handle, type RequestEvent } from '@sveltejs/kit'
 import { isLocale, LOCALE_COOKIE, negotiate } from '$lib/i18n'
 import { agentToken, loopback, personOf, sessionName } from '$lib/server/people'
 import { bearerOf, tokenPerson } from '$lib/server/agents'
 import { limitWriteBody, MAX_AGENT_BODY, MAX_PICTURES_BODY } from '$lib/server/body-limit'
 import { guardWrite, moderationAction, writeLimitFor } from '$lib/server/guard'
-import { busyReply, isBusy, retryBusy } from '$lib/server/busy'
+import { BUSY_SECONDS, busyData, busyPage, busyReply, isBusy, patientReads, retryBusy } from '$lib/server/busy'
 import { limited } from '$lib/server/request-limit'
 import { isCacheablePageResponse, matchCachedPage, pageCacheKey, storeCachedPage } from '$lib/server/page-cache'
 import { TILE_SIZE_COOKIE, tileSizeOf } from '$lib/tile-size'
@@ -28,6 +28,13 @@ function foreignForm(event: Pick<RequestEvent, 'request' | 'url' | 'route'>) {
 
 // The forms that send pictures: a sighting's own and those of its chain.
 const PICTURE_FORMS = new Set(['/[locale]/batch', '/[locale]/new', '/[locale]/[code=recordCode]/sighting/new', '/[locale]/[code=recordCode]/sighting/[sighting]/edit'])
+
+function secured(response: Response) {
+  response.headers.set('x-content-type-options', 'nosniff')
+  response.headers.set('referrer-policy', 'strict-origin-when-cross-origin')
+  response.headers.set('x-frame-options', 'SAMEORIGIN')
+  return response
+}
 
 export const handle: Handle = async ({ event, resolve }) => {
   const { pathname, search } = event.url
@@ -67,12 +74,13 @@ export const handle: Handle = async ({ event, resolve }) => {
   if (cacheKey) {
     const cached = await matchCachedPage(cacheKey)
     if (cached) {
-      cached.headers.set('x-content-type-options', 'nosniff')
-      cached.headers.set('referrer-policy', 'strict-origin-when-cross-origin')
-      cached.headers.set('x-frame-options', 'SAMEORIGIN')
-      return cached
+      return secured(cached)
     }
   }
+  // Set for a request that only shows something: its reads try again while the database is busy.
+  const shows = ['GET', 'HEAD'].includes(event.request.method) && event.route.id !== '/mcp'
+  if (shows && event.platform?.env.DB) event.platform = { ...event.platform, env: { ...event.platform.env, DB: patientReads(event.platform.env.DB) } }
+  const showsPage = shows && isLocale(first) && !event.isDataRequest
   const db = event.platform?.env.DB
   // A browser names itself by its cookie. An agent names itself by the token it signed in for, or else by
   // its connection's own.
@@ -81,6 +89,7 @@ export const handle: Handle = async ({ event, resolve }) => {
   const claims = agent && event.request.headers.has('authorization')
   const readPerson = async () => !db || pathname.startsWith('/media/') || pathname.startsWith('/api/composer/') || pathname === '/api/glyph' || pathname === '/api/font-export/bundle' ? null : claims ? await tokenPerson(db, bearerOf(event.request)) : await personOf(db, agent ? agentToken(event.request) : event.cookies.get(sessionName(event)))
   try { event.locals.person = agent ? await retryBusy(readPerson) : await readPerson() } catch (cause) {
+    if (shows && isHttpError(cause, 503)) return secured(showsPage ? busyPage(first) : busyData())
     if (!agent || !isBusy(cause)) throw cause
     console.warn('mcp busy: person')
     return busyReply(null)
@@ -99,9 +108,13 @@ export const handle: Handle = async ({ event, resolve }) => {
   let response = await resolve(event, {
     transformPageChunk: ({ html }) => html.replace('%lang%', isLocale(first) ? first : 'en').replace('%theme%', event.locals.theme).replace('%tile%', String(event.locals.tileSize)),
   })
-  response.headers.set('x-content-type-options', 'nosniff')
-  response.headers.set('referrer-policy', 'strict-origin-when-cross-origin')
-  response.headers.set('x-frame-options', 'SAMEORIGIN')
+  if (shows && response.status === 503) {
+    // Without this header the answer is the framework's bare page: the layout itself could not be read.
+    if (showsPage && response.headers.get('x-sveltekit-page') !== 'true') response = busyPage(first)
+    if (!response.headers.has('retry-after')) response.headers.set('retry-after', String(BUSY_SECONDS))
+    response.headers.set('cache-control', 'no-store')
+  }
+  secured(response)
   if (cacheKey && isCacheablePageResponse(response)) {
     response = storeCachedPage(cacheKey, response, event.platform?.ctx?.waitUntil?.bind(event.platform.ctx))
   }

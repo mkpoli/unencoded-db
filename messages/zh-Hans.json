@@ -358,6 +358,7 @@
   "error.name": "名称须为1至40个字符。",
   "error.reason": "请说明问题。",
   "error.comment": "请填写留言，最多4000字。",
+  "error.busy": "网站正忙。请稍等几秒，再刷新页面。",
   "error.slow": "一分钟内保存次数过多。请稍等片刻再试。",
   "error.paused": "保存功能暂时停用，仍可浏览。",
   "error.banned": "此名称已无法在这里保存内容。",

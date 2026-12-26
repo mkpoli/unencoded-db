@@ -358,6 +358,7 @@
   "error.name": "Tên phải có từ 1 đến 40 ký tự.",
   "error.reason": "Cho biết vấn đề là gì.",
   "error.comment": "Hãy viết bình luận, tối đa 4.000 ký tự.",
+  "error.busy": "Trang web đang bận. Vui lòng đợi vài giây rồi tải lại trang.",
   "error.slow": "Bạn đã lưu quá nhiều lần trong một phút. Vui lòng đợi một lát rồi thử lại.",
   "error.paused": "Tính năng lưu tạm dừng trong chốc lát. Bạn vẫn có thể xem dữ liệu.",
   "error.banned": "Tên này không còn được phép lưu tại đây.",

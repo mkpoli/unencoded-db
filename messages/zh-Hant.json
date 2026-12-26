@@ -358,6 +358,7 @@
   "error.name": "名稱須為1至40個字元。",
   "error.reason": "請說明問題。",
   "error.comment": "請填寫留言，最多4000字。",
+  "error.busy": "網站正忙。請稍等幾秒，再重新整理頁面。",
   "error.slow": "一分鐘內儲存次數過多。請稍等片刻再試。",
   "error.paused": "儲存功能暫時停用，仍可瀏覽。",
   "error.banned": "此名稱已無法在這裡儲存內容。",
