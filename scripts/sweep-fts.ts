@@ -1,6 +1,6 @@
 import type { Claim } from '../src/lib/claims'
 import { ftsDocument, type FtsDocument, type SightingFields, type Via, type Cite } from '../src/lib/server/entries'
-import { executeD1, importD1 } from './d1'
+import { executeD1, importD1, sqlPieces } from './d1'
 import { ftsUpdates, type HeldDocument } from './fts-updates'
 
 // Bring `entry_fts` to what the live records say now, writing only the rows that differ, and drop the rows of hidden or merged records.
@@ -127,9 +127,6 @@ for (;;) {
 }
 const { statements, written } = ftsUpdates(wanted, held)
 
-// Apply in batches so large databases stay well within D1 SQL file size limits.
-const BATCH = 200
-for (let i = 0; i < statements.length; i += BATCH) {
-  importD1(where, statements.slice(i, i + BATCH).join('\n'))
-}
+// Applied in short queries, so the site answers between them.
+for (const piece of sqlPieces(statements)) importD1(where, piece)
 console.log(`${entries.length} live records checked, ${written} written to entry_fts.`)

@@ -29,7 +29,7 @@ test('only a record whose text changed is written again, and the search finds it
   wanted.set(2, doc('second'))
   const next = ftsUpdates(wanted, read(db))
   expect(next.written).toBe(1)
-  expect(next.statements).toHaveLength(2)
+  expect(next.statements).toHaveLength(1)
   db.exec(next.statements.join('\n'))
   const found = (text: string) => db.query<{ rowid: number }, [string]>('SELECT rowid FROM entry_fts WHERE entry_fts MATCH ?').all(text).map(row => row.rowid)
   expect(found('second')).toEqual([2])

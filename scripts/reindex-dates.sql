@@ -1,5 +1,5 @@
--- Run with the interpretation updates in a single D1 import. Read live rows so an edit or a
--- moved sighting between discovery and import is indexed under its current record and date.
+-- Run with the interpretation updates in a single D1 request. Read live rows so an edit or a
+-- moved sighting between discovery and update is indexed under its current record and date.
 WITH years AS MATERIALIZED (
   SELECT c.id, CAST(substr(json_extract(d.reading, '$.start'), 1, length(json_extract(d.reading, '$.start')) - 6) AS INTEGER) AS year
   FROM sources c LEFT JOIN date_readings d ON d.transcription = c.report_date

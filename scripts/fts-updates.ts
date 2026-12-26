@@ -18,8 +18,8 @@ export function ftsUpdates(wanted: ReadonlyMap<number, FtsDocument>, held: reado
     if (row && COLUMNS.every(column => (row[column] ?? '') === doc[column])) continue
     written++
     // Taken away first even when none was read: an edit made meanwhile may have filed one, and the insert would then fail.
-    statements.push(`DELETE FROM entry_fts WHERE rowid = ${id};`)
-    statements.push(`INSERT INTO entry_fts(rowid, ${COLUMNS.join(', ')}) VALUES(${id}, ${COLUMNS.map(column => literal(doc[column])).join(', ')});`)
+    // One piece, so the record is never left without its row between two requests.
+    statements.push(`DELETE FROM entry_fts WHERE rowid = ${id};\nINSERT INTO entry_fts(rowid, ${COLUMNS.join(', ')}) VALUES(${id}, ${COLUMNS.map(column => literal(doc[column])).join(', ')});`)
   }
   return { statements, written }
 }
