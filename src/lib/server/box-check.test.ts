@@ -1,7 +1,8 @@
 import { expect, test } from 'bun:test'
 import { decode, encode } from 'fast-png'
 import type { Box } from '$lib/picture'
-import { bare, around, boxFaults, READ_SIDE } from './box-check'
+import { around, boxFaults, READ_SIDE } from './box-check'
+import { checkInk } from './entry-check'
 import { boxView, grayRegion } from './pixels'
 
 const W = 400, H = 400
@@ -53,20 +54,6 @@ test('a thin or pale stroke beside heavy ink is not blank paper', async () => {
   }
 })
 
-test('a sliver of a neighbour leaves a box blank, and a thin enclosure does not', () => {
-  const box = (strokes: [number, number, number, number][]) => {
-    const data = new Uint8Array(100 * 100).fill(235)
-    for (const [x, y, w, h] of strokes) for (let v = y; v < y + h; v++) data.fill(20, v * 100 + x, v * 100 + x + w)
-    return bare({ data, width: 100, height: 100 })
-  }
-  expect(box([])).toBe(true)
-  expect(box([[97, 10, 3, 60]])).toBe(true)
-  expect(box([[98, 0, 2, 100], [85, 0, 15, 3]])).toBe(true)
-  expect(box([[0, 0, 100, 1], [0, 0, 1, 100]])).toBe(false)
-  expect(box([[0, 0, 100, 1], [0, 99, 100, 1], [0, 0, 1, 100], [99, 0, 1, 100]])).toBe(false)
-  expect(box([[20, 50, 60, 1]])).toBe(false)
-})
-
 test('a box close around one solid stroke is not blank paper', async () => {
   const data = new Uint8Array(W * H).fill(235)
   for (let v = 100; v < 104; v++) data.fill(30, v * W + 80, v * W + 120)
@@ -75,17 +62,15 @@ test('a box close around one solid stroke is not blank paper', async () => {
   expect(await kinds([80, 60, 40, 30])).toContain('blank')
 })
 
-test('a stroke that ends inside the edge of a box is not blank paper, and a line that goes on is', async () => {
+test('any ink in a box, a line at its edge included, keeps it from being called blank', async () => {
   const kinds = async (...strokes: [number, number, number, number][]) => {
     const data = new Uint8Array(W * H).fill(235)
     for (const [x, y, w, h] of [[20, 20, 100, 100], ...strokes]) for (let v = y; v < y + h; v++) data.fill(20, v * W + x, v * W + x + w)
     return (await judge(encode({ width: W, height: H, data, channels: 1 }), [150, 150, 100, 100])).map(fault => fault.kind)
   }
-  expect(await kinds([160, 151, 80, 3])).toEqual(['faint'])
-  expect(await kinds([130, 151, 200, 3])).toEqual(['blank'])
-  // A neighbour's speck does not speak for the stroke, and dust does not make a character.
-  expect(await kinds([160, 151, 80, 3], [249, 200, 3, 2])).toEqual(['faint'])
-  expect(await kinds([200, 200, 2, 2])).toEqual(['blank'])
+  expect(await kinds()).toEqual(['blank'])
+  expect(await kinds([160, 151, 80, 3])).not.toContain('blank')
+  expect(await kinds([247, 100, 3, 200])).not.toContain('blank')
 })
 
 test('a stroke in a crowded or specked place is not taken for blank paper', async () => {
@@ -96,8 +81,29 @@ test('a stroke in a crowded or specked place is not taken for blank paper', asyn
   }
   // More ink than paper around a solid stroke; a speck diagonally off a stroke; a bright speck beside a dark one.
   expect(await kinds(235, [80, 100, 40, 20], [[80, 100, 40, 20, 30], [50, 70, 58, 29, 30], [92, 121, 58, 29, 30]])).not.toContain('blank')
+  expect(await kinds(235, [80, 100, 40, 20], [[80, 100, 40, 20, 30], [50, 70, 48, 28, 30], [102, 70, 48, 28, 30], [50, 122, 48, 28, 30], [102, 122, 48, 28, 30]])).not.toContain('blank')
+  expect(await kinds(235, [80, 100, 40, 20], [[50, 100, 100, 20, 30], [50, 70, 55, 20, 30], [95, 130, 55, 20, 30]])).not.toContain('blank')
+  expect(await kinds(235, [150, 150, 90, 90], [[20, 20, 100, 100, 20], [160, 150, 70, 3, 20], [159, 149, 1, 1, 20]])).not.toContain('blank')
+  // A white stroke in a dark strip beside a light margin.
+  expect(await kinds(235, [80, 100, 40, 8], [[76, 0, 49, 400, 25], [80, 100, 40, 8, 235]])).not.toContain('blank')
   expect(await kinds(235, [150, 150, 80, 80], [[20, 20, 100, 100, 20], [160, 150, 60, 3, 20], [159, 149, 1, 1, 20]])).not.toContain('blank')
   expect(await kinds(215, [150, 150, 80, 80], [[20, 20, 100, 100, 20], [150, 150, 60, 3, 20], [149, 150, 1, 3, 255]])).not.toContain('blank')
+})
+
+test('pale and red characters beside dark ink are not refused, and flat paper is', async () => {
+  const refused = async (paper: number[], ink: number[] | null) => {
+    const data = new Uint8Array(W * H * 3)
+    const fill = (x: number, y: number, w: number, h: number, tone: number[]) => { for (let v = y; v < y + h; v++) for (let u = x; u < x + w; u++) data.set(tone, (v * W + u) * 3) }
+    fill(0, 0, W, H, paper)
+    fill(50, 50, 40, 120, [20, 20, 20])
+    if (ink) for (const at of [0, 18, 36]) { fill(100, 100 + at, 40, 4, ink); fill(100 + at, 100, 4, 40, ink) }
+    const png = encode({ width: W, height: H, data, channels: 3 })
+    return (await checkInk([{ key: 'x', type: 'image/png', width: W, height: H, box: '[[97,97,46,46]]', bytes: async () => png }])).refused.length
+  }
+  expect(await refused([235, 235, 235], null)).toBe(1)
+  expect(await refused([235, 235, 235], [216, 216, 216])).toBe(0)
+  expect(await refused([235, 220, 180], [225, 200, 165])).toBe(0)
+  expect(await refused([195, 195, 195], [255, 175, 150])).toBe(0)
 })
 
 test('a view holds the whole red outline at a picture\'s edge', async () => {

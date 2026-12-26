@@ -28,6 +28,8 @@ export const READ_PIXELS = 5_500_000
 const READ_BYTES = 3 * 1024 * 1024
 /** The longer side a box is read at once more before it is called blank, so that a fine stroke is seen. */
 const FINE_SIDE = 800
+/** The step in lightness that keeps a box from being refused as blank: pale and red ink stand out by little more. */
+const FLAT = 8
 /** The longer side of the view of a marked place that goes back to the agent. */
 const VIEW_SIDE = 320
 /** The most boxes one call has read, each of which decodes its picture. */
@@ -40,7 +42,7 @@ const OTHERS_MAX = 600
 const written = (box: readonly number[]) => `[${box.join(', ')}]`
 
 const FAULTS: Record<BoxFault['kind'], (box: Box, fault: BoxFault) => string> = {
-  blank: box => `The box ${written(box)} holds blank paper, or no more than a line or a neighbour at its edge.`,
+  blank: box => `The box ${written(box)} holds blank paper.`,
   faint: box => `The box ${written(box)} holds little or no ink. Look at the picture there and check that it stands on the character.`,
   cuts: (box, fault) => `The outline of the box ${written(box)} cuts through strokes, which a box of the same size at ${written(fault.kind === 'cuts' ? fault.free : box)} does not. Look at the picture and set the box on the whole character; the other place may hold a neighbour.`,
   loose: box => `The box ${written(box)} is much larger than what is drawn in it. Draw it close around the character.`,
@@ -70,7 +72,7 @@ export async function checkInk(pictures: readonly MarkedPicture[], show = false)
         const region = around(box, picture.width, picture.height)
         const gray = await grayRegion(bytes, picture.type as ImageType, picture, region, READ_SIDE)
         for (const fault of boxFaults(gray, region, box)) {
-          const blank = fault.kind === 'blank' && bare(await grayRegion(bytes, picture.type as ImageType, picture, box, FINE_SIDE))
+          const blank = fault.kind === 'blank' && bare((await grayRegion(bytes, picture.type as ImageType, picture, box, FINE_SIDE, { colour: true })).data, FLAT)
           const kind = fault.kind === 'blank' && !blank ? 'faint' : fault.kind
           ;(blank ? found.refused : found.warnings).push(FAULTS[kind](box, fault))
         }

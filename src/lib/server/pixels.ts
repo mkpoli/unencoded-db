@@ -40,9 +40,12 @@ export type Gray = { width: number; height: number; scale: number; data: Uint8Ar
 
 const luma = (r: number, g: number, b: number) => (r * 77 + g * 150 + b * 29) >> 8
 
-/** The part of a picture inside `region`, its longer side at most `side` pixels, with clear pixels on white. */
-export async function grayRegion(bytes: Uint8Array, type: ImageType, size: { width: number; height: number }, region: Box, side: number, clear = false): Promise<Gray> {
-  const [left, top, w, h] = region
+const darkest = (r: number, g: number, b: number) => Math.min(r, g, b)
+
+/** The part of a picture inside `region`, its longer side at most `side` pixels, with clear pixels on white. With
+ * `colour` it holds each pixel's darkest channel, which shows red or pale ink that is as light as the paper. */
+export async function grayRegion(bytes: Uint8Array, type: ImageType, size: { width: number; height: number }, region: Box, side: number, { clear = false, colour = false } = {}): Promise<Gray> {
+  const [left, top, w, h] = region, tone = colour ? darkest : luma
   const scale = Math.min(1, side / Math.max(w, h))
   const width = Math.max(1, Math.round(w * scale)), height = Math.max(1, Math.round(h * scale))
   const data = new Uint8Array(width * height)
@@ -54,7 +57,7 @@ export async function grayRegion(bytes: Uint8Array, type: ImageType, size: { wid
       let sum = 0, count = 0
       for (let v = y0; v < Math.min(y1, image.height); v++) for (let u = x0; u < Math.min(x1, image.width); u++) {
         const at = (v * image.width + u) * 4, alpha = image.data[at + 3]
-        sum += (luma(image.data[at], image.data[at + 1], image.data[at + 2]) * alpha + 255 * (255 - alpha)) / 255
+        sum += (tone(image.data[at], image.data[at + 1], image.data[at + 2]) * alpha + 255 * (255 - alpha)) / 255
         count++
       }
       data[y * width + x] = count ? sum / count : 255
@@ -74,11 +77,11 @@ export async function grayRegion(bytes: Uint8Array, type: ImageType, size: { wid
       for (let at = 0; at < data.length; at++) {
         const alpha = pixels[at * 4 + 3]
         opaque ||= alpha > 0
-        data[at] = Math.min(255, luma(pixels[at * 4], pixels[at * 4 + 1], pixels[at * 4 + 2]) + 255 - alpha)
+        data[at] = Math.min(255, tone(pixels[at * 4], pixels[at * 4 + 1], pixels[at * 4 + 2]) + 255 - alpha)
       }
       // A clear part of a picture is paper when the picture draws anything at all.
       if (!opaque && !clear) {
-        const whole = await grayRegion(bytes, type, size, [0, 0, size.width, size.height], 64, true)
+        const whole = await grayRegion(bytes, type, size, [0, 0, size.width, size.height], 64, { clear: true })
         if (whole.data.every(value => value === 255)) throw new Error('The picture could not be decoded.')
       }
     } finally { drawn.free() }

@@ -26,28 +26,15 @@ export type BoxFault =
   | { kind: 'loose' }
   | { kind: 'several' }
 
-/** The least step in lightness, of 255, that counts as a stroke on paper. */
-const STROKE = 30
+/** The least step in lightness, of 255, that may be a stroke on paper: pale ink shows as little. */
+const STROKE = 20
 
 const middleOf = (values: Uint8Array) => Uint8Array.from(values).sort()[values.length >> 1]
 
-/** Whether a part of a picture is bare: next to none of it differs from its middle lightness, apart from what reaches in
- * at the edges, such as a column rule or a neighbour. Strokes along two edges or more, as of a thin 厂 or 囗, are a
- * character. */
-export function bare({ data, width, height }: Pick<Gray, 'data' | 'width' | 'height'>) {
-  const middle = middleOf(data), across = Math.floor(width * 0.05), down = Math.floor(height * 0.05)
-  const left = new Set<number>(), right = new Set<number>(), top = new Set<number>(), bottom = new Set<number>()
-  let within = 0
-  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
-    if (Math.abs(data[y * width + x] - middle) < STROKE) continue
-    if (x >= across && x < width - across && y >= down && y < height - down) within++
-    if (x < across) left.add(y)
-    if (x >= width - across) right.add(y)
-    if (y < down) top.add(x)
-    if (y >= height - down) bottom.add(x)
-  }
-  const along = [left.size / height, right.size / height, top.size / width, bottom.size / width].filter(reach => reach > 1 / 3)
-  return within <= data.length * 0.002 && along.length < 2
+/** Whether a part of a picture is bare from edge to edge: only dust differs from its middle lightness by `step`. */
+export function bare(values: Uint8Array, step = STROKE) {
+  const middle = middleOf(values)
+  return values.reduce((count, value) => count + Number(Math.abs(value - middle) >= step), 0) <= values.length * 0.002
 }
 
 /** The two classes of lightness that part a region best (Otsu), and the lightness between them. */
@@ -118,28 +105,14 @@ export function boxFaults(gray: Gray, region: Box, box: Box): BoxFault[] {
 
   const wide = Math.min(w, width - x), tall = Math.min(h, height - y), values = new Uint8Array(wide * tall)
   for (let v = 0; v < tall; v++) values.set(data.subarray((y + v) * width + x, (y + v) * width + x + wide), v * wide)
-  // A box drawn close around one solid stroke is as even as paper, and is ink.
-  const middle = middleOf(values), paper = share < 0.5 && Math.abs(middle - middleOf(data)) < STROKE
-  if (contrast >= 50 && paper && bare({ data: values, width: wide, height: tall })) {
-    // A line or a neighbour goes on outside the box. A stroke that ends inside it may be the character, so what
-    // is joined to ink outside is taken away, and the rest has to be next to nothing.
-    // Darker than the paper is -1 and lighter 1; only cells of one tone, side by side, are joined.
-    const tone = (u: number, v: number) => { const apart = u >= 0 && v >= 0 && u < width && v < height ? data[v * width + u] - middle : 0; return Math.abs(apart) < STROKE ? 0 : Math.sign(apart) }
-    const joined = new Set<number>(), next: [number, number][] = []
-    const join = (u: number, v: number, from: number) => {
-      if (u < x || u >= x + wide || v < y || v >= y + tall || !from || tone(u, v) !== from || joined.has(v * width + u)) return
-      joined.add(v * width + u)
-      next.push([u, v])
-    }
-    for (let v = y; v < y + tall; v++) { join(x, v, tone(x - 1, v)); join(x + wide - 1, v, tone(x + wide, v)) }
-    for (let u = x; u < x + wide; u++) { join(u, y, tone(u, y - 1)); join(u, y + tall - 1, tone(u, y + tall)) }
-    for (let cell = next.pop(); cell; cell = next.pop()) {
-      const [u, v] = cell, own = tone(u, v)
-      join(u - 1, v, own); join(u + 1, v, own); join(u, v - 1, own); join(u, v + 1, own)
-    }
-    const left = values.reduce((count, value) => count + Number(Math.abs(value - middle) >= STROKE), 0) - joined.size
-    return [{ kind: left <= values.length * 0.002 ? 'blank' : 'faint' }]
+  // A box drawn close around one solid stroke is as even as paper, so only a light ground counts as paper, and only
+  // where the surroundings have the same and it goes on past most of the outline.
+  const middle = middleOf(values), outline: number[] = []
+  for (let v = y - 3; v < y + tall + 3; v++) for (let u = x - 3; u < x + wide + 3; u++) {
+    if (u >= 0 && v >= 0 && u < width && v < height && (u < x - 1 || u > x + wide || v < y - 1 || v > y + tall)) outline.push(data[v * width + u])
   }
+  const paper = middle > at && [middleOf(data), middleOf(Uint8Array.from(outline))].every(beside => Math.abs(middle - beside) < STROKE)
+  if (contrast >= 50 && paper && bare(values)) return [{ kind: 'blank' }]
   const columns = Array.from({ length: w }, (_, u) => x + u < width && inside(x + u, y, 1, h) > 0)
   const rows = Array.from({ length: h }, (_, v) => y + v < height && inside(x, y + v, w, 1) > 0)
   const extent = (profile: readonly boolean[]) => profile.lastIndexOf(true) - profile.indexOf(true) + 1
