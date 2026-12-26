@@ -53,7 +53,7 @@ const FAULTS: Record<BoxFault['kind'], (box: Box, fault: BoxFault) => string> = 
  * With `show`, each box read comes back as a view too: a box squarely on a neighbour has no fault in its ink. */
 export async function checkInk(pictures: readonly MarkedPicture[], show = false): Promise<Findings & { views: View[] }> {
   const found: Findings & { views: View[] } = { refused: [], warnings: [], views: [] }
-  let left = BOXES_READ, skipped = 0, unread = 0
+  let left = BOXES_READ, skipped = 0, unread = 0, undrawn = 0
   let order = 0
   for (const picture of pictures) {
     const boxes = boxesOf(picture.box)
@@ -78,7 +78,7 @@ export async function checkInk(pictures: readonly MarkedPicture[], show = false)
           ;(blank ? found.refused : found.warnings).push(FAULTS[kind](box, fault))
         }
         // The judgement stands without its view.
-        if (show) await boxView(bytes, picture.type as ImageType, picture, region, box, VIEW_SIDE).then(png => found.views.push({ picture: place, box, png })).catch(cause => console.warn('entry-check: a marked place was not drawn:', cause))
+        if (show) await boxView(bytes, picture.type as ImageType, picture, region, box, VIEW_SIDE).then(png => found.views.push({ picture: place, box, png })).catch(cause => { undrawn++; console.warn('entry-check: a marked place was not drawn:', cause) })
       }
     } catch (cause) {
       unread++
@@ -86,6 +86,7 @@ export async function checkInk(pictures: readonly MarkedPicture[], show = false)
     }
   }
   if (unread) found.warnings.push(`${unread === 1 ? 'One picture' : `${unread} pictures`} could not be read, so not every box was checked. Cut each marked place out of the picture yourself and compare it with the description.`)
+  if (undrawn) found.warnings.push(`${undrawn === 1 ? 'One marked place' : `${undrawn} marked places`} could not be shown here. Cut each marked place out of the picture yourself and compare it with the description.`)
   if (skipped) found.warnings.push(`${skipped === 1 ? 'One box was' : `${skipped} boxes were`} not checked here, as the picture is over 5.5 megapixels or 3 MB, or the call marks more than ${BOXES_READ}. Cut each marked place out of the picture yourself and compare it with the description.`)
   return found
 }

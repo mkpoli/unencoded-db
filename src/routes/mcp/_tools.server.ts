@@ -427,10 +427,10 @@ const storedMarks = (media: R2Bucket, picture: StoredImage): MarkedPicture => ({
 // is stored. What is surely wrong is refused, and the rest goes back as warnings.
 async function markWarnings(db: D1Database, sightings: readonly MarkedPicture[][], entry: number | null, edited: Parameters<typeof checkRepeats>[3] = null): Promise<{ marks: string[]; views: View[] }> {
   const repeats = await checkRepeats(db, sightings, entry, edited)
-  if (repeats.refused.length) throw new Refusal(`${repeats.refused.join(' ')} Nothing was saved.`)
-  const ink = await checkInk(sightings.flat(), true)
-  if (ink.refused.length) throw new Refusal(`${ink.refused.join(' ')} Look at the picture, give the place of the character in its pixels, and send the call again. Nothing was saved.`, ink.views)
-  return { marks: [...new Set([...repeats.warnings, ...ink.warnings])], views: ink.views }
+  const ink = await checkInk(sightings.flat(), true), warnings = [...repeats.warnings, ...ink.warnings]
+  if (repeats.refused.length) throw new Refusal([...new Set([...repeats.refused, ...ink.refused, ...warnings, 'Nothing was saved.'])].join(' '), ink.views)
+  if (ink.refused.length) throw new Refusal([...new Set([...ink.refused, ...warnings, 'Look at the picture, give the place of the character in its pixels, and send the call again. Nothing was saved.'])].join(' '), ink.views)
+  return { marks: [...new Set(warnings)], views: ink.views }
 }
 
 // The words of an entry already stored: a check that fails says nothing, as the entry stands.

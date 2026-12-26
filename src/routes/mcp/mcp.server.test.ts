@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
-import { afterEach, expect, test } from 'bun:test'
+import { afterEach, expect, test, spyOn } from 'bun:test'
+import * as pixels from '$lib/server/pixels'
 import { decode, encode } from 'fast-png'
 import { LOCALE_COOKIE } from '$lib/i18n'
 import { handle } from '../../hooks.server'
@@ -1432,8 +1433,22 @@ test('an answer shows each place its call marked, with the box in red and the de
   expect(reds.length).toBeGreaterThan(200)
   // A refused box is shown where it stands; an edit shows the marks it adds, and none when it adds none.
   expect((await answer('add_sighting', { record: 1, ...marked([206, 150, 40, 40]) })).map(part => part.type)).toEqual(['text', 'text', 'text', 'image'])
+  const again = await answer('add_sighting', { record: 1, ...marked([17, 77, 46, 46]) })
+  expect(again.map(part => part.type)).toEqual(['text', 'text', 'text', 'image'])
+  expect(again[0].text).toMatch(/already shows.*Nothing was saved/)
   const moved = await answer('edit_sighting', { record: 1, sighting: 1, rev: 1, pictures: [{ url: JSON.parse((await answer('get_record', { record: 1 }))[0].text!).sightings[0].pictures[0].url, marks: [[77, 77, 46, 46], [137, 77, 46, 46]] }] })
   expect(moved.filter(part => part.type === 'text').at(-1)?.text).toBe('Newly marked picture 1, box [137, 77, 46, 46]:')
   expect(moved.filter(part => part.type === 'image')).toHaveLength(1)
   expect(await answer('edit_sighting', { record: 1, sighting: 1, rev: 2, page: '4' })).toHaveLength(1)
+})
+
+test('a marked place that cannot be shown is told, on a stored entry and on a refused one', async () => {
+  const { call } = fixture()
+  inked()
+  const draw = spyOn(pixels, 'boxView').mockRejectedValue(new Error('no renderer')), log = spyOn(console, 'warn').mockImplementation(() => {})
+  try {
+    const stored = await call('add_record', { ids: ['⿰山東'], sightings: [marked([77, 77, 46, 46])] })
+    expect(stored).toMatchObject({ failed: false, value: { warnings: [expect.stringContaining('One marked place could not be shown')] } })
+    expect((await call('add_sighting', { record: 1, ...marked([206, 150, 40, 40]) })).value).toMatch(/blank paper.*could not be shown.*Nothing was saved/)
+  } finally { draw.mockRestore(); log.mockRestore() }
 })

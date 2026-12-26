@@ -25,15 +25,17 @@ async function bytesOf(key: string) {
 }
 
 const added = raw.query('SELECT id, entry_id FROM sightings WHERE id > ? AND hidden_at IS NULL ORDER BY entry_id, id').all(after) as { id: number; entry_id: number }[]
+const counts = new Map<number, number>()
+for (const { entry_id } of added) counts.set(entry_id, (counts.get(entry_id) ?? 0) + 1)
 let read = 0, unchecked = 0, refused = 0, warned = 0
-for (const id of new Set(added.map(row => row.entry_id))) {
+for (const [id, count] of counts) {
   const found = await getEntry(db, id)
   if (!found || found.entry.hidden_at || found.entry.merged_into) continue
   const fresh = found.sightings.filter(sighting => sighting.id > after && !sighting.hidden_at)
   const tell = (kind: 'REFUSED' | 'UNCHECKED' | 'warning', message: string, sighting?: number) => console.log(`${kind}\t${recordCode(id)}${sighting ? `\tsighting ${sighting}` : ''}\t${message}`)
   const said = { refused: 0, warned: 0 }, ids = new Set(fresh.map(sighting => sighting.id))
   read += fresh.length
-  const beyond = added.filter(row => row.entry_id === id).length - fresh.length
+  const beyond = count - fresh.length
   if (beyond) { unchecked += beyond; tell('UNCHECKED', `${beyond} of its new sightings are beyond the first the record is read with.`) }
   for (const sighting of fresh) {
     const pictures = sighting.media.map((picture): MarkedPicture => ({ key: picture.image_key, type: picture.image_type, width: picture.image_w, height: picture.image_h, box: picture.box, bytes: () => bytesOf(picture.image_key) }))
