@@ -1454,7 +1454,7 @@ describe('query cost', () => {
     await editSighting(traced, sighting.id, 1, seen({ title: 'Book', vias: [via({ title: 'Thread' })] }), null, who, null, id)
     await setHidden(traced, { entry: id }, true, who, null)
     // The recount merges two lists with UNION, so it sorts what it merges; it is checked by its indexes in the test of the recount.
-    const plans = written.filter(statement => !statement.sql.startsWith('UPDATE sources SET records')).map(statement => plan(statement.sql, statement.values).join('\n'))
+    const plans = written.filter(statement => !statement.sql.includes('UPDATE sources SET records')).map(statement => plan(statement.sql, statement.values).join('\n'))
     expect(plans.length).toBeGreaterThanOrEqual(8)
     for (const details of plans) expect(details).not.toMatch(/TEMP B-TREE|SCAN (?!j\b|sqlite_sequence\b)(?!.*USING)/)
     const all = plans.join('\n')
@@ -1492,7 +1492,7 @@ describe('query cost', () => {
     }, batch: (statements: D1PreparedStatement[]) => db.batch(statements) } as D1Database
     const id = await createEntry(db, fields(), seen({ title: 'Book' }), [], who)
     await setHidden(traced, { entry: id }, true, who, null)
-    const recount = written.find(statement => statement.sql.startsWith('UPDATE sources SET records'))!
+    const recount = written.find(statement => statement.sql.includes('UPDATE sources SET records'))!
     const details = plan(recount.sql, recount.values).join('\n')
     expect(details).toMatch(/SEARCH sources USING INTEGER PRIMARY KEY \(rowid=\?\)/)
     expect(details).toMatch(/SEARCH s USING INDEX sightings_by_source \(source_id=\?\)/)
