@@ -980,6 +980,8 @@
   "mcp.tool.link_sightings": "Liên kết một bằng chứng với tài liệu cũ hơn mà nó trích dẫn, in lại hoặc bắt nguồn từ đó.",
   "mcp.tool.remove_record": "Gỡ một mục từ không cần thiết khỏi danh mục (có thể khôi phục).",
   "mcp.tool.remove_sighting": "Gỡ một bằng chứng sai khỏi mục từ (có thể khôi phục).",
+  "mcp.tool.move_sighting": "Chuyển một bằng chứng sang mục từ của tự dạng nó thể hiện.",
+  "mcp.tool.split_sighting": "Tạo mục từ mới từ một bằng chứng thể hiện tự dạng khác.",
   "mcp.tool.merge_records": "Gộp hai mục từ trùng lặp có cùng tự dạng.",
   "mcp.tool.unmerge_record": "Hoàn tác việc gộp mục từ.",
   "mcp.tool.add_comment": "Đăng bình luận thảo luận trên một mục từ hoặc bằng chứng.",

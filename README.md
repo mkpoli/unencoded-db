@@ -97,6 +97,8 @@ claude mcp add --scope user --transport http rare https://rare.glyphatlas.org/mc
 | `edit_sighting` | Changes one piece of evidence on a record |
 | `link_sightings` | Links a sighting to an older work or earlier witness (`quotes`, `edition`, or `derived`) |
 | `remove_sighting` | Removes an erroneous sighting from a record (reversible) |
+| `move_sighting` | Moves a sighting to another record |
+| `split_sighting` | Moves a sighting to a new record made for its form |
 | `merge_records` | Merges two duplicate records of the same form |
 | `unmerge_record` | Undoes a record merge |
 | `add_comment` | Posts a comment on a record or sighting |

@@ -980,6 +980,8 @@
   "mcp.tool.link_sightings": "証拠を、引用元・別版元・依拠先にあたる古い資料に関連付けます。",
   "mcp.tool.remove_record": "不要な記録を目録から除外します（復元可能）。",
   "mcp.tool.remove_sighting": "誤った証拠を記録から外します（復元可能）。",
+  "mcp.tool.move_sighting": "証拠を、そこに示された字形の記録に移します。",
+  "mcp.tool.split_sighting": "別の字形を示す証拠から新しい記録を作ります。",
   "mcp.tool.merge_records": "同じ字形の重複記録2件を統合します。",
   "mcp.tool.unmerge_record": "記録の統合を取り消します。",
   "mcp.tool.add_comment": "記録や証拠にコメントを投稿します。",

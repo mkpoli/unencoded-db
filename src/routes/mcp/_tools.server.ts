@@ -22,7 +22,7 @@ import { candidates } from '$lib/server/candidates'
 import { addComment, cleanComment, commentsOf, setCommentHidden } from '$lib/server/comments'
 import { createTag, implyTag, moveTag, renameTag, tagList, taxonomy, unimplyTag } from '$lib/server/tags'
 import { exactTagMatches, extractHashTags } from '$lib/tag-search'
-import { addSighting, CITATION_FIELDS, citesEvidence, CiteValidationError, createEntry, editEntry, editSighting, editSource, ENTRY_HISTORY_PAGE, getEntry, getEntryRow, getSighting, getVisibleSource, heldPictures, history, linkedSightings, linkSightings, list, mediaVisible, mergeEntry, mergedInto, namedVias, openReports, preserveHiddenCites, putBackEntry, putBackSighting, rawCitesOfSighting, readBoxes, readCitationFields, readEntryFields, readSightingFields, redactRevision, removeEntry, removeSighting, resolveReport, restoreSighting, sameIds, SEARCH_LENGTH_MAX, SEARCH_TEXT_TERMS_MAX, setHidden, SHARED_SYNC_MAX, SIGHTING_FIELDS, SightingLimitError, SIGHTINGS_MAX, syncLinkedSightings, unmergeEntry, validateBatchCites, validateCiteTargets, viaKey, viaRows, type Cite, type SightingFields, type StoredImage, type ViaPicture } from '$lib/server/entries'
+import { addSighting, CITATION_FIELDS, citesEvidence, CiteValidationError, createEntry, describedBy, editEntry, editSighting, editSource, ENTRY_HISTORY_PAGE, getEntry, getEntryRow, getSighting, getVisibleSource, heldPictures, history, linkedSightings, linkSightings, list, mediaVisible, mergeEntry, mergedInto, moveSighting, namedVias, openReports, preserveHiddenCites, putBackEntry, putBackSighting, rawCitesOfSighting, readBoxes, readCitationFields, readEntryFields, readSightingFields, redactRevision, removeEntry, removeSighting, resolveReport, restoreSighting, sameIds, SEARCH_LENGTH_MAX, SEARCH_TEXT_TERMS_MAX, setHidden, SHARED_SYNC_MAX, SIGHTING_FIELDS, SightingLimitError, SIGHTINGS_MAX, splitSighting, standsAlone, syncLinkedSightings, unmergeEntry, validateBatchCites, validateCiteTargets, viaKey, viaRows, type Cite, type SightingFields, type StoredImage, type ViaPicture } from '$lib/server/entries'
 import { chargeWrites, env, guardWrite, ipHash } from '$lib/server/guard'
 import { archiveCited } from '$lib/server/archive'
 import { citedBy, notifyIndexNow } from '$lib/server/indexnow'
@@ -949,6 +949,63 @@ async function removeSightingFrom(event: RequestEvent, input: Json) {
   return { record: shown(event, id), sighting: sighting.id, removed: true }
 }
 
+const ONLY = 'It is the only evidence of its record. Evidence that came with a merged record counts apart, so that the merge can be undone.'
+// Evidence that is to leave a record, and the revision the agent read it at. What can be refused is refused
+// before the agent is given a row; the store checks again as it writes.
+async function leaving(event: RequestEvent, input: Json) {
+  const { id, found } = await openRecord(event, input.record)
+  const sightingId = positiveInt(input.sighting, 'sighting')
+  const sighting = found.sightings.find(sighting => sighting.id === sightingId && !sighting.hidden_at)
+  if (!sighting) throw new Refusal(`${recordCode(id)} has no sighting ${sightingId}.`)
+  const rev = revisionOf(input.rev)
+  if (rev !== sighting.rev) throw changed(sighting.rev)
+  if (standsAlone(found.sightings, sighting.id)) throw new Refusal(ONLY)
+  return { id, sighting, rev }
+}
+const stayed = async (db: D1Database, id: number, rev: number, code: 'only' | 'same' | 'crowded' | 'conflict' | 'merged' | 'missing') =>
+  code === 'conflict' ? changed((await getSighting(db, id))?.rev ?? rev) : new Refusal(code === 'only' ? ONLY : said(code))
+
+// Like the sighting's move page.
+async function moveSightingTo(event: RequestEvent, input: Json) {
+  await guard(event, 'EDITS')
+  const { id, sighting, rev } = await leaving(event, input)
+  const { id: to, found: target } = await openRecord(event, input.to)
+  if (to === id) throw new Refusal(said('same'))
+  if (target.sightings.length >= SIGHTINGS_MAX) throw new Refusal(said('crowded'))
+  const { DB } = env(event)
+  const person = await agentWriter(event, DB, agentSaid(input))
+  const result = await moveSighting(DB, id, sighting.id, rev, to, { actor: person.id, ip: await ipHash(event) }, summaryOf(input))
+  if (result !== 'done') throw await stayed(DB, sighting.id, rev, result)
+  notifyIndexNow(event, { entries: [id, to], sources: citedBy(sighting) })
+  return { sighting: sighting.id, from: shown(event, id), to: shown(event, to), moved: true }
+}
+
+// Like the sighting's split page.
+async function splitSightingFrom(event: RequestEvent, input: Json) {
+  await guard(event, 'ADDS')
+  const { id, sighting, rev } = await leaving(event, input)
+  for (const name of ['script', 'tags', 'categories', 'collections']) if (input[name] !== undefined) throw new Refusal(`${name} is given to the new record afterwards, with edit_record.`)
+  const { DB } = env(event)
+  const tags = await tagList(DB)
+  const none = (value: unknown) => {
+    if (items(value).length) throw new Refusal('evidence is given to the new record afterwards, with edit_record.')
+    return []
+  }
+  const { fields, error } = readEntryFields(entryForm(input, tags.map(tag => tag.name), none), tags)
+  if (error) throw new Refusal(said(error))
+  // A record number is never given back, so a record left undescribed is made on purpose.
+  if (!fields.claims.some(claim => claim.kind === 'ids' && isDescription(claim.value)) && input.undescribed !== true) throw new Refusal('Give the form\'s ids, or undescribed: true when it cannot be described.')
+  const elsewhere = (described: number) => new Refusal(described === id ? 'The record it is on describes this form already.' : `${said('described', { id: recordCode(described) })} Move the evidence there with move_sighting.`)
+  const described = await describedBy(DB, fields.claims)
+  if (described !== null) throw elsewhere(described)
+  const person = await agentWriter(event, DB, agentSaid(input))
+  const result = await splitSighting(DB, id, sighting.id, rev, fields, { actor: person.id, ip: await ipHash(event) }, summaryOf(input))
+  if (typeof result === 'string') throw await stayed(DB, sighting.id, rev, result)
+  if ('described' in result) throw elsewhere(result.described)
+  notifyIndexNow(event, { entries: [id, result.id], sources: citedBy(sighting) })
+  return { sighting: sighting.id, from: shown(event, id), record: shown(event, result.id), split: true }
+}
+
 async function mergeRecords(event: RequestEvent, input: Json) {
   await guard(event, 'EDITS')
   const first = recordId(input.record)
@@ -1548,7 +1605,8 @@ const REV = { type: 'integer', minimum: 1, description: 'The rev get_record answ
 const SUMMARY = { type: 'string', maxLength: 500, description: 'What the edit changes and why, shown in the history.' }
 
 // The record's own fields. `evidence` says how a row names its sightings; `key` lets an edit's row continue a claim.
-function recordFields(evidence: Json, key?: Json) {
+function recordFields(evidence?: Json, key?: Json) {
+  const cited = evidence ? { evidence } : {}
   const own = key ? { key } : {}
   return {
     ids: { type: 'array', minItems: 1, items: { type: 'string' }, description: 'Ideographic description sequences of the form as the picture shows it. The first one draws the glyph; the others are further ways to describe the same form. Leave it out when the form cannot be described: the record then shows its picture.' },
@@ -1574,15 +1632,15 @@ function recordFields(evidence: Json, key?: Json) {
     description: { type: 'string', description: 'What is notable about the form, in prose.' },
     radical: { type: 'string', description: 'The radical, when the source states one.' },
     strokes: { type: 'integer', minimum: 0, description: 'Total strokes.' },
-    meanings: { type: 'array', items: { type: 'object', required: ['text'], properties: { ...own, text: { type: 'string' }, evidence } } },
+    meanings: { type: 'array', items: { type: 'object', required: ['text'], properties: { ...own, text: { type: 'string' }, ...cited } } },
     readings: { type: 'array', items: { type: 'object', required: ['text'], properties: {
       ...own,
       text: { type: 'string' },
       doculect: { type: 'string', description: `The language or dialect: one of ${DOCULECTS.join(', ')}, or another name.` },
       meanings: { type: 'array', items: { type: 'integer', minimum: 1 }, description: 'The meanings this reading goes with, by their place in `meanings`, from 1.' },
-      evidence,
+      ...cited,
     } } },
-    creators: { type: 'array', description: 'Who made the character, when a source says so: each person by name as the source writes it.', items: { type: 'object', required: ['name'], properties: { ...own, name: { type: 'string' }, evidence } } },
+    creators: { type: 'array', description: 'Who made the character, when a source says so: each person by name as the source writes it.', items: { type: 'object', required: ['name'], properties: { ...own, name: { type: 'string' }, ...cited } } },
     encodings: { type: 'array', description: 'The character sets, dictionaries and glyph registries that hold the character.', items: { type: 'object', required: ['charset', 'code'], properties: {
       charset: { type: 'string', description: `One of ${REGISTRIES.map(registry => registry.id).join(', ')}, or another work's name.` },
       code: { type: 'string', description: 'The code as the work writes it, such as U+2D6DD for unicode.' },
@@ -1600,7 +1658,7 @@ function recordFields(evidence: Json, key?: Json) {
       basis: { type: 'string', description: 'The evidence or source for the relation, in words.' },
       meanings: { type: 'array', items: { type: 'integer', minimum: 1 }, description: 'The meanings under which the relation holds, by their place in `meanings`.' },
       readings: { type: 'array', items: { type: 'integer', minimum: 1 }, description: 'The readings under which the relation holds, by their place in `readings`.' },
-      evidence,
+      ...cited,
     } } },
     ivd: { type: 'string', description: 'A registered IVD sequence such as "U+4E00 U+E0100", or "none" when the form is known to have none.' },
     categories: { type: 'array', items: { type: 'string' } },
@@ -1614,6 +1672,9 @@ const READS = { readOnlyHint: true }
 const ADDS = { readOnlyHint: false, destructiveHint: false, idempotentHint: false }
 // An edit replaces what it changes; the history keeps the version before it.
 const EDITS = { readOnlyHint: false, destructiveHint: true, idempotentHint: false }
+
+// A record made of evidence takes its tags, and what its evidence supports, in an edit of its own.
+const { categories: _categories, collections: _collections, tags: _tags, ids: _ids, ...SPLIT_FIELDS } = recordFields()
 
 const TOOLS: Tool[] = [
   {
@@ -1725,6 +1786,32 @@ const TOOLS: Tool[] = [
       sighting: { type: 'integer', minimum: 1, description: 'The sighting\'s id in get_record.' },
       rev: REV,
       summary: SUMMARY,
+    } },
+  },
+  {
+    name: 'move_sighting', title: 'Move evidence to another record', annotations: EDITS, run: moveSightingTo,
+    description: 'Move one sighting to the record of the form it shows, with its pictures, comments and history. What the first record states on this evidence alone goes with it. Cannot take the only evidence of a record; evidence that came with a merged record counts apart.',
+    inputSchema: { type: 'object', required: ['record', 'sighting', 'rev', 'to', 'agent'], properties: {
+      agent: AGENT,
+      record: RECORD,
+      sighting: { type: 'integer', minimum: 1, description: 'The sighting\'s id in get_record.' },
+      rev: { type: 'integer', minimum: 1, description: 'The sighting\'s rev in get_record.' },
+      to: { type: 'string', description: 'The id or code of the record that shows this form.' },
+      summary: SUMMARY,
+    } },
+  },
+  {
+    name: 'split_sighting', title: 'Make a record of evidence', annotations: EDITS, run: splitSightingFrom,
+    description: 'Move one sighting to a new record made for the form it shows, when no record describes that form yet. The fields given are the new record\'s own; what the first record states on this evidence alone goes with it. Cannot take the only evidence of a record; evidence that came with a merged record counts apart. Give the new record its tags, script included, with edit_record afterwards. The new record keeps its number for good.',
+    inputSchema: { type: 'object', required: ['record', 'sighting', 'rev', 'agent'], properties: {
+      agent: AGENT,
+      record: RECORD,
+      sighting: { type: 'integer', minimum: 1, description: 'The sighting\'s id in get_record.' },
+      rev: { type: 'integer', minimum: 1, description: 'The sighting\'s rev in get_record.' },
+      summary: SUMMARY,
+      undescribed: { type: 'boolean', description: 'Set true to make the record without ids, when the form cannot be described.' },
+      ids: { type: 'array', minItems: 1, items: { type: 'string' }, description: 'Ideographic description sequences of the form as the picture shows it. The first one draws the glyph. Required unless undescribed is true.' },
+      ...SPLIT_FIELDS,
     } },
   },
   {
