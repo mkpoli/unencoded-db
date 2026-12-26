@@ -2,7 +2,7 @@ import type { Box } from '$lib/picture'
 import type { Gray } from '$lib/server/pixels'
 
 // Whether a box drawn on a picture holds one whole character, told from the ink alone. The thresholds were set
-// on 230 boxes judged by eye in 11 books: of 107 that were off the character `cuts` tells 76, and of 123 right
+// on 230 boxes judged by eye in 11 books: of 107 that were off the character `cuts` tells 74, and of 123 right
 // ones 9. A box that stands squarely on another character looks right to all of these.
 
 /** How far around a box is read, as a share of its longer side. */
@@ -25,6 +25,17 @@ export type BoxFault =
   | { kind: 'cuts'; free: Box }
   | { kind: 'loose' }
   | { kind: 'several' }
+
+/** The least step in lightness, of 255, that counts as a stroke on paper. */
+const STROKE = 30
+
+/** Whether a part of a picture is bare: next to none of it differs from its middle lightness. */
+export function bare(values: readonly number[] | Uint8Array) {
+  const sorted = Uint8Array.from(values).sort(), middle = sorted[sorted.length >> 1]
+  let drawn = 0
+  for (const value of sorted) if (Math.abs(value - middle) >= STROKE) drawn++
+  return drawn <= sorted.length * 0.002
+}
 
 /** The two classes of lightness that part a region best (Otsu), and the lightness between them. */
 function split(data: Uint8Array) {
@@ -94,9 +105,7 @@ export function boxFaults(gray: Gray, region: Box, box: Box): BoxFault[] {
 
   const values: number[] = []
   for (let v = y; v < Math.min(height, y + h); v++) for (let u = x; u < Math.min(width, x + w); u++) values.push(data[v * width + u])
-  values.sort((a, b) => a - b)
-  const spread = values[Math.floor(values.length * 0.98)] - values[Math.floor(values.length * 0.02)]
-  if (contrast >= 50 && share < 0.02 && spread < contrast * 0.3) return [{ kind: 'blank' }]
+  if (contrast >= 50 && bare(values)) return [{ kind: 'blank' }]
   const columns = Array.from({ length: w }, (_, u) => x + u < width && inside(x + u, y, 1, h) > 0)
   const rows = Array.from({ length: h }, (_, v) => y + v < height && inside(x, y + v, w, 1) > 0)
   const extent = (profile: readonly boolean[]) => profile.lastIndexOf(true) - profile.indexOf(true) + 1

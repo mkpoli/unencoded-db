@@ -31,6 +31,7 @@ import { IRG_ORT_BATCH_MAX, OrtAttributionError, syncOrtBatch } from '$lib/serve
 import { MAX_WRITE_BODY } from '$lib/server/body-limit'
 import { MAX_IMAGE, prepareImage, sniff } from '$lib/server/image'
 import { pagesOf } from '$lib/pdf-pages'
+import { boxesOf } from '$lib/picture'
 import { heavyJpx, isPdf, JPX_PIXELS, PDF_SIDE, renderPdfPage } from '$lib/server/pdf'
 import { AGENT_NAME_MAX, agentWriter, cleanAgentName, type AgentSaid } from '$lib/server/people'
 import { entrySnapshot, revisionDates, revisionFields, sightingSnapshot } from '$lib/server/revisions'
@@ -402,17 +403,44 @@ function sightingForm(input: Json, allowDraftCites = false) {
 const readMarks = ({ image, box }: ReadImage): MarkedPicture => ({ key: image.key, type: image.type, width: image.width, height: image.height, box, bytes: async () => image.bytes })
 const storedMarks = (media: R2Bucket, picture: StoredImage): MarkedPicture => ({
   key: picture.image_key, type: picture.image_type, width: picture.image_w, height: picture.image_h, box: picture.box,
-  bytes: async () => { const object = await media.get(picture.image_key); return object && object.size <= MAX_IMAGE ? new Uint8Array(await object.arrayBuffer()) : null },
+  bytes: async () => { const object = await media.get(picture.image_key); return object ? new Uint8Array(await object.arrayBuffer()) : null },
 })
 
 // The marks a call states, read against the pictures and against the sightings that show them, before anything
 // is stored. What is surely wrong is refused, and the rest goes back as warnings.
-async function markWarnings(db: D1Database, sightings: readonly MarkedPicture[][], entry: number | null, except: number | null = null): Promise<string[]> {
-  const repeats = await checkRepeats(db, sightings, entry, except)
+async function markWarnings(db: D1Database, sightings: readonly MarkedPicture[][], entry: number | null, edited: Parameters<typeof checkRepeats>[3] = null): Promise<string[]> {
+  const repeats = await checkRepeats(db, sightings, entry, edited)
   if (repeats.refused.length) throw new Refusal(`${repeats.refused.join(' ')} Nothing was saved.`)
   const ink = await checkInk(sightings.flat())
   if (ink.refused.length) throw new Refusal(`${ink.refused.join(' ')} Look at the picture, give the place of the character in its pixels, and send the call again. Nothing was saved.`)
   return [...new Set([...repeats.warnings, ...ink.warnings])]
+}
+
+// The words of an entry already stored: a check that fails says nothing, as the entry stands.
+async function wordWarnings(db: D1Database, quoted: string[], claims: readonly Claim[], titles: ReadonlyMap<number, string | null>, entry: number): Promise<string[]> {
+  return [...quoted, ...await checkReadings(db, claims, titles, entry).catch(cause => { console.warn('entry-check: readings were not compared:', cause); return [] })]
+}
+
+// The pictures an edit states with the marks it adds, apart from those the sighting had: a mark kept as it was does
+// not hold back an edit of something else.
+function marksAdded(media: R2Bucket, held: readonly StoredImage[], pictures: readonly (StoredImage | ReadImage)[]) {
+  const unkept = held.map(picture => ({ key: picture.image_key, boxes: boxesOf(picture.box) }))
+  const kept: MarkedPicture[] = [], added: MarkedPicture[] = []
+  for (const picture of pictures) {
+    const stated = 'image_key' in picture ? storedMarks(media, picture) : readMarks(picture)
+    const fresh = boxesOf(stated.box).filter(box => {
+      for (const { key, boxes } of unkept) {
+        const at = key === stated.key ? boxes.findIndex(other => other.every((side, index) => Math.round(side) === box[index])) : -1
+        if (at < 0) continue
+        boxes.splice(at, 1)
+        kept.push({ ...stated, box: JSON.stringify([box]) })
+        return false
+      }
+      return true
+    })
+    if (fresh.length) added.push({ ...stated, box: JSON.stringify(fresh) })
+  }
+  return { added, kept }
 }
 
 async function citeDateWarnings(db: D1Database, list: readonly SightingFields[]): Promise<string[]> {
@@ -701,8 +729,8 @@ async function addRecord(event: RequestEvent, input: Json) {
   notifyIndexNow(event, { entries: [id] })
   archiveCited(event, person.id, drafts.map(draft => draft.fields))
   const warnings = [
-    ...marks, ...checkQuotes(entry.claims, drafts.map(draft => draft.fields)),
-    ...await checkReadings(DB, entry.claims, new Map(drafts.map((draft, index) => [index + 1, draft.fields.title])), id),
+    ...marks,
+    ...await wordWarnings(DB, checkQuotes(entry.claims, drafts.map(draft => draft.fields)), entry.claims, new Map(drafts.map((draft, index) => [index + 1, draft.fields.title])), id),
     ...await citeDateWarnings(DB, drafts.map(draft => draft.fields)),
   ]
   return { ...shown(event, id), ...(warnings.length ? { warnings } : {}) }
@@ -768,10 +796,7 @@ async function editRecordOf(event: RequestEvent, input: Json) {
   const visible = found.sightings.filter(sighting => !sighting.hidden_at)
   const claims = fields.claims
   const was = new Set(found.claims.filter(claim => claim.kind === 'reading').map(claim => claim.value))
-  const warnings = [
-    ...(input.ids === undefined ? [] : checkQuotes(claims, visible)),
-    ...await checkReadings(DB, claims.filter(claim => claim.kind === 'reading' && !was.has(claim.value)), new Map(visible.map(sighting => [sighting.id, sighting.title])), id),
-  ]
+  const warnings = await wordWarnings(DB, input.ids === undefined ? [] : checkQuotes(claims, visible), claims.filter(claim => claim.kind === 'reading' && !was.has(claim.value)), new Map(visible.map(sighting => [sighting.id, sighting.title])), id)
   return { record: shown(event, id), rev: result.rev, ...(warnings.length ? { warnings } : {}) }
 }
 
@@ -820,10 +845,8 @@ async function editSightingOf(event: RequestEvent, input: Json) {
   const via = await readViaPictures(event, planned, budget)
   const fields = { ...read, cites: citesToSave, vias: chain(via.pictures) }
   if (!(pictures ?? sighting.media).length && !citesEvidence(fields) && !fields.place) throw new Refusal(said('evidence'))
-  // A picture kept with the marks it had was judged when it came in, and an edit of other fields goes through.
-  const held = new Set(sighting.media.map(picture => `${picture.image_key} ${picture.box}`))
-  const stating = (pictures ?? []).map(picture => 'image_key' in picture ? storedMarks(MEDIA, picture) : readMarks(picture)).filter(picture => !held.has(`${picture.key} ${picture.box}`))
-  const marks = await markWarnings(DB, [stating], id, sighting.id)
+  const { added, kept } = marksAdded(MEDIA, sighting.media, pictures ?? [])
+  const marks = await markWarnings(DB, [added], id, { id: sighting.id, kept })
   await storeImages(MEDIA, via.files)
   let media: StoredImage[] | null = null
   if (pictures) {

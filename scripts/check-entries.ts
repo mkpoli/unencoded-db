@@ -24,24 +24,25 @@ async function bytesOf(key: string) {
 }
 
 const added = raw.query('SELECT id, entry_id FROM sightings WHERE id > ? AND hidden_at IS NULL ORDER BY entry_id, id').all(after) as { id: number; entry_id: number }[]
-let refused = 0, warned = 0
+let read = 0, refused = 0, warned = 0
 for (const id of new Set(added.map(row => row.entry_id))) {
   const found = await getEntry(db, id)
   if (!found || found.entry.hidden_at || found.entry.merged_into) continue
   const fresh = found.sightings.filter(sighting => sighting.id > after && !sighting.hidden_at)
   const tell = (kind: 'REFUSED' | 'warning', message: string, sighting?: number) => console.log(`${kind}\t${recordCode(id)}${sighting ? `\tsighting ${sighting}` : ''}\t${message}`)
-  const said = { refused: 0, warned: 0 }
+  const said = { refused: 0, warned: 0 }, ids = new Set(fresh.map(sighting => sighting.id))
+  read += fresh.length
   for (const sighting of fresh) {
     const pictures = sighting.media.map((picture): MarkedPicture => ({ key: picture.image_key, type: picture.image_type, width: picture.image_w, height: picture.image_h, box: picture.box, bytes: () => bytesOf(picture.image_key) }))
-    for (const found of [await checkRepeats(db, [pictures], id, sighting.id), await checkInk(pictures)]) {
+    for (const found of [await checkRepeats(db, [pictures], id, { id: sighting.id, kept: [] }), await checkInk(pictures)]) {
       for (const message of found.refused) { said.refused++; tell('REFUSED', message, sighting.id) }
       for (const message of found.warnings) { said.warned++; tell('warning', message, sighting.id) }
     }
   }
   const visible = found.sightings.filter(sighting => !sighting.hidden_at)
-  for (const message of [...checkQuotes(found.claims, fresh), ...await checkReadings(db, found.claims, new Map(visible.map(sighting => [sighting.id, sighting.title])), id)]) { said.warned++; tell('warning', message) }
+  for (const message of [...checkQuotes(found.claims, fresh), ...await checkReadings(db, found.claims.filter(claim => !claim.sightings.length || claim.sightings.some(sighting => ids.has(sighting))), new Map(visible.map(sighting => [sighting.id, sighting.title])), id)]) { said.warned++; tell('warning', message) }
   refused += Number(said.refused > 0)
   warned += Number(!said.refused && said.warned > 0)
 }
-console.log(`${added.length} sightings read. Records with an entry to refuse: ${refused}. Records with warnings only: ${warned}.`)
+console.log(`${read} sightings read. Records with an entry to refuse: ${refused}. Records with warnings only: ${warned}.`)
 process.exit(refused ? 1 : 0)

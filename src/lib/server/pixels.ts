@@ -46,7 +46,7 @@ export async function grayRegion(bytes: Uint8Array, type: ImageType, size: { wid
   const width = Math.max(1, Math.round(w * scale)), height = Math.max(1, Math.round(h * scale))
   const data = new Uint8Array(width * height)
   if (type === 'image/webp') {
-    const image = await webpPixels(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer)
+    const image = await webpPixels(bytes.byteLength === bytes.buffer.byteLength ? bytes.buffer as ArrayBuffer : bytes.slice().buffer)
     for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
       const y0 = top + Math.floor(y / scale), y1 = Math.max(y0 + 1, top + Math.floor((y + 1) / scale))
       const x0 = left + Math.floor(x / scale), x1 = Math.max(x0 + 1, left + Math.floor((x + 1) / scale))

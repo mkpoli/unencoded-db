@@ -13,7 +13,7 @@ export function descriptionsIn(passage: string): string[] {
   for (let start = 0; start < characters.length; start++) {
     if (!ARITY(characters[start])) continue
     let wanted = 1, end = start
-    while (wanted && end < characters.length && !/[\s\p{P}]/u.test(characters[end][0])) wanted += ARITY(characters[end++]) - 1
+    while (wanted && end < characters.length && !/^[\s\p{P}]$/u.test(characters[end])) wanted += ARITY(characters[end++]) - 1
     const sequence = characters.slice(start, end).join('')
     if (wanted || !isDescription(sequence)) continue
     found.push(sequence)

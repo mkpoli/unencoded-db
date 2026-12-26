@@ -1374,8 +1374,12 @@ test('an edit is held to the marks it changes', async () => {
   expect(await call('edit_sighting', { record: 1, sighting: 1, rev: 1, place: 'Another book', pictures: [kept] })).toMatchObject({ failed: false, value: { rev: 2 } })
   expect((await call('edit_sighting', { record: 1, sighting: 1, rev: 2, pictures: [{ url: kept.url, marks: [[207, 150, 40, 40]] }] })).value).toContain('blank paper')
   expect((await call('edit_sighting', { record: 1, sighting: 1, rev: 2, pictures: [{ url: kept.url, marks: [[17, 77, 46, 46]] }] })).value).toContain('sighting 2, already shows')
-  const moved = await call('edit_sighting', { record: 1, sighting: 1, rev: 2, pictures: [{ url: kept.url, marks: [[137, 77, 46, 46]] }] })
-  expect(moved).toMatchObject({ failed: false, value: { rev: 3 } })
+  // The old mark stays while another is added beside it, and the same mark twice is refused.
+  const both = await call('edit_sighting', { record: 1, sighting: 1, rev: 2, pictures: [{ url: kept.url, marks: [[206, 150, 40, 40], [77, 137, 46, 46]] }] })
+  expect(both).toMatchObject({ failed: false, value: { rev: 3 } })
+  expect((await call('edit_sighting', { record: 1, sighting: 1, rev: 3, pictures: [{ url: kept.url, marks: [[77, 137, 46, 46]] }, { url: kept.url, marks: [[77, 137, 46, 46]] }] })).value).toContain('twice')
+  const moved = await call('edit_sighting', { record: 1, sighting: 1, rev: 3, pictures: [{ url: kept.url, marks: [[137, 77, 46, 46]] }] })
+  expect(moved).toMatchObject({ failed: false, value: { rev: 4 } })
   expect(moved.value.warnings).toBeUndefined()
 })
 

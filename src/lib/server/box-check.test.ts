@@ -41,6 +41,18 @@ test('blank paper is told apart from a picture without contrast', async () => {
   expect(await judge(page({ only: [0, 0] }), [300, 300, 40, 40])).toEqual([{ kind: 'faint' }])
 })
 
+test('a thin or pale stroke beside heavy ink is not blank paper', async () => {
+  const draw = (strokes: [number, number, number, number, number][]) => {
+    const data = new Uint8Array(W * H).fill(235)
+    for (const [x, y, w, h, ink] of strokes) for (let v = y; v < y + h; v++) for (let u = x; u < x + w; u++) data[v * W + u] = ink
+    return encode({ width: W, height: H, data, channels: 1 })
+  }
+  const heavy: [number, number, number, number, number] = [50, 50, 20, 100, 20]
+  for (const strokes of [[heavy, [87, 100, 25, 1, 20]], [heavy, [85, 90, 30, 3, 180], [98, 85, 3, 30, 180]]] as [number, number, number, number, number][][]) {
+    expect((await judge(draw(strokes), [80, 80, 40, 40])).map(fault => fault.kind)).not.toContain('blank')
+  }
+})
+
 test('a box much larger than the character, or over several, is told', async () => {
   expect((await judge(page({ only: [2, 2] }), [100, 100, 120, 120])).map(fault => fault.kind)).toEqual(['loose'])
   expect((await judge(page(), [137, 137, 166, 166])).map(fault => fault.kind)).toEqual(['several'])
