@@ -85,10 +85,10 @@ test('isCacheablePageResponse and store/match preserve edge/client cache headers
   await Promise.all(pending)
   expect(miss.headers.get('x-page-cache')).toBe('MISS')
   expect(miss.headers.get('vary')).toBe('Cookie')
-  expect(miss.headers.get('cache-control')).toBe('public, max-age=30, stale-while-revalidate=60')
+  expect(miss.headers.get('cache-control')).toBe('private, max-age=30, stale-while-revalidate=60')
   expect(await miss.text()).toBe('<html>ok</html>')
 
-  // Edge store strips Vary: Cookie so Cloudflare Cache API can store the synthetic-keyed entry.
+  // The kept copy is shared by every anonymous reader, so it does not vary by cookie.
   const stored = cache.map.get(key.url)!
   expect(stored.headers.get('vary')).toBeNull()
   expect(stored.headers.get('cache-control')).toBe('public, max-age=300')
@@ -97,6 +97,7 @@ test('isCacheablePageResponse and store/match preserve edge/client cache headers
   expect(hit).not.toBeNull()
   expect(hit!.headers.get('x-page-cache')).toBe('HIT')
   expect(hit!.headers.get('vary')).toBe('Cookie')
+  expect(hit!.headers.get('cache-control')).toBe('private, max-age=30, stale-while-revalidate=60')
   expect(await hit!.text()).toBe('<html>ok</html>')
 })
 
@@ -119,5 +120,40 @@ test('a data request is answered with data after its page was kept', async () =>
     const data = await ask(true)
     expect(data.headers.get('content-type')).toBe('application/json')
     expect(await data.json()).toEqual({ type: 'data' })
+  } finally { globals.caches = original }
+})
+
+// `@sveltejs/adapter-cloudflare` answers from its own copy before the hook runs. It files a copy by the
+// address alone and skips one marked private, no-cache or no-store, as `adapter` does here.
+test('a signed-in reader never gets the page kept for an anonymous one', async () => {
+  const globals = globalThis as unknown as { caches?: unknown }
+  const original = globals.caches
+  const cache = memoryCache()
+  globals.caches = { default: cache }
+  const url = 'https://rare.glyphatlas.org/en?q=test'
+  const pending: Promise<unknown>[] = []
+  const hook = (cookies: Record<string, string>) => handle({
+    event: { ...makeEvent(url, { cookies }), route: { id: '/[locale]' }, platform: { env: {}, ctx: { waitUntil: (work: Promise<unknown>) => pending.push(work) } } },
+    resolve: async () => new Response(Object.keys(cookies).length ? 'signed in' : 'signed out', { headers: { 'content-type': 'text/html', 'x-sveltekit-page': 'true' } }),
+  } as never)
+  const adapter = async (cookies: Record<string, string> = {}) => {
+    const kept = await cache.match(new Request(url))
+    if (kept) return kept
+    const answer = await hook(cookies)
+    await Promise.all(pending)
+    const control = answer.headers.get('cache-control')
+    if (control && !/(private|no-cache|no-store)/i.test(control)) await cache.put(new Request(url), answer.clone())
+    return answer
+  }
+  try {
+    const first = await adapter()
+    expect(first.headers.get('x-page-cache')).toBe('MISS')
+    expect(await first.text()).toBe('signed out')
+    const own = await adapter({ '__Host-ug.session': 'abc' })
+    expect(await own.text()).toBe('signed in')
+    expect(own.headers.get('x-page-cache')).toBeNull()
+    const again = await adapter()
+    expect(again.headers.get('x-page-cache')).toBe('HIT')
+    expect(await again.text()).toBe('signed out')
   } finally { globals.caches = original }
 })

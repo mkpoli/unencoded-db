@@ -4,7 +4,8 @@ import { isLocale } from '$lib/i18n'
 import { sessionName } from '$lib/server/people'
 
 const EDGE_CACHE_CONTROL = 'public, max-age=300'
-const CLIENT_CACHE_CONTROL = 'public, max-age=30, stale-while-revalidate=60'
+// Private, because the SvelteKit adapter keeps a public answer by its address alone and serves it before the hooks read a cookie.
+const CLIENT_CACHE_CONTROL = 'private, max-age=30, stale-while-revalidate=60'
 
 // Localized pages that hold account-specific state, forms, or live-only views must never be shared in edge cache.
 const PRIVATE_SUBPATH = /^\/(me|new|batch|moderate|notifications|favourites|fonts)(?:\/|$)|\/(edit|new|move|split|card\.png)$|\/sighting(?:\/|$)/
