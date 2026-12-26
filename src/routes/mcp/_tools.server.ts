@@ -4,6 +4,7 @@ import { readDates, sightingDates } from '$lib/server/date-readings'
 // the same readers, limits and store, so a record an agent adds is checked exactly as one typed into /new.
 // The tool names, schemas and result shapes follow the Model Context Protocol, revision 2025-11-25
 // (https://modelcontextprotocol.io/specification/2025-11-25/server/tools).
+import { Buffer } from 'node:buffer'
 import { isHttpError, type RequestEvent } from '@sveltejs/kit'
 import { idsLevels, isDescription } from 'ids-input'
 import { creatorKey, newClaimKey, primaryIdsOf, type Claim, type ClaimKind } from '$lib/claims'
@@ -25,7 +26,7 @@ import { exactTagMatches, extractHashTags } from '$lib/tag-search'
 import { addSighting, CITATION_FIELDS, citesEvidence, CiteValidationError, createEntry, editEntry, editSighting, editSource, ENTRY_HISTORY_PAGE, getEntry, getEntryRow, getSighting, getVisibleSource, heldPictures, history, linkedSightings, linkSightings, list, mediaVisible, mergeEntry, mergedInto, namedVias, openReports, preserveHiddenCites, putBackEntry, putBackSighting, rawCitesOfSighting, readBoxes, readCitationFields, readEntryFields, readSightingFields, redactRevision, removeEntry, removeSighting, resolveReport, restoreSighting, sameIds, SEARCH_LENGTH_MAX, SEARCH_TEXT_TERMS_MAX, setHidden, SHARED_SYNC_MAX, SIGHTING_FIELDS, SightingLimitError, SIGHTINGS_MAX, syncLinkedSightings, unmergeEntry, validateBatchCites, validateCiteTargets, viaKey, viaRows, type Cite, type SightingFields, type StoredImage, type ViaPicture } from '$lib/server/entries'
 import { chargeWrites, env, guardWrite, ipHash } from '$lib/server/guard'
 import { archiveCited } from '$lib/server/archive'
-import { checkInk, checkQuotes, checkReadings, checkRepeats, type MarkedPicture } from '$lib/server/entry-check'
+import { checkInk, checkQuotes, checkReadings, checkRepeats, type MarkedPicture, type View } from '$lib/server/entry-check'
 import { citedBy, notifyIndexNow } from '$lib/server/indexnow'
 import { IRG_ORT_BATCH_MAX, OrtAttributionError, syncOrtBatch } from '$lib/server/irg-ort-sync'
 import { MAX_WRITE_BODY } from '$lib/server/body-limit'
@@ -39,10 +40,26 @@ import { editSourceAlias } from '$lib/server/source-aliases'
 import { described, storeImages, type ReadImage } from '../_submission.server'
 
 type Json = Record<string, unknown>
-export type ToolResult = { content: { type: 'text'; text: string }[]; isError?: boolean }
+type Content = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string }
+export type ToolResult = { content: Content[]; isError?: boolean }
 
 /** What a tool answers in place of a result, in words the agent can act on. */
-class Refusal extends Error {}
+class Refusal extends Error {
+  constructor(message: string, readonly views: readonly View[] = []) { super(message) }
+}
+
+/** What a tool answers together with views of the places its call marked. */
+class Shown {
+  constructor(readonly value: Json, readonly views: readonly View[], readonly claims: readonly Claim[]) {}
+}
+const viewsOf = (views: readonly View[], words: string): Content[] => views.length ? [
+  { type: 'text', text: words },
+  ...views.flatMap(({ box, png }): Content[] => [{ type: 'text', text: `Box [${box.join(', ')}]:` }, { type: 'image', data: Buffer.from(png).toString('base64'), mimeType: 'image/png' }]),
+] : []
+function compareWith(claims: readonly Claim[]) {
+  const ids = claims.filter(claim => claim.kind === 'ids').map(claim => claim.value).join(', ')
+  return `Below is each place you marked, with the box in red. You must compare the character inside the box with the description${ids ? ` ${ids}` : ' of this record'}, component by component. If the box holds a neighbouring character or cuts this one, correct the marks with edit_sighting; if the character differs from the description, correct the description.`
+}
 
 const said = (code: string, values?: Record<string, string | number>) => translate('en', `error.${code}`, values)
 const record = (value: unknown): Json => value && typeof value === 'object' && !Array.isArray(value) ? value as Json : {}
@@ -408,12 +425,12 @@ const storedMarks = (media: R2Bucket, picture: StoredImage): MarkedPicture => ({
 
 // The marks a call states, read against the pictures and against the sightings that show them, before anything
 // is stored. What is surely wrong is refused, and the rest goes back as warnings.
-async function markWarnings(db: D1Database, sightings: readonly MarkedPicture[][], entry: number | null, edited: Parameters<typeof checkRepeats>[3] = null): Promise<string[]> {
+async function markWarnings(db: D1Database, sightings: readonly MarkedPicture[][], entry: number | null, edited: Parameters<typeof checkRepeats>[3] = null): Promise<{ marks: string[]; views: View[] }> {
   const repeats = await checkRepeats(db, sightings, entry, edited)
   if (repeats.refused.length) throw new Refusal(`${repeats.refused.join(' ')} Nothing was saved.`)
-  const ink = await checkInk(sightings.flat())
-  if (ink.refused.length) throw new Refusal(`${ink.refused.join(' ')} Look at the picture, give the place of the character in its pixels, and send the call again. Nothing was saved.`)
-  return [...new Set([...repeats.warnings, ...ink.warnings])]
+  const ink = await checkInk(sightings.flat(), true)
+  if (ink.refused.length) throw new Refusal(`${ink.refused.join(' ')} Look at the picture, give the place of the character in its pixels, and send the call again. Nothing was saved.`, ink.views)
+  return { marks: [...new Set([...repeats.warnings, ...ink.warnings])], views: ink.views }
 }
 
 // The words of an entry already stored: a check that fails says nothing, as the entry stands.
@@ -718,7 +735,7 @@ async function addRecord(event: RequestEvent, input: Json) {
       : await readViaPictures(event, planViaPictures(event, vias, seedViaPictures), budget)
     read.push({ fields: readSightingFields(form, via.pictures.map(row => row ?? [])), pictures: own, seedMedia, files: via.files })
   }
-  const marks = await markWarnings(DB, read.map(({ pictures, seedMedia }) => seedMedia ? seedMedia.map(picture => storedMarks(MEDIA, picture)) : pictures.map(readMarks)), null)
+  const { marks, views } = await markWarnings(DB, read.map(({ pictures, seedMedia }) => seedMedia ? seedMedia.map(picture => storedMarks(MEDIA, picture)) : pictures.map(readMarks)), null)
   const drafts = []
   for (const { fields, pictures, seedMedia, files } of read) {
     await storeImages(MEDIA, files)
@@ -733,7 +750,7 @@ async function addRecord(event: RequestEvent, input: Json) {
     ...await wordWarnings(DB, checkQuotes(entry.claims, drafts.map(draft => draft.fields)), entry.claims, new Map(drafts.map((draft, index) => [index + 1, draft.fields.title])), id),
     ...await citeDateWarnings(DB, drafts.map(draft => draft.fields)),
   ]
-  return { ...shown(event, id), ...(warnings.length ? { warnings } : {}) }
+  return new Shown({ ...shown(event, id), ...(warnings.length ? { warnings } : {}) }, views, entry.claims)
 }
 
 async function addSightingTo(event: RequestEvent, input: Json) {
@@ -756,7 +773,7 @@ async function addSightingTo(event: RequestEvent, input: Json) {
     ? { pictures: items(merged.vias).map(row => (record(row).pictures as ViaPicture[] | undefined) ?? []), files: [] as ReadImage[] }
     : await readViaPictures(event, planViaPictures(event, vias, seedViaPictures), budget)
   const fields = readSightingFields(form, via.pictures.map(row => row ?? []))
-  const marks = await markWarnings(DB, [seedMedia ? seedMedia.map(picture => storedMarks(MEDIA, picture)) : pictures.map(readMarks)], id)
+  const { marks, views } = await markWarnings(DB, [seedMedia ? seedMedia.map(picture => storedMarks(MEDIA, picture)) : pictures.map(readMarks)], id)
   await storeImages(MEDIA, via.files)
   const media = seedMedia ?? await storeImages(MEDIA, pictures)
   const person = await agentWriter(event, DB, agentSaid(input))
@@ -770,7 +787,7 @@ async function addSightingTo(event: RequestEvent, input: Json) {
   notifyIndexNow(event, { entries: [id] })
   archiveCited(event, person.id, [fields])
   const warnings = [...marks, ...checkQuotes(found.claims, [fields]), ...await citeDateWarnings(DB, [fields])]
-  return { record: shown(event, id), sighting, ...(warnings.length ? { warnings } : {}) }
+  return new Shown({ record: shown(event, id), sighting, ...(warnings.length ? { warnings } : {}) }, views, found.claims)
 }
 
 // Like the record's edit form: what the input leaves out stays, and the edit is made against the
@@ -847,7 +864,7 @@ async function editSightingOf(event: RequestEvent, input: Json) {
   const fields = { ...read, cites: citesToSave, vias: chain(via.pictures) }
   if (!(pictures ?? sighting.media).length && !citesEvidence(fields) && !fields.place) throw new Refusal(said('evidence'))
   const { added, kept } = marksAdded(MEDIA, sighting.media, pictures ?? [])
-  const marks = await markWarnings(DB, [added], id, { id: sighting.id, kept })
+  const { marks, views } = await markWarnings(DB, [added], id, { id: sighting.id, kept })
   await storeImages(MEDIA, via.files)
   let media: StoredImage[] | null = null
   if (pictures) {
@@ -878,7 +895,7 @@ async function editSightingOf(event: RequestEvent, input: Json) {
   notifyIndexNow(event, { entries: [...new Set([id, ...synced.map(item => item.record.id)])], sources: citedBy(sighting) })
   archiveCited(event, person.id, [fields])
   const warnings = [...marks, ...(input.quotes === undefined ? [] : checkQuotes(found.claims, [fields])), ...await citeDateWarnings(DB, [fields])]
-  return { record: shown(event, id), sighting: sighting.id, rev: result.rev, ...(synced.length ? { synced } : {}), ...(skipped ? { skipped } : {}), ...(warnings.length ? { warnings } : {}) }
+  return new Shown({ record: shown(event, id), sighting: sighting.id, rev: result.rev, ...(synced.length ? { synced } : {}), ...(skipped ? { skipped } : {}), ...(warnings.length ? { warnings } : {}) }, views, found.claims)
 }
 
 async function editSourceTo(event: RequestEvent, input: Json) {
@@ -1536,6 +1553,8 @@ To add a character:
 
 To correct a record or a sighting, read it with get_record and call edit_record or edit_sighting with the rev it shows, giving only what changes. Say what changed and why in summary. When multiple characters share one evidence image or source, pass from_sighting (and optional marks) on add_record or add_sighting to reuse its citation and pictures; pass sync_linked: true on edit_sighting or call edit_source to update the shared citation across all linked sightings at once. Merge two records with merge_records only when their evidence pictures clearly show the exact same written form; when unsure, leave them separate and add a related claim with relationship "uncertain". Use get_history and restore_revision to inspect or revert earlier changes. Call list_tags before create_tag or edit_tag to check existing tags, types, groups and implications (a tag's parent in the tree is determined by the same-type tag it implies).
 
+An answer to a call that marks a place on a picture shows that place with the box drawn in red. Compare it with the description each time: a box squarely on a neighbouring character raises no warning.
+
 An answer may carry warnings: what was saved looks wrong against its picture, its quotation or its source. Look at the picture again for each, and correct the entry with edit_record or edit_sighting when the warning is right. A box on blank paper and the same picture with the same box twice on one record are refused.
 
 Every change you make is shown as an agent's. Say what you are in agent on each add and edit: the harness you run in and the model you run on.
@@ -1994,9 +2013,11 @@ export async function callTool(event: RequestEvent, name: unknown, input: unknow
   const tool = TOOLS.find(tool => tool.name === name) ?? MOD_TOOLS.find(tool => tool.name === name)
   if (!tool) return null
   try {
-    return { content: [{ type: 'text', text: JSON.stringify(await tool.run(event, record(input))) }] }
+    const answer = await tool.run(event, record(input))
+    if (!(answer instanceof Shown)) return { content: [{ type: 'text', text: JSON.stringify(answer) }] }
+    return { content: [{ type: 'text', text: JSON.stringify(answer.value) }, ...viewsOf(answer.views, compareWith(answer.claims))] }
   } catch (cause) {
-    if (cause instanceof Refusal) return { content: [{ type: 'text', text: cause.message }], isError: true }
+    if (cause instanceof Refusal) return { content: [{ type: 'text', text: cause.message }, ...viewsOf(cause.views, 'Below is each place you marked, with the box in red.')], isError: true }
     throw cause
   }
 }

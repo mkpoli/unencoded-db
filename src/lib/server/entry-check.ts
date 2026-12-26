@@ -5,11 +5,14 @@ import { boxesOf, type Box } from '$lib/picture'
 import { quotations } from '$lib/quotations'
 import { around, bare, boxFaults, READ_SIDE, type BoxFault } from '$lib/server/box-check'
 import type { ImageType } from '$lib/server/image'
-import { grayRegion } from '$lib/server/pixels'
+import { boxView, grayRegion } from '$lib/server/pixels'
 
 // What an agent's entry is read against before it is stored. `refused` holds what is surely wrong; `warnings` go
 // back with the answer of a stored entry, for the agent to look at the picture again.
 export type Findings = { refused: string[]; warnings: string[] }
+
+/** A marked place cut from its picture with some of its surroundings, the box drawn in red, as a PNG. */
+export type View = { box: Box; png: Uint8Array }
 
 /** A picture an entry marks, with a way to its bytes. `key` names the content. */
 export type MarkedPicture = { key: string; type: string; width: number; height: number; box: string | null; bytes: () => Promise<Uint8Array | null> }
@@ -20,6 +23,8 @@ export const READ_PIXELS = 5_500_000
 const READ_BYTES = 3 * 1024 * 1024
 /** The longer side a box is read at once more before it is called blank, so that a fine stroke is seen. */
 const FINE_SIDE = 800
+/** The longer side of the view of a marked place that goes back to the agent. */
+const VIEW_SIDE = 320
 /** The most boxes one call has read, each of which decodes its picture. */
 export const BOXES_READ = 12
 /** The most sightings of one picture its boxes are compared with. */
@@ -37,9 +42,10 @@ const FAULTS: Record<BoxFault['kind'], (box: Box, fault: BoxFault) => string> = 
   several: box => `The box ${written(box)} seems to hold more than one character. Draw it around the character of this record alone.`,
 }
 
-/** The marks of an entry's pictures read against their pixels. A picture that cannot be read is not judged. */
-export async function checkInk(pictures: readonly MarkedPicture[]): Promise<Findings> {
-  const found: Findings = { refused: [], warnings: [] }
+/** The marks of an entry's pictures read against their pixels. A picture that cannot be read is not judged.
+ * With `show`, each box read comes back as a view too: a box squarely on a neighbour has no fault in its ink. */
+export async function checkInk(pictures: readonly MarkedPicture[], show = false): Promise<Findings & { views: View[] }> {
+  const found: Findings & { views: View[] } = { refused: [], warnings: [], views: [] }
   let left = BOXES_READ, skipped = 0, unread = 0
   for (const picture of pictures) {
     const boxes = boxesOf(picture.box)
@@ -61,14 +67,16 @@ export async function checkInk(pictures: readonly MarkedPicture[]): Promise<Find
           const kind = fault.kind === 'blank' && !blank ? 'faint' : fault.kind
           ;(blank ? found.refused : found.warnings).push(FAULTS[kind](box, fault))
         }
+        // The judgement stands without its view.
+        if (show) await boxView(bytes, picture.type as ImageType, picture, region, box, VIEW_SIDE).then(png => found.views.push({ box, png })).catch(cause => console.warn('entry-check: a marked place was not drawn:', cause))
       }
     } catch (cause) {
       unread++
       console.warn('entry-check: a picture was not read:', cause instanceof Error ? cause.message : cause)
     }
   }
-  if (unread) found.warnings.push(`${unread === 1 ? 'One picture' : `${unread} pictures`} could not be read, so the boxes on it were not checked. Look at each on its picture yourself.`)
-  if (skipped) found.warnings.push(`${skipped === 1 ? 'One box was' : `${skipped} boxes were`} not checked here, as the picture is over 5.5 megapixels or 3 MB, or the call marks more than ${BOXES_READ}. Look at each on its picture yourself.`)
+  if (unread) found.warnings.push(`${unread === 1 ? 'One picture' : `${unread} pictures`} could not be read, so the boxes on it were not checked. Cut each marked place out of the picture yourself and compare it with the description.`)
+  if (skipped) found.warnings.push(`${skipped === 1 ? 'One box was' : `${skipped} boxes were`} not checked here, as the picture is over 5.5 megapixels or 3 MB, or the call marks more than ${BOXES_READ}. Cut each marked place out of the picture yourself and compare it with the description.`)
   return found
 }
 

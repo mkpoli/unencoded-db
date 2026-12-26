@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { afterEach, expect, test } from 'bun:test'
-import { encode } from 'fast-png'
+import { decode, encode } from 'fast-png'
 import { LOCALE_COOKIE } from '$lib/i18n'
 import { handle } from '../../hooks.server'
 import { openTestDb } from '$lib/server/testdb'
@@ -1414,4 +1414,26 @@ test('a reading with a letter its work uses nowhere else is told', async () => {
   expect((await call('add_record', { ids: ['⿰山南'], readings: [reading('mɯ5'), reading('mu5', 'cmn')], sightings: [from] })).value.warnings).toBeUndefined()
   const { rev } = (await call('get_record', { record: strange.value.id })).value
   expect((await call('edit_record', { record: strange.value.id, rev, description: 'A note.' })).value.warnings).toBeUndefined()
+})
+
+test('an answer shows each place its call marked, with the box in red and the description to compare it with', async () => {
+  const { send, ensureAuth } = fixture()
+  inked()
+  let id = 0
+  const answer = async (name: string, args: unknown) => (await (await send({ jsonrpc: '2.0', id: ++id, method: 'tools/call', params: { name, arguments: args } }, ensureAuth())).json() as any).result.content as { type: string; text?: string; data?: string; mimeType?: string }[]
+  const added = await answer('add_record', { ids: ['⿰山東'], sightings: [{ place: 'A book', pictures: [{ url: page, marks: [[77, 77, 46, 46], [17, 77, 46, 46]] }] }] })
+  expect(added.map(part => part.type)).toEqual(['text', 'text', 'text', 'image', 'text', 'image'])
+  expect(added[1].text).toContain('compare the character inside the box with the description ⿰山東')
+  expect([added[2].text, added[4].text]).toEqual(['Box [77, 77, 46, 46]:', 'Box [17, 77, 46, 46]:'])
+  expect(added[3].mimeType).toBe('image/png')
+  const view = decode(Buffer.from(added[3].data!, 'base64'))
+  expect(Math.max(view.width, view.height)).toBe(320)
+  const reds = Array.from({ length: view.width * view.height }, (_, at) => view.data.slice(at * view.channels, at * view.channels + 3)).filter(([r, g, b]) => r > 180 && g < 60 && b < 80)
+  expect(reds.length).toBeGreaterThan(200)
+  // A refused box is shown where it stands; an edit shows the marks it adds, and none when it adds none.
+  expect((await answer('add_sighting', { record: 1, ...marked([206, 150, 40, 40]) })).map(part => part.type)).toEqual(['text', 'text', 'text', 'image'])
+  const moved = await answer('edit_sighting', { record: 1, sighting: 1, rev: 1, pictures: [{ url: JSON.parse((await answer('get_record', { record: 1 }))[0].text!).sightings[0].pictures[0].url, marks: [[77, 77, 46, 46], [137, 77, 46, 46]] }] })
+  expect(moved.filter(part => part.type === 'text').at(-1)?.text).toBe('Box [137, 77, 46, 46]:')
+  expect(moved.filter(part => part.type === 'image')).toHaveLength(1)
+  expect(await answer('edit_sighting', { record: 1, sighting: 1, rev: 2, page: '4' })).toHaveLength(1)
 })

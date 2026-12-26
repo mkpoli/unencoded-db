@@ -1,5 +1,6 @@
 import decodeWebp, { init as initWebp } from '@jsquash/webp/decode.js'
 import { initWasm, Resvg } from '@resvg/resvg-wasm'
+import { encode as encodePng } from 'fast-png'
 import { Buffer } from 'node:buffer'
 import type { Box } from '$lib/picture'
 import type { ImageType } from '$lib/server/image'
@@ -83,4 +84,32 @@ export async function grayRegion(bytes: Uint8Array, type: ImageType, size: { wid
     } finally { drawn.free() }
   } finally { drawing.free() }
   return { width, height, scale, data }
+}
+
+/** A PNG of the part of a picture inside `region`, its longer side `side` pixels, with `box` outlined in red. The line
+ * runs outside the box, clear of the strokes in it. */
+export async function boxView(bytes: Uint8Array, type: ImageType, size: { width: number; height: number }, region: Box, box: Box, side: number): Promise<Uint8Array> {
+  const [left, top, w, h] = region
+  const scale = side / Math.max(w, h), width = Math.max(1, Math.round(w * scale)), height = Math.max(1, Math.round(h * scale))
+  let source = { bytes, type: type as string, x: 0, y: 0, width: size.width, height: size.height }
+  if (type === 'image/webp') {
+    // The renderer reads no WebP, so the region is cut out of the decoded pixels, thinned when far larger than the view.
+    const image = await webpPixels(bytes.byteLength === bytes.buffer.byteLength ? bytes.buffer as ArrayBuffer : bytes.slice().buffer)
+    const step = Math.max(1, Math.floor(Math.max(w, h) / (side * 2)))
+    const across = Math.ceil(w / step), down = Math.ceil(h / step), data = new Uint8Array(across * down * 4)
+    for (let y = 0; y < down; y++) for (let x = 0; x < across; x++) {
+      const from = (Math.min(image.height - 1, top + y * step) * image.width + Math.min(image.width - 1, left + x * step)) * 4
+      data.set(image.data.subarray(from, from + 4), (y * across + x) * 4)
+    }
+    source = { bytes: encodePng({ width: across, height: down, data }), type: 'image/png', x: left, y: top, width: across * step, height: down * step }
+  }
+  await renderer()
+  const line = 2 / scale, [x, y, wide, tall] = box
+  const href = `data:${source.type};base64,${Buffer.from(source.bytes.buffer, source.bytes.byteOffset, source.bytes.byteLength).toString('base64')}`
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="${left} ${top} ${w} ${h}" preserveAspectRatio="none"><rect x="${left}" y="${top}" width="${w}" height="${h}" fill="#fff"/><image href="${href}" x="${source.x}" y="${source.y}" width="${source.width}" height="${source.height}" preserveAspectRatio="none"/><rect x="${x - line / 2}" y="${y - line / 2}" width="${wide + line}" height="${tall + line}" fill="none" stroke="#e00020" stroke-width="${line}"/></svg>`
+  const drawing = new Resvg(svg, { font: { loadSystemFonts: false } })
+  try {
+    const drawn = drawing.render()
+    try { return drawn.asPng() } finally { drawn.free() }
+  } finally { drawing.free() }
 }
