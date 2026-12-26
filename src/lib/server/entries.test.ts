@@ -3238,7 +3238,7 @@ describe('full-text search', () => {
     const listStmt = listStatement(db, { query: '日本漢字百科大事典' }) as unknown as { sql: string; values: unknown[] }
     const listPlan = plan(listStmt.sql, listStmt.values)
     expect(listPlan.join('\n')).not.toMatch(/TEMP B-TREE/)
-    expect(listPlan.some(d => /entry_fts VIRTUAL TABLE INDEX \d+:=M/.test(d))).toBe(true)
+    expect(listPlan.some(d => /entry_fts VIRTUAL TABLE INDEX \d+:M/.test(d))).toBe(true)
 
     const totalStmt = totalStatement(db, { query: '日本漢字百科大事典' }, { fts: ['"日 本 漢 字 百 科 大 事 典"'] }) as unknown as { sql: string; values: unknown[] }
     const totalPlan = plan(totalStmt.sql, totalStmt.values)

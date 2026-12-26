@@ -2820,7 +2820,8 @@ function clauseSql(clause: SearchClause, from: 't' | 'd'): { sql: string; values
     values.push(...clause.tags)
   }
   if (clause.fts) {
-    parts.push(`EXISTS (SELECT 1 FROM entry_fts WHERE entry_fts MATCH ? AND rowid = ${from}.entry_id)`)
+    // The match is read once and its records looked up. Tied to the row tested, it would run again for each of them.
+    parts.push(`${from}.entry_id IN (SELECT rowid FROM entry_fts WHERE entry_fts MATCH ?)`)
     values.push(clause.fts)
   }
   if (clause.shape) {
