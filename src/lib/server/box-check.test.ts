@@ -104,6 +104,8 @@ test('pale and red characters beside dark ink are not refused, and flat paper is
   expect(await refused([235, 235, 235], [216, 216, 216])).toBe(0)
   expect(await refused([235, 220, 180], [225, 200, 165])).toBe(0)
   expect(await refused([195, 195, 195], [255, 175, 150])).toBe(0)
+  expect(await refused([238, 222, 186], [185, 212, 232])).toBe(0)
+  expect(await refused([238, 222, 186], [242, 194, 184])).toBe(0)
 })
 
 test('a view holds the whole red outline at a picture\'s edge', async () => {

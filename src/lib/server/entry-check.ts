@@ -72,7 +72,8 @@ export async function checkInk(pictures: readonly MarkedPicture[], show = false)
         const region = around(box, picture.width, picture.height)
         const gray = await grayRegion(bytes, picture.type as ImageType, picture, region, READ_SIDE)
         for (const fault of boxFaults(gray, region, box)) {
-          const blank = fault.kind === 'blank' && bare((await grayRegion(bytes, picture.type as ImageType, picture, box, FINE_SIDE, { colour: true })).data, FLAT)
+          let blank = fault.kind === 'blank'
+          for (const channel of [0, 1, 2] as const) blank &&= bare((await grayRegion(bytes, picture.type as ImageType, picture, box, FINE_SIDE, { channel })).data, FLAT)
           const kind = fault.kind === 'blank' && !blank ? 'faint' : fault.kind
           ;(blank ? found.refused : found.warnings).push(FAULTS[kind](box, fault))
         }

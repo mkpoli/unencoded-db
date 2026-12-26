@@ -40,12 +40,10 @@ export type Gray = { width: number; height: number; scale: number; data: Uint8Ar
 
 const luma = (r: number, g: number, b: number) => (r * 77 + g * 150 + b * 29) >> 8
 
-const darkest = (r: number, g: number, b: number) => Math.min(r, g, b)
-
 /** The part of a picture inside `region`, its longer side at most `side` pixels, with clear pixels on white. With
- * `colour` it holds each pixel's darkest channel, which shows red or pale ink that is as light as the paper. */
-export async function grayRegion(bytes: Uint8Array, type: ImageType, size: { width: number; height: number }, region: Box, side: number, { clear = false, colour = false } = {}): Promise<Gray> {
-  const [left, top, w, h] = region, tone = colour ? darkest : luma
+ * `channel`, 0 to 2, it holds the red, green or blue alone: coloured ink can be as light as the paper and still differ there. */
+export async function grayRegion(bytes: Uint8Array, type: ImageType, size: { width: number; height: number }, region: Box, side: number, { clear = false, channel }: { clear?: boolean; channel?: 0 | 1 | 2 } = {}): Promise<Gray> {
+  const [left, top, w, h] = region, tone = channel === undefined ? luma : (...rgb: [number, number, number]) => rgb[channel]
   const scale = Math.min(1, side / Math.max(w, h))
   const width = Math.max(1, Math.round(w * scale)), height = Math.max(1, Math.round(h * scale))
   const data = new Uint8Array(width * height)
