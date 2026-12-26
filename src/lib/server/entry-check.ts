@@ -40,7 +40,7 @@ const FAULTS: Record<BoxFault['kind'], (box: Box, fault: BoxFault) => string> = 
 /** The marks of an entry's pictures read against their pixels. A picture that cannot be read is not judged. */
 export async function checkInk(pictures: readonly MarkedPicture[]): Promise<Findings> {
   const found: Findings = { refused: [], warnings: [] }
-  let left = BOXES_READ, skipped = 0
+  let left = BOXES_READ, skipped = 0, unread = 0
   for (const picture of pictures) {
     const boxes = boxesOf(picture.box)
     if (!boxes.length) continue
@@ -50,7 +50,7 @@ export async function checkInk(pictures: readonly MarkedPicture[]): Promise<Find
     if (!judged.length) continue
     try {
       const bytes = await picture.bytes()
-      if (!bytes) continue
+      if (!bytes) { unread++; continue }
       if (bytes.byteLength > READ_BYTES) { skipped += judged.length; continue }
       left -= judged.length
       for (const box of judged) {
@@ -63,9 +63,11 @@ export async function checkInk(pictures: readonly MarkedPicture[]): Promise<Find
         }
       }
     } catch (cause) {
+      unread++
       console.warn('entry-check: a picture was not read:', cause instanceof Error ? cause.message : cause)
     }
   }
+  if (unread) found.warnings.push(`${unread === 1 ? 'One picture' : `${unread} pictures`} could not be read, so the boxes on it were not checked. Look at each on its picture yourself.`)
   if (skipped) found.warnings.push(`${skipped === 1 ? 'One box was' : `${skipped} boxes were`} not checked here, as the picture is over 5.5 megapixels or 3 MB, or the call marks more than ${BOXES_READ}. Look at each on its picture yourself.`)
   return found
 }
@@ -90,14 +92,19 @@ export async function checkRepeats(db: D1Database, sightings: readonly (readonly
     const twice = picture.boxes.find((box, at) => repeated([box], [...before, ...picture.boxes.slice(0, at)]))
     if (twice) refused.add(`This call gives the same picture with the same box ${written(twice)} twice. One place in a source is one sighting.`)
   }
+  type Row = { id: number; entry_id: number; box: string }
   for (const key of new Set(marked.map(picture => picture.key))) {
-    const { results } = await db.prepare(`
+    const { results: own } = entry === null ? { results: [] } : await db.prepare(`
+      SELECT s.id, s.entry_id, m.box FROM sightings s
+      CROSS JOIN sighting_media m ON m.sighting_id = s.id
+      WHERE s.entry_id = ? AND s.hidden_at IS NULL AND m.image_key = ? AND m.box IS NOT NULL`).bind(entry, key).all<Row>()
+    const { results: others } = await db.prepare(`
       SELECT s.id, s.entry_id, m.box FROM sighting_media m
       CROSS JOIN sightings s ON s.id = m.sighting_id
       CROSS JOIN entries e ON e.id = s.entry_id
-      WHERE m.image_key = ? AND m.box IS NOT NULL AND s.hidden_at IS NULL AND e.hidden_at IS NULL AND e.merged_into IS NULL
-      LIMIT ?`).bind(key, SHARED_MAX).all<{ id: number; entry_id: number; box: string }>()
-    for (const row of results) {
+      WHERE m.image_key = ? AND m.box IS NOT NULL AND s.entry_id <> ? AND s.hidden_at IS NULL AND e.hidden_at IS NULL AND e.merged_into IS NULL
+      LIMIT ?`).bind(key, entry ?? 0, SHARED_MAX).all<Row>()
+    for (const row of [...own, ...others]) {
       if (row.id === edited?.id) continue
       const held = boxesOf(row.box), where = `${recordCode(row.entry_id)}, sighting ${row.id}`
       for (const { boxes } of marked.filter(picture => picture.key === key)) {

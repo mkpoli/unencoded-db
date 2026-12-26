@@ -1,7 +1,8 @@
 // Reads the sightings an import has added to a local copy of the database against their pictures, quotations and
 // source, as the tools at /mcp read what an agent sends. Run the import's SQL on a copy first, then:
 //   bun scripts/check-entries.ts --copy copy.sqlite --after 10256 [--media folder]
-// Pictures come from the folder, named by their key, or from the site. Exits with 1 when an entry would be refused.
+// Pictures come from the folder, named by their key, or from the site. Exits with 1 when an entry would be refused or a sighting
+// was not checked.
 import { Database } from 'bun:sqlite'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -24,14 +25,16 @@ async function bytesOf(key: string) {
 }
 
 const added = raw.query('SELECT id, entry_id FROM sightings WHERE id > ? AND hidden_at IS NULL ORDER BY entry_id, id').all(after) as { id: number; entry_id: number }[]
-let read = 0, refused = 0, warned = 0
+let read = 0, unchecked = 0, refused = 0, warned = 0
 for (const id of new Set(added.map(row => row.entry_id))) {
   const found = await getEntry(db, id)
   if (!found || found.entry.hidden_at || found.entry.merged_into) continue
   const fresh = found.sightings.filter(sighting => sighting.id > after && !sighting.hidden_at)
-  const tell = (kind: 'REFUSED' | 'warning', message: string, sighting?: number) => console.log(`${kind}\t${recordCode(id)}${sighting ? `\tsighting ${sighting}` : ''}\t${message}`)
+  const tell = (kind: 'REFUSED' | 'UNCHECKED' | 'warning', message: string, sighting?: number) => console.log(`${kind}\t${recordCode(id)}${sighting ? `\tsighting ${sighting}` : ''}\t${message}`)
   const said = { refused: 0, warned: 0 }, ids = new Set(fresh.map(sighting => sighting.id))
   read += fresh.length
+  const beyond = added.filter(row => row.entry_id === id).length - fresh.length
+  if (beyond) { unchecked += beyond; tell('UNCHECKED', `${beyond} of its new sightings are beyond the first the record is read with.`) }
   for (const sighting of fresh) {
     const pictures = sighting.media.map((picture): MarkedPicture => ({ key: picture.image_key, type: picture.image_type, width: picture.image_w, height: picture.image_h, box: picture.box, bytes: () => bytesOf(picture.image_key) }))
     for (const found of [await checkRepeats(db, [pictures], id, { id: sighting.id, kept: [] }), await checkInk(pictures)]) {
@@ -44,5 +47,5 @@ for (const id of new Set(added.map(row => row.entry_id))) {
   refused += Number(said.refused > 0)
   warned += Number(!said.refused && said.warned > 0)
 }
-console.log(`${read} sightings read. Records with an entry to refuse: ${refused}. Records with warnings only: ${warned}.`)
-process.exit(refused ? 1 : 0)
+console.log(`${read} sightings read. Records with an entry to refuse: ${refused}. Records with warnings only: ${warned}.${unchecked ? ` Sightings not checked: ${unchecked}.` : ''}`)
+process.exit(refused || unchecked ? 1 : 0)

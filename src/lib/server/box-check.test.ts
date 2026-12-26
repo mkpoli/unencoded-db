@@ -67,6 +67,14 @@ test('a sliver of a neighbour leaves a box blank, and a thin enclosure does not'
   expect(box([[20, 50, 60, 1]])).toBe(false)
 })
 
+test('a box close around one solid stroke is not blank paper', async () => {
+  const data = new Uint8Array(W * H).fill(235)
+  for (let v = 100; v < 104; v++) data.fill(30, v * W + 80, v * W + 120)
+  const kinds = async (box: Box) => (await judge(encode({ width: W, height: H, data, channels: 1 }), box)).map(fault => fault.kind)
+  expect(await kinds([80, 100, 40, 4])).not.toContain('blank')
+  expect(await kinds([80, 60, 40, 30])).toContain('blank')
+})
+
 test('a box much larger than the character, or over several, is told', async () => {
   expect((await judge(page({ only: [2, 2] }), [100, 100, 120, 120])).map(fault => fault.kind)).toEqual(['loose'])
   expect((await judge(page(), [137, 137, 166, 166])).map(fault => fault.kind)).toEqual(['several'])

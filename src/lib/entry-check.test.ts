@@ -8,6 +8,7 @@ test('descriptions are read out of running words', () => {
   expect(descriptionsIn('「⿰口杉」：⿱⿰木木火，又⿳士冖亐也')).toEqual(['⿰口杉', '⿱⿰木木火', '⿳士冖亐'])
   expect(descriptionsIn('⿰&CDP-8BB1;木、⿰{12}木')).toEqual(['⿰&CDP-8BB1;木', '⿰{12}木'].filter(isDescription))
   expect(descriptionsIn('⿰口，⿱')).toEqual([])
+  expect(descriptionsIn('⿰'.repeat(5000))).toEqual([])
   expect(descriptionsIn('no description')).toEqual([])
 })
 

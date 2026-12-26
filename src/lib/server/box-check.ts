@@ -116,7 +116,9 @@ export function boxFaults(gray: Gray, region: Box, box: Box): BoxFault[] {
 
   const wide = Math.min(w, width - x), tall = Math.min(h, height - y), values = new Uint8Array(wide * tall)
   for (let v = 0; v < tall; v++) values.set(data.subarray((y + v) * width + x, (y + v) * width + x + wide), v * wide)
-  if (contrast >= 50 && bare({ data: values, width: wide, height: tall })) return [{ kind: 'blank' }]
+  // A box drawn close around one solid stroke is as even as paper, and is ink.
+  const paper = share < 0.5 && !ink[(y + (tall >> 1)) * width + x + (wide >> 1)]
+  if (contrast >= 50 && paper && bare({ data: values, width: wide, height: tall })) return [{ kind: 'blank' }]
   const columns = Array.from({ length: w }, (_, u) => x + u < width && inside(x + u, y, 1, h) > 0)
   const rows = Array.from({ length: h }, (_, v) => y + v < height && inside(x, y + v, w, 1) > 0)
   const extent = (profile: readonly boolean[]) => profile.lastIndexOf(true) - profile.indexOf(true) + 1

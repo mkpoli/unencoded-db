@@ -133,7 +133,7 @@ test('a record is added with its claims, sightings and fetched pictures', async 
       { place: 'A dictionary', title: 'Book', author: 'Someone', report_date: '1936', page: '12', types: ['definition', 'reading'], contexts: ['running_text', 'heading'], vias: [{ url: 'https://example.test/post/1', author: '@poster', publisher: 'X', report_date: '2026-11-14', container: null, source_kind: null, publication_kind: null, volume: null, number: null, quote: '書影 p. 3' }] },
     ],
   })
-  expect(added).toEqual({ failed: false, value: { id: 1, code: 'R+0001', url: `${ORIGIN}/R+0001` } })
+  expect(added).toEqual({ failed: false, value: { id: 1, code: 'R+0001', url: `${ORIGIN}/R+0001`, warnings: [expect.stringContaining('could not be read')] } })
   expect(asked).toEqual(['https://img.example/sign.png'])
   // Some image hosts refuse a request without one.
   expect(agents.at(-1)).toBe(`GlyphAtlasRare/1.0 (+${ORIGIN}/mcp)`)

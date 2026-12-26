@@ -1,5 +1,6 @@
 import { idsLevels, isDescription } from 'ids-input'
 import type { Claim } from '$lib/claims'
+import { IDS_LENGTH_MAX } from '$lib/ids'
 
 // What the words of a record say against each other, read without its pictures. These are signs of a slip in
 // copying, and a right record can show each of them, so they are told and never refused.
@@ -13,7 +14,7 @@ export function descriptionsIn(passage: string): string[] {
   for (let start = 0; start < characters.length; start++) {
     if (!ARITY(characters[start])) continue
     let wanted = 1, end = start
-    while (wanted && end < characters.length && !/^[\s\p{P}]$/u.test(characters[end])) wanted += ARITY(characters[end++]) - 1
+    while (wanted && end < characters.length && end - start < IDS_LENGTH_MAX && !/^[\s\p{P}]$/u.test(characters[end])) wanted += ARITY(characters[end++]) - 1
     const sequence = characters.slice(start, end).join('')
     if (wanted || !isDescription(sequence)) continue
     found.push(sequence)
