@@ -60,8 +60,17 @@ export async function checkInk(pictures: readonly MarkedPicture[], show = false)
     if (!boxes.length) continue
     const place = ++order
     if (picture.width * picture.height > READ_PIXELS) { skipped += boxes.length; continue }
-    const judged = boxes.slice(0, left)
-    skipped += boxes.length - judged.length
+    let outside = 0
+    // An import may hold parts of a pixel or a place outside the picture, which a write from the site does not.
+    const judged = boxes.slice(0, left).flatMap((box): Box[] => {
+      const [x, y, w, h] = box, x0 = Math.max(0, Math.round(x)), y0 = Math.max(0, Math.round(y))
+      const width = Math.min(picture.width, Math.round(x + w)) - x0, height = Math.min(picture.height, Math.round(y + h)) - y0
+      if (width > 0 && height > 0) return [[x0, y0, width, height]]
+      outside++
+      found.warnings.push(`The box ${written(box)} lies outside the picture. Look at the picture and set the box on the character.`)
+      return []
+    })
+    skipped += boxes.length - judged.length - outside
     if (!judged.length) continue
     try {
       const bytes = await picture.bytes()

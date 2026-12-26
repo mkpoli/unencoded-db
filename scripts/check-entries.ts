@@ -27,12 +27,15 @@ async function bytesOf(key: string) {
 const added = raw.query('SELECT id, entry_id FROM sightings WHERE id > ? AND hidden_at IS NULL ORDER BY entry_id, id').all(after) as { id: number; entry_id: number }[]
 const counts = new Map<number, number>()
 for (const { entry_id } of added) counts.set(entry_id, (counts.get(entry_id) ?? 0) + 1)
+// Readings are compared only with sources that count a record, and SQL does not count them.
+const uncounted = raw.query('SELECT COUNT(DISTINCT x.id) AS n FROM sightings s JOIN sources x ON x.id = s.source_id WHERE s.id > ? AND s.hidden_at IS NULL AND x.records = 0').get(after) as { n: number }
+if (uncounted.n) console.log(`warning\tsources.records is 0 for ${uncounted.n} cited sources, whose readings are not compared. Count them on the copy first.`)
 let read = 0, unchecked = 0, refused = 0, warned = 0
 for (const [id, count] of counts) {
   const found = await getEntry(db, id)
-  if (!found || found.entry.hidden_at || found.entry.merged_into) continue
-  const fresh = found.sightings.filter(sighting => sighting.id > after && !sighting.hidden_at)
   const tell = (kind: 'REFUSED' | 'UNCHECKED' | 'warning', message: string, sighting?: number) => console.log(`${kind}\t${recordCode(id)}${sighting ? `\tsighting ${sighting}` : ''}\t${message}`)
+  if (!found || found.entry.hidden_at || found.entry.merged_into) { unchecked += count; tell('UNCHECKED', `The record is hidden, merged or missing, and ${count} of its sightings are new.`); continue }
+  const fresh = found.sightings.filter(sighting => sighting.id > after && !sighting.hidden_at)
   const said = { refused: 0, warned: 0 }, ids = new Set(fresh.map(sighting => sighting.id))
   read += fresh.length
   const beyond = count - fresh.length
