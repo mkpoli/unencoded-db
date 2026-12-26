@@ -138,7 +138,7 @@ export async function checkRepeats(db: D1Database, sightings: readonly (readonly
       for (const { boxes } of marked.filter(picture => picture.key === key)) {
         const twice = row.entry_id === entry && repeated(boxes, held)
         if (twice) {
-          refused.add(`${where}, already shows this picture with the same box ${written(twice)}. Edit that sighting instead of adding it again.`)
+          refused.add(`${where}, already shows this picture with the same box ${written(twice)}. One place in a source is one sighting, so edit that one instead.`)
           continue
         }
         const near = boxes.find(box => held.some(other => overlap(box, other) >= SAME_PLACE))

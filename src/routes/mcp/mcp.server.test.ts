@@ -1507,3 +1507,19 @@ test('a marked place that cannot be shown is told, on a stored entry and on a re
     expect((await call('add_sighting', { record: 1, ...marked([206, 150, 40, 40]) })).value).toMatch(/blank paper.*could not be shown.*Nothing was saved/)
   } finally { draw.mockRestore(); log.mockRestore() }
 })
+
+test('evidence is not moved to a record that shows the same picture and box already', async () => {
+  const { call, raw } = fixture()
+  inked()
+  const box = [77, 77, 46, 46], next = [17, 77, 46, 46]
+  await call('add_record', { ids: ['⿰山東'], sightings: [marked(box), marked(next)] })
+  await call('add_record', { ids: ['⿰山西'], sightings: [marked(box)] })
+  const move = { record: 1, sighting: 1, rev: 1, to: 2, agent: { harness: 'Test' } }
+  const same = await call('move_sighting', move)
+  expect(same).toMatchObject({ failed: true, value: expect.stringMatching(/R\+0002, sighting 3, already shows .*Nothing was moved.*remove_sighting/) })
+  expect(raw.query('SELECT entry_id FROM sightings WHERE id = 1').get()).toEqual({ entry_id: 1 })
+  // A box one sighting holds twice, from before the check, does not hold back its move.
+  raw.run(`UPDATE sighting_media SET box = '[[17,77,46,46],[17,77,46,46]]' WHERE sighting_id = 2`)
+  expect(await call('move_sighting', { ...move, sighting: 2 })).toMatchObject({ failed: false, value: { moved: true } })
+  expect(raw.query('SELECT entry_id FROM sightings WHERE id = 2').get()).toEqual({ entry_id: 2 })
+})
