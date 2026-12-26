@@ -7,6 +7,7 @@ import { agentToken, loopback, personOf, sessionName } from '$lib/server/people'
 import { bearerOf, tokenPerson } from '$lib/server/agents'
 import { limitWriteBody, MAX_AGENT_BODY, MAX_PICTURES_BODY } from '$lib/server/body-limit'
 import { guardWrite, moderationAction, writeLimitFor } from '$lib/server/guard'
+import { busyReply, isBusy, retryBusy } from '$lib/server/busy'
 import { limited } from '$lib/server/request-limit'
 import { isCacheablePageResponse, matchCachedPage, pageCacheKey, storeCachedPage } from '$lib/server/page-cache'
 import { TILE_SIZE_COOKIE, tileSizeOf } from '$lib/tile-size'
@@ -78,7 +79,12 @@ export const handle: Handle = async ({ event, resolve }) => {
   const agent = event.route.id === '/mcp'
   // A request that claims a token is that token's person or no one, never its connection's.
   const claims = agent && event.request.headers.has('authorization')
-  event.locals.person = !db || pathname.startsWith('/media/') || pathname.startsWith('/api/composer/') || pathname === '/api/glyph' || pathname === '/api/font-export/bundle' ? null : claims ? await tokenPerson(db, bearerOf(event.request)) : await personOf(db, agent ? agentToken(event.request) : event.cookies.get(sessionName(event)))
+  const readPerson = async () => !db || pathname.startsWith('/media/') || pathname.startsWith('/api/composer/') || pathname === '/api/glyph' || pathname === '/api/font-export/bundle' ? null : claims ? await tokenPerson(db, bearerOf(event.request)) : await personOf(db, agent ? agentToken(event.request) : event.cookies.get(sessionName(event)))
+  try { event.locals.person = agent ? await retryBusy(readPerson) : await readPerson() } catch (cause) {
+    if (!agent || !isBusy(cause)) throw cause
+    console.warn('mcp busy: person')
+    return busyReply(null)
+  }
   if (!['GET', 'HEAD', 'OPTIONS'].includes(event.request.method) && !(event.route.id === '/auth/sign-out' && event.request.method === 'POST')) {
     // An agent's request says in its body whether it writes.
     if (!agent) {
