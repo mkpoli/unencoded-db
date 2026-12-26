@@ -1,8 +1,8 @@
 // Reads the sightings an import has added to a local copy of the database against their pictures, quotations and
 // source, as the tools at /mcp read what an agent sends. Run the import's SQL on a copy first, then:
 //   bun scripts/check-entries.ts --copy copy.sqlite --after 10256 [--media folder]
-// Pictures come from the folder, named by their key, or from the site. Exits with 1 when an entry would be refused or a sighting
-// was not checked.
+// Pictures come from the folder, named by their key, or from the site. Exits with 1 when an entry would be refused or a
+// sighting was passed over; a picture that cannot be read is a warning.
 import { Database } from 'bun:sqlite'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'

@@ -54,7 +54,7 @@ class Shown {
 }
 const viewsOf = (views: readonly View[], words: string): Content[] => views.length ? [
   { type: 'text', text: words },
-  ...views.flatMap(({ box, png }): Content[] => [{ type: 'text', text: `Box [${box.join(', ')}]:` }, { type: 'image', data: Buffer.from(png).toString('base64'), mimeType: 'image/png' }]),
+  ...views.flatMap(({ picture, box, png }): Content[] => [{ type: 'text', text: `Marked picture ${picture}, box [${box.join(', ')}]:` }, { type: 'image', data: Buffer.from(png).toString('base64'), mimeType: 'image/png' }]),
 ] : []
 function compareWith(claims: readonly Claim[]) {
   const ids = claims.filter(claim => claim.kind === 'ids').map(claim => claim.value).join(', ')

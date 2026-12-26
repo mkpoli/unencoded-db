@@ -1,8 +1,8 @@
 import { expect, test } from 'bun:test'
-import { encode } from 'fast-png'
+import { decode, encode } from 'fast-png'
 import type { Box } from '$lib/picture'
 import { bare, around, boxFaults, READ_SIDE } from './box-check'
-import { grayRegion } from './pixels'
+import { boxView, grayRegion } from './pixels'
 
 const W = 400, H = 400
 /** A page of 田-shaped characters, 40 pixels a side, on a grid 60 pixels apart: strokes 4 pixels wide. */
@@ -73,6 +73,23 @@ test('a box close around one solid stroke is not blank paper', async () => {
   const kinds = async (box: Box) => (await judge(encode({ width: W, height: H, data, channels: 1 }), box)).map(fault => fault.kind)
   expect(await kinds([80, 100, 40, 4])).not.toContain('blank')
   expect(await kinds([80, 60, 40, 30])).toContain('blank')
+})
+
+test('a stroke that ends inside the edge of a box is not blank paper, and a line that goes on is', async () => {
+  const kinds = async (stroke: [number, number, number, number]) => {
+    const data = new Uint8Array(W * H).fill(235)
+    for (const [x, y, w, h] of [[20, 20, 100, 100], stroke]) for (let v = y; v < y + h; v++) data.fill(20, v * W + x, v * W + x + w)
+    return (await judge(encode({ width: W, height: H, data, channels: 1 }), [150, 150, 100, 100])).map(fault => fault.kind)
+  }
+  expect(await kinds([160, 151, 80, 3])).toEqual(['faint'])
+  expect(await kinds([130, 151, 200, 3])).toEqual(['blank'])
+})
+
+test('a view holds the whole red outline at a picture\'s edge', async () => {
+  const red = (view: ReturnType<typeof decode>, x: number, y: number) => { const at = (y * view.width + x) * view.channels; return view.data[at] > 180 && view.data[at + 1] < 60 }
+  const view = decode(await boxView(page(), 'image/png', { width: W, height: H }, [0, 0, W, H], [0, 0, W, H], 320))
+  const middle = 160, near = Array.from({ length: 8 }, (_, at) => at)
+  for (const side of [near.some(at => red(view, at, middle)), near.some(at => red(view, 319 - at, middle)), near.some(at => red(view, middle, at)), near.some(at => red(view, middle, 319 - at))]) expect(side).toBe(true)
 })
 
 test('a box much larger than the character, or over several, is told', async () => {

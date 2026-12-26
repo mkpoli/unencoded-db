@@ -89,19 +89,27 @@ export async function grayRegion(bytes: Uint8Array, type: ImageType, size: { wid
 /** A PNG of the part of a picture inside `region`, its longer side `side` pixels, with `box` outlined in red. The line
  * runs outside the box, clear of the strokes in it. */
 export async function boxView(bytes: Uint8Array, type: ImageType, size: { width: number; height: number }, region: Box, box: Box, side: number): Promise<Uint8Array> {
-  const [left, top, w, h] = region
+  // Room for the red line beside a box that touches the picture's edge.
+  const room = Math.ceil(3 * Math.max(region[2], region[3]) / side)
+  const left = region[0] - room, top = region[1] - room, w = region[2] + room * 2, h = region[3] + room * 2
   const scale = side / Math.max(w, h), width = Math.max(1, Math.round(w * scale)), height = Math.max(1, Math.round(h * scale))
   let source = { bytes, type: type as string, x: 0, y: 0, width: size.width, height: size.height }
   if (type === 'image/webp') {
-    // The renderer reads no WebP, so the region is cut out of the decoded pixels, thinned when far larger than the view.
+    // The renderer reads no WebP, so the region is cut out of the decoded pixels, averaged down when far larger than the view.
     const image = await webpPixels(bytes.byteLength === bytes.buffer.byteLength ? bytes.buffer as ArrayBuffer : bytes.slice().buffer)
     const step = Math.max(1, Math.floor(Math.max(w, h) / (side * 2)))
-    const across = Math.ceil(w / step), down = Math.ceil(h / step), data = new Uint8Array(across * down * 4)
+    const [from, above] = region, across = Math.ceil(region[2] / step), down = Math.ceil(region[3] / step), data = new Uint8Array(across * down * 3)
     for (let y = 0; y < down; y++) for (let x = 0; x < across; x++) {
-      const from = (Math.min(image.height - 1, top + y * step) * image.width + Math.min(image.width - 1, left + x * step)) * 4
-      data.set(image.data.subarray(from, from + 4), (y * across + x) * 4)
+      const sum = [0, 0, 0]
+      let count = 0
+      for (let v = above + y * step; v < Math.min(image.height, above + (y + 1) * step); v++) for (let u = from + x * step; u < Math.min(image.width, from + (x + 1) * step); u++) {
+        const at = (v * image.width + u) * 4, alpha = image.data[at + 3]
+        for (let channel = 0; channel < 3; channel++) sum[channel] += (image.data[at + channel] * alpha + 255 * (255 - alpha)) / 255
+        count++
+      }
+      for (let channel = 0; channel < 3; channel++) data[(y * across + x) * 3 + channel] = count ? sum[channel] / count : 255
     }
-    source = { bytes: encodePng({ width: across, height: down, data }), type: 'image/png', x: left, y: top, width: across * step, height: down * step }
+    source = { bytes: encodePng({ width: across, height: down, data, channels: 3 }), type: 'image/png', x: from, y: above, width: across * step, height: down * step }
   }
   await renderer()
   const line = 2 / scale, [x, y, wide, tall] = box
@@ -110,6 +118,11 @@ export async function boxView(bytes: Uint8Array, type: ImageType, size: { width:
   const drawing = new Resvg(svg, { font: { loadSystemFonts: false } })
   try {
     const drawn = drawing.render()
-    try { return drawn.asPng() } finally { drawn.free() }
+    try {
+      // Sixteen steps of each colour show a stroke as well, in a fraction of the bytes.
+      const pixels = drawn.pixels, data = new Uint8Array(width * height * 3)
+      for (let at = 0; at < width * height; at++) for (let channel = 0; channel < 3; channel++) data[at * 3 + channel] = Math.round(pixels[at * 4 + channel] / 17) * 17
+      return encodePng({ width, height, data, channels: 3 })
+    } finally { drawn.free() }
   } finally { drawing.free() }
 }

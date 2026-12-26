@@ -118,7 +118,15 @@ export function boxFaults(gray: Gray, region: Box, box: Box): BoxFault[] {
   for (let v = 0; v < tall; v++) values.set(data.subarray((y + v) * width + x, (y + v) * width + x + wide), v * wide)
   // A box drawn close around one solid stroke is as even as paper, and is ink.
   const paper = share < 0.5 && !ink[(y + (tall >> 1)) * width + x + (wide >> 1)]
-  if (contrast >= 50 && paper && bare({ data: values, width: wide, height: tall })) return [{ kind: 'blank' }]
+  if (contrast >= 50 && paper && bare({ data: values, width: wide, height: tall })) {
+    // A line or a neighbour goes on outside the box. A stroke that ends inside it may be the character.
+    const middle = Uint8Array.from(values).sort()[values.length >> 1]
+    const drawn = (u: number, v: number) => u >= 0 && v >= 0 && u < width && v < height && Math.abs(data[v * width + u] - middle) >= STROKE
+    let goesOn = !values.some(value => Math.abs(value - middle) >= STROKE)
+    for (let v = y; v < y + tall; v++) goesOn ||= (drawn(x, v) && drawn(x - 1, v)) || (drawn(x + wide - 1, v) && drawn(x + wide, v))
+    for (let u = x; u < x + wide; u++) goesOn ||= (drawn(u, y) && drawn(u, y - 1)) || (drawn(u, y + tall - 1) && drawn(u, y + tall))
+    return [{ kind: goesOn ? 'blank' : 'faint' }]
+  }
   const columns = Array.from({ length: w }, (_, u) => x + u < width && inside(x + u, y, 1, h) > 0)
   const rows = Array.from({ length: h }, (_, v) => y + v < height && inside(x, y + v, w, 1) > 0)
   const extent = (profile: readonly boolean[]) => profile.lastIndexOf(true) - profile.indexOf(true) + 1

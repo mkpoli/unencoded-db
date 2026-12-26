@@ -12,7 +12,7 @@ import { boxView, grayRegion } from '$lib/server/pixels'
 export type Findings = { refused: string[]; warnings: string[] }
 
 /** A marked place cut from its picture with some of its surroundings, the box drawn in red, as a PNG. */
-export type View = { box: Box; png: Uint8Array }
+export type View = { picture: number; box: Box; png: Uint8Array }
 
 /** A picture an entry marks, with a way to its bytes. `key` names the content. */
 export type MarkedPicture = { key: string; type: string; width: number; height: number; box: string | null; bytes: () => Promise<Uint8Array | null> }
@@ -47,7 +47,7 @@ const FAULTS: Record<BoxFault['kind'], (box: Box, fault: BoxFault) => string> = 
 export async function checkInk(pictures: readonly MarkedPicture[], show = false): Promise<Findings & { views: View[] }> {
   const found: Findings & { views: View[] } = { refused: [], warnings: [], views: [] }
   let left = BOXES_READ, skipped = 0, unread = 0
-  for (const picture of pictures) {
+  for (const [index, picture] of pictures.entries()) {
     const boxes = boxesOf(picture.box)
     if (!boxes.length) continue
     if (picture.width * picture.height > READ_PIXELS) { skipped += boxes.length; continue }
@@ -68,14 +68,14 @@ export async function checkInk(pictures: readonly MarkedPicture[], show = false)
           ;(blank ? found.refused : found.warnings).push(FAULTS[kind](box, fault))
         }
         // The judgement stands without its view.
-        if (show) await boxView(bytes, picture.type as ImageType, picture, region, box, VIEW_SIDE).then(png => found.views.push({ box, png })).catch(cause => console.warn('entry-check: a marked place was not drawn:', cause))
+        if (show) await boxView(bytes, picture.type as ImageType, picture, region, box, VIEW_SIDE).then(png => found.views.push({ picture: index + 1, box, png })).catch(cause => console.warn('entry-check: a marked place was not drawn:', cause))
       }
     } catch (cause) {
       unread++
       console.warn('entry-check: a picture was not read:', cause instanceof Error ? cause.message : cause)
     }
   }
-  if (unread) found.warnings.push(`${unread === 1 ? 'One picture' : `${unread} pictures`} could not be read, so the boxes on it were not checked. Cut each marked place out of the picture yourself and compare it with the description.`)
+  if (unread) found.warnings.push(`${unread === 1 ? 'One picture' : `${unread} pictures`} could not be read, so not every box was checked. Cut each marked place out of the picture yourself and compare it with the description.`)
   if (skipped) found.warnings.push(`${skipped === 1 ? 'One box was' : `${skipped} boxes were`} not checked here, as the picture is over 5.5 megapixels or 3 MB, or the call marks more than ${BOXES_READ}. Cut each marked place out of the picture yourself and compare it with the description.`)
   return found
 }
