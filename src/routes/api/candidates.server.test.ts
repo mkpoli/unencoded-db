@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { openTestDb } from '$lib/server/testdb'
-import { descriptionsStatement, loadStatement, spellings, spellingStatement, SPELLINGS_MAX } from '$lib/server/candidates'
+import { descriptionsStatement, loadStatement, namingStatement, spellings, spellingStatement, SPELLINGS_MAX } from '$lib/server/candidates'
 import { abstractStructureRows, partRowsOf } from '$lib/structure'
 import { partsOf, sameIds } from '$lib/server/entries'
 import { GET as candidates } from './candidates/+server'
@@ -130,13 +130,18 @@ async function tracedSame(db: D1Database, raw: ReturnType<typeof openTestDb>['ra
 }
 
 test('a record that names a character the parts make comes back as naming it, whatever its own parts', async () => {
-  const { event, raw } = fixture()
-  raw.exec("INSERT INTO entry_tags(tag, entry_id) VALUES ('w:休', 3), ('w:休', 4)")
+  const { db, event, raw } = fixture()
+  // Record 2 names a character of Extension H, which record 5 names in a comment alone.
+  raw.exec("INSERT INTO entry_fts(rowid, description, comments) VALUES (2, '𱏂', ''), (3, '通 休', ''), (4, '休', ''), (5, '', '𱏂')")
   const found = await ask(event, `${q('⿰亻木')}&made=${encodeURIComponent('休')}`) as { id: number; named?: boolean }[]
   expect(found.map(record => record.id)).toEqual([1, 5, 2, 3])
   expect(found.map(record => record.named ?? false)).toEqual([false, false, false, true])
-  const statement = raw.query("EXPLAIN QUERY PLAN SELECT entry_id FROM entry_tags WHERE tag = ? ORDER BY entry_id DESC LIMIT ?").all('w:休', 8) as { detail: string }[]
-  expect(statement.map(row => row.detail).join('\n')).toMatch(/^SEARCH entry_tags USING PRIMARY KEY \(tag=\?\)$/)
+  const rare = await ask(event, `${q('⿰女子')}&made=${encodeURIComponent('𱏂')}`) as { id: number; named?: boolean }[]
+  expect(rare.filter(record => record.named).map(record => record.id)).toEqual([2])
+  const { sql, values } = namingStatement(db, '"𱏂"') as unknown as { sql: string; values: unknown[] }
+  expect(raw.query(sql).all(...values as never[])).toEqual([{ entry_id: 2 }])
+  const details = (raw.query(`EXPLAIN QUERY PLAN ${sql}`).all(...values as never[]) as { detail: string }[]).map(row => row.detail)
+  expect(details.join('\n')).toMatch(/^SCAN entry_fts VIRTUAL TABLE INDEX \S+$/)
 })
 
 test('abstract-structure spellings surface positional, IVS, and BMP-tail duplicates via p:s: rows', async () => {

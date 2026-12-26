@@ -443,7 +443,6 @@ export function readBoxes(raw: unknown, width: number, height: number) {
 // ---------- The tags a record holds ----------
 
 const WORD = /[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Hangul}\p{N}]+|[^\s\p{P}\p{S}\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Hangul}\p{N}]|[⿰-⿿]|[\u31C0-\u31E5]/gu
-const WORDS_MAX = 400
 export const SEARCH_TERMS_MAX = 5
 export const SEARCH_LENGTH_MAX = 200
 
@@ -464,7 +463,6 @@ export function parseMarks(raw: string | null | undefined): string[] {
   } catch { return [] }
 }
 
-type TagInput = Pick<Entry, 'status' | 'description'>
 // A record's tag rows (`t:`) are written by `tagRows` from the tags and implications as its batch finds
 // them, and are left out here.
 export function facetTags(entry: Pick<Entry, 'status' | 'ids' | 'cover_key' | 'radical' | 'first_year'>, hasSource: boolean, claims: readonly Claim[] = [], provenance: { hasUnseenCite?: boolean; allDerived?: boolean } = {}) {
@@ -495,23 +493,6 @@ export function facetTags(entry: Pick<Entry, 'status' | 'ids' | 'cover_key' | 'r
   // Component sub-scripts are indexed under `cs:<script>` apart from the record's own `t:<script>` tag.
   const partScripts = partScriptsOf(entry.ids, compositionOf(claims)).map(script => `cs:${script}`)
   return ['all', ...filters, ...own, ...marks, ...filed, ...decade, ...blocks, ...partScripts]
-}
-
-const WORD_KINDS = ['ids', 'reading', 'meaning', 'encoding', 'document', 'relation', 'ivd', 'tag', 'creator']
-function wordTags(entry: TagInput, claims: readonly Claim[], sightings: SightingFields[]) {
-  const words = new Set<string>()
-  const add = (value: unknown) => { if (typeof value === 'string') for (const term of terms(value)) words.add(term) }
-  add(entry.description)
-  for (const claim of claims) if (WORD_KINDS.includes(claim.kind)) { add(claim.value); add(claim.data?.difference); add(claim.data?.evidence) }
-  // Compact document numbers without a space (e.g. IRGN2850) find the normalized form (IRG N2850).
-  for (const claim of claims) if (claim.kind === 'document') add(claim.value.replace(/\s+/g, ''))
-  // A Unicode code is found by the character it names, which is what another site links with.
-  for (const claim of claims) if (claim.kind === 'encoding' && claim.data?.charset === 'unicode') add(encodedCharacter(claim.value))
-  for (const sighting of sightings) for (const field of ['place', 'title', 'author', 'publisher', 'container', 'note'] as const) add(sighting[field])
-  for (const sighting of sightings) for (const quote of quotations(sighting.quotes)) { add(quote.text); add(quote.locator) }
-  for (const sighting of sightings) for (const via of sighting.vias) for (const field of ['title', 'quote', 'author', 'publisher', 'container'] as const) add(via[field])
-  for (const sighting of sightings) for (const cite of sighting.cites ?? []) for (const field of ['title', 'quote', 'note', 'author', 'publisher', 'container'] as const) add(cite[field])
-  return [...words].slice(0, WORDS_MAX).map(word => `w:${word}`)
 }
 
 export type FtsDocument = {
@@ -664,7 +645,7 @@ function summarize(sightings: SightingState[], dates: DateBook) {
 }
 
 const tagsOf = (entry: Entry, claims: readonly Claim[], summary: ReturnType<typeof summarize>) =>
-  [...facetTags({ ...entry, status: statusOf(claims), ids: primaryIdsOf(claims), cover_key: summary.cover_key, first_year: summary.first_year }, summary.hasSource, claims, { hasUnseenCite: summary.hasUnseenCite, allDerived: summary.allDerived }), ...wordTags(entry, claims, summary.visible), ...partTags(claims)]
+  [...facetTags({ ...entry, status: statusOf(claims), ids: primaryIdsOf(claims), cover_key: summary.cover_key, first_year: summary.first_year }, summary.hasSource, claims, { hasUnseenCite: summary.hasUnseenCite, allDerived: summary.allDerived }), ...partTags(claims)]
 const TAG_ROWS = "tag >= 't:' AND tag < 't;'"
 /**
  * A record's tag rows, written again from its claims, from whether it is live and from the tag
@@ -688,7 +669,8 @@ function tagRows(db: D1Database, owner: number | string) {
     db.prepare(`WITH RECURSIVE ${filedUnder('= ?1')} ${FILE_ROWS} WHERE e.merged_into IS NULL AND e.hidden_at IS NULL AND NOT EXISTS (SELECT 1 FROM entry_tags cur WHERE cur.entry_id = up.entry_id AND cur.tag = 't:' || up.name)`).bind(owner),
   ]
 }
-// Word and part rows are looked up by key and are no list of their own: they keep no count, year or tag count.
+// Part rows are looked up by key and are no list of their own: they keep no count, year or tag count. Word rows (`w:`),
+// which `entry_fts` replaces, are no longer written, and go when their record is next saved.
 const facet = (tag: string) => !/^[wp]:/.test(tag)
 /** The forms of a record, brought to `forms`; triggers keep the count of each. `owner` is as for `owned`. */
 function formRows(db: D1Database, owner: number | string, forms: readonly string[]) {
@@ -764,7 +746,7 @@ async function reindex(db: D1Database, id: number, entry: Entry, claims: readonl
     db.prepare(`UPDATE entries SET ${SUMMARY_SET} WHERE id = ?`).bind(...summaryValues(claims, summary), id),
     ...(gone.length ? [db.prepare('DELETE FROM entry_tags WHERE entry_id = ? AND tag IN (SELECT value FROM json_each(?))').bind(id, JSON.stringify(gone))] : []),
     ...(added.length ? [db.prepare("INSERT OR IGNORE INTO entry_tags(tag, entry_id, sightings, year) SELECT value, ?, CASE WHEN value GLOB '[wp]:*' THEN 0 ELSE ? END, CASE WHEN value GLOB '[wp]:*' THEN NULL ELSE ? END FROM json_each(?)").bind(id, sightingsCount, firstYear, JSON.stringify(added))] : []),
-    // Word rows are only looked up by key, never read in order, so they keep no count.
+    // Part rows are only looked up by key, never read in order, so they keep no count.
     db.prepare("UPDATE entry_tags SET sightings = ?1, year = ?2 WHERE entry_id = ?3 AND (sightings != ?1 OR year IS NOT ?2) AND tag NOT GLOB '[wp]:*'").bind(sightingsCount, firstYear, id),
     ...(goneFacets.length ? [db.prepare('UPDATE tag_counts SET n = n - 1 WHERE tag IN (SELECT value FROM json_each(?))').bind(JSON.stringify(goneFacets))] : []),
     ...(addedFacets.length ? [db.prepare('INSERT INTO tag_counts(tag, n) SELECT value, 1 FROM json_each(?) WHERE true ON CONFLICT(tag) DO UPDATE SET n = n + 1').bind(JSON.stringify(addedFacets))] : []),
