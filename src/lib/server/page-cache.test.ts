@@ -85,7 +85,7 @@ test('isCacheablePageResponse and store/match preserve edge/client cache headers
   await Promise.all(pending)
   expect(miss.headers.get('x-page-cache')).toBe('MISS')
   expect(miss.headers.get('vary')).toBe('Cookie')
-  expect(miss.headers.get('cache-control')).toBe('public, max-age=30, stale-while-revalidate=60')
+  expect(miss.headers.get('cache-control')).toBe('private, max-age=30, stale-while-revalidate=60')
   expect(await miss.text()).toBe('<html>ok</html>')
 
   // Edge store strips Vary: Cookie so Cloudflare Cache API can store the synthetic-keyed entry.
@@ -97,6 +97,7 @@ test('isCacheablePageResponse and store/match preserve edge/client cache headers
   expect(hit).not.toBeNull()
   expect(hit!.headers.get('x-page-cache')).toBe('HIT')
   expect(hit!.headers.get('vary')).toBe('Cookie')
+  expect(hit!.headers.get('cache-control')).toBe('private, max-age=30, stale-while-revalidate=60')
   expect(await hit!.text()).toBe('<html>ok</html>')
 })
 
@@ -119,5 +120,31 @@ test('a data request is answered with data after its page was kept', async () =>
     const data = await ask(true)
     expect(data.headers.get('content-type')).toBe('application/json')
     expect(await data.json()).toEqual({ type: 'data' })
+  } finally { globals.caches = original }
+})
+
+// The adapter keeps an answer by its address, and leaves only a `private` one alone.
+test('a kept page is private to its reader, and a signed-in reader gets their own', async () => {
+  const globals = globalThis as unknown as { caches?: unknown }
+  const original = globals.caches
+  const cache = memoryCache()
+  globals.caches = { default: cache }
+  try {
+    const url = 'https://rare.glyphatlas.org/en?q=test'
+    const ask = (cookies: Record<string, string> = {}) => handle({
+      event: { ...makeEvent(url, { cookies }), route: { id: '/[locale]' }, platform: undefined },
+      resolve: async () => new Response(Object.keys(cookies).length ? 'signed in' : 'signed out', { headers: { 'content-type': 'text/html', 'x-sveltekit-page': 'true' } }),
+    } as never)
+    for (const state of ['MISS', 'HIT']) {
+      const page = await ask()
+      expect(page.headers.get('x-page-cache')).toBe(state)
+      expect(page.headers.get('cache-control')).toStartWith('private,')
+      expect(await page.text()).toBe('signed out')
+    }
+    const own = await ask({ '__Host-ug.session': 'abc' })
+    expect(own.headers.get('x-page-cache')).toBeNull()
+    expect(await own.text()).toBe('signed in')
+    expect(cache.map.size).toBe(1)
+    expect(await (await ask()).text()).toBe('signed out')
   } finally { globals.caches = original }
 })
