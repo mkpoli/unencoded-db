@@ -47,12 +47,12 @@ export async function checkInk(pictures: readonly MarkedPicture[]): Promise<Find
     if (picture.width * picture.height > READ_PIXELS) { skipped += boxes.length; continue }
     const judged = boxes.slice(0, left)
     skipped += boxes.length - judged.length
-    left -= judged.length
     if (!judged.length) continue
     try {
       const bytes = await picture.bytes()
       if (!bytes) continue
       if (bytes.byteLength > READ_BYTES) { skipped += judged.length; continue }
+      left -= judged.length
       for (const box of judged) {
         const region = around(box, picture.width, picture.height)
         const gray = await grayRegion(bytes, picture.type as ImageType, picture, region, READ_SIDE)
@@ -84,11 +84,11 @@ export async function checkRepeats(db: D1Database, sightings: readonly (readonly
   const refused = new Set<string>(), warnings = new Set<string>()
   const read = ({ key, box }: MarkedPicture) => ({ key, boxes: boxesOf(box) })
   const marked = sightings.flat().map(read).filter(picture => picture.boxes.length), kept = (edited?.kept ?? []).map(read)
-  const within = (some: readonly Box[], all: readonly Box[]) => some.every(box => all.some(other => same(box, other)))
+  const repeated = (some: readonly Box[], all: readonly Box[]) => some.find(box => all.some(other => same(box, other)))
   for (const [index, picture] of marked.entries()) {
-    const twice = picture.boxes.some((box, at) => picture.boxes.slice(0, at).some(other => same(box, other)))
-    const before = [...kept.filter(other => other.key === picture.key && within(picture.boxes, other.boxes)), ...marked.slice(0, index).filter(other => other.key === picture.key && (within(picture.boxes, other.boxes) || within(other.boxes, picture.boxes)))]
-    if (twice || before.length) refused.add(`This call gives the same picture with the same box ${written(picture.boxes[0])} twice. One place in a source is one sighting.`)
+    const before = [...kept, ...marked.slice(0, index)].filter(other => other.key === picture.key).flatMap(other => other.boxes)
+    const twice = picture.boxes.find((box, at) => repeated([box], [...before, ...picture.boxes.slice(0, at)]))
+    if (twice) refused.add(`This call gives the same picture with the same box ${written(twice)} twice. One place in a source is one sighting.`)
   }
   for (const key of new Set(marked.map(picture => picture.key))) {
     const { results } = await db.prepare(`
@@ -101,8 +101,9 @@ export async function checkRepeats(db: D1Database, sightings: readonly (readonly
       if (row.id === edited?.id) continue
       const held = boxesOf(row.box), where = `${recordCode(row.entry_id)}, sighting ${row.id}`
       for (const { boxes } of marked.filter(picture => picture.key === key)) {
-        if (row.entry_id === entry && within(boxes, held)) {
-          refused.add(`${where}, already shows this picture with the same box ${written(boxes[0])}. Edit that sighting instead of adding it again.`)
+        const twice = row.entry_id === entry && repeated(boxes, held)
+        if (twice) {
+          refused.add(`${where}, already shows this picture with the same box ${written(twice)}. Edit that sighting instead of adding it again.`)
           continue
         }
         const near = boxes.find(box => held.some(other => overlap(box, other) >= SAME_PLACE))

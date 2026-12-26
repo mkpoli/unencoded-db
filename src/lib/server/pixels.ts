@@ -40,7 +40,7 @@ export type Gray = { width: number; height: number; scale: number; data: Uint8Ar
 const luma = (r: number, g: number, b: number) => (r * 77 + g * 150 + b * 29) >> 8
 
 /** The part of a picture inside `region`, its longer side at most `side` pixels, with clear pixels on white. */
-export async function grayRegion(bytes: Uint8Array, type: ImageType, size: { width: number; height: number }, region: Box, side: number): Promise<Gray> {
+export async function grayRegion(bytes: Uint8Array, type: ImageType, size: { width: number; height: number }, region: Box, side: number, clear = false): Promise<Gray> {
   const [left, top, w, h] = region
   const scale = Math.min(1, side / Math.max(w, h))
   const width = Math.max(1, Math.round(w * scale)), height = Math.max(1, Math.round(h * scale))
@@ -75,7 +75,11 @@ export async function grayRegion(bytes: Uint8Array, type: ImageType, size: { wid
         opaque ||= alpha > 0
         data[at] = Math.min(255, luma(pixels[at * 4], pixels[at * 4 + 1], pixels[at * 4 + 2]) + 255 - alpha)
       }
-      if (!opaque) throw new Error('The picture could not be decoded.')
+      // A clear part of a picture is paper when the picture draws anything at all.
+      if (!opaque && !clear) {
+        const whole = await grayRegion(bytes, type, size, [0, 0, size.width, size.height], 64, true)
+        if (whole.data.every(value => value === 255)) throw new Error('The picture could not be decoded.')
+      }
     } finally { drawn.free() }
   } finally { drawing.free() }
   return { width, height, scale, data }

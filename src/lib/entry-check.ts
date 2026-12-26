@@ -36,7 +36,7 @@ export function quotesAnother(claims: readonly Pick<Claim, 'kind' | 'value' | 'd
   const words = passages.join('\n')
   if (/[〓□■▢◻〇]/.test(words)) return []
   // The source may print the character as Unicode encodes it, or as the relative it is a form of.
-  const encoded = claims.filter(claim => claim.kind === 'encoding').map(claim => /^U\+([0-9A-F]{4,6})$/i.exec(claim.value)?.[1]).filter(code => code != null).map(code => String.fromCodePoint(parseInt(code, 16)))
+  const encoded = claims.filter(claim => claim.kind === 'encoding').map(claim => /^U\+([0-9A-F]{4,6})$/i.exec(claim.value)?.[1]).map(code => parseInt(code ?? '', 16)).filter(code => code <= 0x10FFFF).map(code => String.fromCodePoint(code))
   const relatives = claims.filter(claim => claim.kind === 'relation').map(claim => claim.value)
   if ([...encoded, ...relatives, ...own.filter(sequence => [...sequence].length === 1)].some(character => character && words.includes(character))) return []
   return quoted

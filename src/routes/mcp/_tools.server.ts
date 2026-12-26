@@ -795,8 +795,9 @@ async function editRecordOf(event: RequestEvent, input: Json) {
   notifyIndexNow(event, { entries: [id] })
   const visible = found.sightings.filter(sighting => !sighting.hidden_at)
   const claims = fields.claims
-  const was = new Set(found.claims.filter(claim => claim.kind === 'reading').map(claim => claim.value))
-  const warnings = await wordWarnings(DB, input.ids === undefined ? [] : checkQuotes(claims, visible), claims.filter(claim => claim.kind === 'reading' && !was.has(claim.value)), new Map(visible.map(sighting => [sighting.id, sighting.title])), id)
+  const stated = ({ value, data, sightings }: Claim) => JSON.stringify([value, data?.doculect ?? null, sightings])
+  const was = new Set(found.claims.filter(claim => claim.kind === 'reading').map(stated))
+  const warnings = await wordWarnings(DB, input.ids === undefined ? [] : checkQuotes(claims, visible), claims.filter(claim => claim.kind === 'reading' && !was.has(stated(claim))), new Map(visible.map(sighting => [sighting.id, sighting.title])), id)
   return { record: shown(event, id), rev: result.rev, ...(warnings.length ? { warnings } : {}) }
 }
 

@@ -59,6 +59,14 @@ test('a box much larger than the character, or over several, is told', async () 
   expect((await judge(page(), [137, 137, 166, 46])).map(fault => fault.kind)).toEqual(['several'])
 })
 
+test('a clear part of a picture is paper', async () => {
+  const data = new Uint8Array(W * H * 4)
+  for (let v = 20; v < 60; v++) for (let u = 20; u < 60; u++) data[(v * W + u) * 4 + 3] = 255
+  const png = encode({ width: W, height: H, data, channels: 4 }), size = { width: W, height: H }
+  expect((await grayRegion(png, 'image/png', size, [200, 200, 40, 40], READ_SIDE)).data.every(value => value === 255)).toBe(true)
+  expect((await grayRegion(png, 'image/png', size, [30, 30, 10, 10], READ_SIDE)).data.every(value => value === 0)).toBe(true)
+})
+
 test('a picture that cannot be decoded is an error, not blank paper', async () => {
   const broken = page().slice(0, 60)
   expect(grayRegion(broken, 'image/png', { width: W, height: H }, [0, 0, 50, 50], READ_SIDE)).rejects.toThrow()

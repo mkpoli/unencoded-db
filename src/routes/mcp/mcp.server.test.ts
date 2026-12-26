@@ -1357,6 +1357,9 @@ test('the same picture and box twice is refused on one record and told on anothe
   expect(await call('add_sighting', { record: 1, ...marked(box) })).toMatchObject({ failed: true, value: expect.stringContaining('R+0001, sighting 1, already shows') })
   expect(await call('add_sighting', { record: 1, from_sighting: 1, marks: [box] })).toMatchObject({ failed: true, value: expect.stringContaining('sighting 1') })
   expect((await call('add_sighting', { record: 1, ...marked(next) })).value.warnings).toBeUndefined()
+  // One box of several repeated is the same evidence too, and the answer names it.
+  const several = { place: 'A book', pictures: [{ url: page, marks: [[137, 137, 46, 46], box] }] }
+  expect((await call('add_sighting', { record: 1, ...several })).value).toContain('[77, 77, 46, 46]')
   // Another file of the same page is another picture.
   expect((await call('add_sighting', { record: 1, ...marked(box, 'https://img.example/other.png') })).value.warnings).toBeUndefined()
   const second = await call('add_record', { ids: ['⿰山西'], sightings: [marked([78, 77, 46, 46])] })

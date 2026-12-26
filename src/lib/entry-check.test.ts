@@ -23,6 +23,8 @@ test('a quotation that shows the character in another way is left alone', () => 
   expect(quotesAnother([own, claim('encoding', 'U+20000')], ['𠀀，見⿰口彬'])).toEqual([])
   expect(quotesAnother([own, claim('relation', '衫')], ['衫，見⿰口彬'])).toEqual([])
   expect(quotesAnother([], ['⿰口彬'])).toEqual([])
+  // Another registry's code may lie beyond Unicode.
+  expect(quotesAnother([own, claim('encoding', 'U+FFFFFF')], ['⿰口彬'])).toEqual(['⿰口彬'])
 })
 
 test('a letter or tone mark the source does not use is told once the source has enough readings', () => {
