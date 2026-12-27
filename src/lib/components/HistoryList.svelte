@@ -1,7 +1,9 @@
 <script lang="ts">
   import type { DateReading } from '$lib/dates'
   import AgentBadge from './AgentBadge.svelte'
+  import RevisionDiff from './RevisionDiff.svelte'
   import RevisionFields from './RevisionFields.svelte'
+  import { changedEntryLabels, changedSightingLabels, diffEntry, diffSighting, type EntryFieldChange, type SightingFieldChange } from '$lib/revision-diff'
   import { localized, tagLabels, type Tag } from '$lib/tags'
   import type { EntryFields, SightingFields } from '$lib/server/entries'
   import { enhance } from '$app/forms'
@@ -11,7 +13,8 @@
   type Row = {
     id: number; entry_id: number; sighting_id: number | null; kind: string; rev: number
     summary: string | null; at: string; by_id: string; by_name: string; by_agent?: string | null; by_model?: string | null; ids?: string | null
-    fields: EntryFields | null; sightingFields: SightingFields | null; sightingRev?: number | null
+    fields: EntryFields | null; prevFields?: EntryFields | null; prevRevisionId?: number | null
+    sightingFields: SightingFields | null; prevSightingFields?: SightingFields | null; sightingRev?: number | null
     redacted?: boolean; redacted_at?: string | null; removed?: boolean | number
     merge?: { from: number } | { into: number } | null
     moved?: { sighting: number; to?: number; from?: number } | null
@@ -44,9 +47,26 @@
     const row = rows.find(row => row.kind === 'merge' && row.merge && 'from' in row.merge && row.merge.from === id)
     return row ? [[row.id, id] as const] : []
   })))
+
+  type RowDiff = { entryChanges: EntryFieldChange[] | null; sightingChanges: SightingFieldChange[] | null; fieldKeys: `${string}.${string}`[] }
+  const diffs = $derived.by(() => {
+    const ctx = { locale: locale(), t, labels, tagTypes }
+    const map = new Map<number, RowDiff>()
+    for (const row of rows) {
+      if (row.fields && row.prevFields) {
+        const entryChanges = diffEntry(row.prevFields, row.fields, ctx)
+        map.set(row.id, { entryChanges, sightingChanges: null, fieldKeys: changedEntryLabels(entryChanges) })
+      } else if (row.sightingFields && row.prevSightingFields) {
+        const sightingChanges = diffSighting(row.prevSightingFields, row.sightingFields, ctx)
+        map.set(row.id, { entryChanges: null, sightingChanges, fieldKeys: changedSightingLabels(sightingChanges) })
+      }
+    }
+    return map
+  })
 </script>
 
 {#snippet line(row: Row)}
+  {@const changed = diffs.get(row.id)?.fieldKeys}
   <time class="revision-time" datetime={row.at}>{when(row.at)}</time>
   {#if showActor}
     <span class="revision-actor">
@@ -65,6 +85,12 @@
       {#if row.merge}{@const other = 'from' in row.merge ? row.merge.from : row.merge.into}<a class="revision-number" href={href(`/${recordCode(other)}`)} onclick={stop}>{t('from' in row.merge ? 'history.mergedFrom' : 'history.mergedTo', { id: recordCode(other) })}</a>{/if}
       {#if row.moved}{@const holder = row.moved.to ?? row.entry_id}<a class="revision-number" href={href(`/${recordCode(holder)}#sighting-${row.moved.sighting}`)} onclick={stop}>#{row.moved.sighting}</a><a class="revision-number" href={href(`/${recordCode((row.moved.to ?? row.moved.from)!)}`)} onclick={stop}>{t(row.moved.to ? 'history.movedTo' : 'history.movedFrom', { id: recordCode((row.moved.to ?? row.moved.from)!) })}</a>{/if}
       {#if !showActor && row.by_agent}<AgentBadge name={row.by_agent} model={row.by_model ?? null} standalone={row.by_agent === row.by_name} />{/if}
+      {#if changed?.length}
+        <span class="revision-changed">
+          {#each changed.slice(0, 3) as key (key)}<span class="changed-field">{t(key)}</span>{/each}
+          {#if changed.length > 3}<span class="changed-field">+{changed.length - 3}</span>{/if}
+        </span>
+      {/if}
     </span>
     {#if row.redacted || row.redacted_at}<span class="revision-comment">{t('history.redacted')}</span>{:else if row.summary}<span class="revision-comment">{row.summary}</span>{/if}
   </span>
@@ -153,6 +179,7 @@
   {#each list as row ('run' in row ? `run-${row.run}` : row.id)}
     {#if 'run' in row}{@render cluster(row)}
     {:else if row.fields || row.sightingFields}
+      {@const diff = diffs.get(row.id)}
       <li class="revision">
         <details>
           <summary class="revision-row">{@render line(row)}</summary>
@@ -162,8 +189,19 @@
                 <a class="text-link" href={href(`/${recordCode(row.entry_id)}`)}>{t('entry.record', { id: recordCode(row.entry_id) })}</a>
               </div>
             {/if}
-            {#if row.fields}<RevisionFields fields={row.fields} {labels} {tagTypes} />{/if}
-            {#if row.sightingFields}<RevisionFields fields={row.sightingFields} {dates} sighting />{/if}
+            {#if diff}
+              <RevisionDiff entryChanges={diff.entryChanges} sightingChanges={diff.sightingChanges} {dates} revisionId={row.id} prevRevisionId={row.prevRevisionId ?? null} />
+              <details class="full-version">
+                <summary>{t('history.fullVersion')}</summary>
+                <div class="full-version-body">
+                  {#if row.fields}<RevisionFields fields={row.fields} {labels} {tagTypes} />{/if}
+                  {#if row.sightingFields}<RevisionFields fields={row.sightingFields} {dates} sighting />{/if}
+                </div>
+              </details>
+            {:else}
+              {#if row.fields}<RevisionFields fields={row.fields} {labels} {tagTypes} />{/if}
+              {#if row.sightingFields}<RevisionFields fields={row.sightingFields} {dates} sighting />{/if}
+            {/if}
             {#if restore}
               {#if row.fields && currentRev}
                 <form class="revision-action" method="POST" action="?/restore">
@@ -217,6 +255,8 @@
   .revision-kind { font-weight: 500 }
   .revision-entry { font-weight: 500; overflow-wrap: anywhere }
   .revision-number { color: var(--muted); font-size: 11.5px; white-space: nowrap }
+  .revision-changed { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px }
+  .changed-field { padding: 0 6px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--muted); font-size: 11px; line-height: 1.55; white-space: nowrap }
   a.revision-number { text-decoration: underline; text-underline-offset: 3px }
   a.revision-number:hover { color: var(--accent) }
   .revision-comment { overflow: hidden; color: var(--muted); font-size: 12.5px; text-overflow: ellipsis; white-space: nowrap }
@@ -231,6 +271,13 @@
   details[open] .revision-toggle::before { content: '−' }
   details[open] > .revision-row { background: var(--surface-tile) }
   .revision-body { padding: 18px 16px 20px; border-top: 1px solid var(--line); background: var(--surface-sunken) }
+  .full-version { margin-top: 16px; padding-top: 12px; border-top: 1px dashed var(--line) }
+  .full-version > summary { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; font-weight: 500; cursor: pointer; list-style: none }
+  .full-version > summary::-webkit-details-marker { display: none }
+  .full-version > summary:hover { color: var(--ink) }
+  .full-version > summary::before { content: '▸'; content: '▸' / ''; font-size: 10px }
+  .full-version[open] > summary::before { content: '▾'; content: '▾' / '' }
+  .full-version-body { margin-top: 14px }
   .revision-links { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-bottom: 14px; font-size: 12.5px; font-weight: 500 }
   .revision-action { display: flex; justify-content: flex-end; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line) }
   .revision-action.redact { gap: 8px }

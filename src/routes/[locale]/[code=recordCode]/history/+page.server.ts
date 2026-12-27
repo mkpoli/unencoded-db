@@ -6,7 +6,7 @@ import { citedBy, notifyIndexNow } from '$lib/server/indexnow'
 import { thank, thankable, thankedOf } from '$lib/server/notifications'
 import { tagList } from '$lib/server/tags'
 import { writer } from '$lib/server/people'
-import { entrySnapshot, revisionDates, revisionFields, sightingSnapshot } from '$lib/server/revisions'
+import { attachPreviousSnapshots, entrySnapshot, revisionDates, revisionFields, sightingSnapshot } from '$lib/server/revisions'
 import { positiveId, recordIdParam } from '../../../_submission.server'
 import type { Actions, PageServerLoad } from './$types'
 
@@ -27,7 +27,7 @@ export const load: PageServerLoad = async (event) => {
   const viewer = event.locals?.person
   const [page, tags, duplicates] = await Promise.all([history(db, id, before ? positiveId(before) : null), tagList(db), mergedInto(db, id)])
   const next = page.length > ENTRY_HISTORY_PAGE ? page[ENTRY_HISTORY_PAGE - 1].id : null
-  const rows = page.slice(0, ENTRY_HISTORY_PAGE)
+  const mapped = page.slice(0, ENTRY_HISTORY_PAGE)
     .filter(row => !row.sighting_id || visibleSightings.has(row.sighting_id) || removedRevs.has(row.sighting_id))
     .map(({ id, entry_id, sighting_id, kind, rev, summary, at, by_id, by_name, by_agent, by_model, snapshot, redacted_at }) => ({
       id, entry_id, sighting_id, rev, summary, at, by_id, by_name, by_agent, by_model, redacted: Boolean(redacted_at),
@@ -35,6 +35,7 @@ export const load: PageServerLoad = async (event) => {
       sightingRev: sighting_id ? visibleSightings.get(sighting_id) ?? removedRevs.get(sighting_id) : null,
       removed: removedEntry || (sighting_id !== null && removedRevs.has(sighting_id)),
     }))
+  const rows = await attachPreviousSnapshots(db, mapped, { contiguous: true, hasOlder: next !== null })
   const thanked = viewer ? await thankedOf(db, viewer.id, rows.map(row => row.id)) : []
   return { id, rev: found.entry.rev, updated_at: found.entry.updated_at, removedEntry, rows, duplicates, removed: removedEntry ? [] : removed.map(({ id, title, place }) => ({ id, name: title || place })), thanked, dates: await revisionDates(db, rows), next, tags: tags.map(({ name, label, type }) => ({ name, label, type })) }
 }

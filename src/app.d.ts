@@ -16,6 +16,8 @@ declare global {
         ATLAS?: Fetcher
         ADDS?: RateLimit
         EDITS?: RateLimit
+        REQUESTS?: RateLimit
+        RATE_LIMIT_PASS?: string
         ATLAS_ISSUER?: string
         ATLAS_CLIENT_ID?: string
         ATLAS_CLIENT_SECRET?: string

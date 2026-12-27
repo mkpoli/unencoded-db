@@ -11,6 +11,10 @@ export const SEEDS = 2 ** 32
 export const SOURCE_SORTS = ['new', 'most', 'earliest', 'latest'] as const
 export type SourceSort = (typeof SOURCE_SORTS)[number]
 export const sourceSortOf = (value: string | null | undefined): SourceSort | null => !value ? 'new' : (SOURCE_SORTS as readonly string[]).includes(value) ? value as SourceSort : null
+// The orders of sightings inside a single source page: order added, or original book page and character order.
+export const SOURCE_SIGHTING_SORTS = ['added', 'book'] as const
+export type SourceSightingSort = (typeof SOURCE_SIGHTING_SORTS)[number]
+export const sourceSightingSortOf = (value: string | null | undefined): SourceSightingSort | null => !value ? 'added' : (SOURCE_SIGHTING_SORTS as readonly string[]).includes(value) ? value as SourceSightingSort : null
 export const seedOf = (value: string | null | undefined) => value && /^(0|[1-9]\d{0,9})$/.test(value) && Number(value) < SEEDS ? Number(value) : null
 // The records one page of a list holds, and the sizes a reader can choose in ?per=. Each size has many divisors,
 // so the grid's rows fill, and is at most the candidates one read of a search tests. A tile reads one stored drawing.

@@ -99,7 +99,7 @@ test('a failed thumbnail put leaves no database sighting', async () => {
   expect(raw.query('SELECT count(*) AS n FROM sightings WHERE entry_id = 1').get()).toEqual({ n: 1 })
 })
 
-test('browse continues an empty search window and reports the final segment', async () => {
+test('browse finishes an empty search on its first read and still serves a continued one', async () => {
   const { db, raw } = openTestDb()
   raw.exec("INSERT INTO people(id, name, created_at) VALUES ('p', 'Person', '2026')")
   raw.prepare(`WITH RECURSIVE seq(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM seq WHERE x < ?)
@@ -107,8 +107,8 @@ test('browse continues an empty search window and reports the final segment', as
   raw.exec("INSERT INTO entry_tags(tag, entry_id) SELECT 'all', id FROM entries")
   const event = (url: string) => ({ url: new URL(url), locals: { glyphStyle: 'sans' }, platform: { env: { DB: db } } }) as any
   const first = await browseLoad(event('https://example.test/en?q=missing')) as any
-  expect(first).toMatchObject({ tiles: [], next: '0.2', partial: true, continued: false, total: { n: 0, floor: false } })
-  const last = await browseLoad(event(`https://example.test/en?q=missing&after=${first.next}`)) as any
+  expect(first).toMatchObject({ tiles: [], next: null, partial: false, continued: false, total: { n: 0, floor: false } })
+  const last = await browseLoad(event(`https://example.test/en?q=missing&after=0.2`)) as any
   expect(last).toMatchObject({ tiles: [], next: null, partial: false, continued: true, total: null })
   await expect(browseLoad(event('https://example.test/en?q=missing&after=0.0'))).rejects.toMatchObject({ status: 404 })
 })

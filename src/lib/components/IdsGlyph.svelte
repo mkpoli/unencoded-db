@@ -47,6 +47,7 @@
     style: named = null,
     partRoles = null,
     colorRoles = false,
+    rev = null,
   }: {
     ids: string
     layout?: string | null
@@ -54,6 +55,7 @@
     style?: GlyphStyle | null
     partRoles?: readonly (RoleTone | null)[] | null
     colorRoles?: boolean
+    rev?: number | null
   } = $props()
   let host = $state<HTMLElement>()
   let visible = $state(false)
@@ -61,7 +63,7 @@
   // The route answers a drawing for a year; a new export or composer must therefore come with a new address.
   const style = $derived(named ?? page.data.glyphStyle ?? GLYPH_STYLE)
   const hasPartRoles = $derived(Boolean(partRoles?.some(Boolean)))
-  const wanted = $derived(given ? '' : glyphAddress(ids, layout, style, hasPartRoles))
+  const wanted = $derived(given ? '' : glyphAddress(ids, layout, style, hasPartRoles, rev))
   // What was fetched belongs to the drawing it was asked for, so a glyph given another description starts again.
   let fetched = $state.raw<{ of: string; d: string } | null>(null)
   const path = $derived(given ?? (fetched?.of === wanted ? fetched.d : null))

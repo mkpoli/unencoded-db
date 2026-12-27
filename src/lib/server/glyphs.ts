@@ -48,12 +48,6 @@ export function composerReader(bucket: Bucket, style: GlyphStyle, later?: Later,
     if (known === MISSING) return new Response(null, { status: 404 })
     if (known) return answer(known)
     return storage(async () => {
-      const stored = await bucket.get(key)
-      if (stored) {
-        const bytes = new Uint8Array(await stored.arrayBuffer())
-        kept.keepFile(key, bytes, typeOf(name), later)
-        return answer(bytes)
-      }
       const response = await fetch(url)
       if (response.status === 404 && /^[gp]\//.test(name)) {
         kept.keepMissing(key, later)
@@ -61,7 +55,6 @@ export function composerReader(bucket: Bucket, style: GlyphStyle, later?: Later,
       }
       if (!response.ok) throw new Error(`${name}: ${response.status}`)
       const bytes = new Uint8Array(await response.arrayBuffer())
-      await bucket.put(key, bytes, { httpMetadata: { contentType: typeOf(name) } })
       kept.keepFile(key, bytes, typeOf(name), later)
       return answer(bytes)
     })

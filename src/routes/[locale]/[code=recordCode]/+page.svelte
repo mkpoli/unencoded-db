@@ -5,7 +5,7 @@
   import EvidenceDate from '$lib/components/EvidenceDate.svelte'
   import { page } from '$app/state'
   import { claimLabel } from '$lib/claim-label'
-  import { afterNavigate } from '$app/navigation'
+  import { afterNavigate, goto } from '$app/navigation'
   import { onMount, tick, untrack, type Snippet } from 'svelte'
   import Seo from '$lib/components/Seo.svelte'
   import CharacterFields from '$lib/components/CharacterFields.svelte'
@@ -68,6 +68,7 @@
   const claims = $derived(data.claims)
   const derivedCount = $derived(data.sightings.filter(s => s.cites.some(c => c.status === 'witness')).length)
   const stemma = $derived(buildEntryStemma(entry.id, data.sightings, data.dates))
+  const derivedShapeCodes = $derived(data.derivedShapeCodes ?? [])
   let activeSighting = $state<number | null>(null)
   $effect(() => {
     if (!stemma || typeof IntersectionObserver === 'undefined') { activeSighting = null; return }
@@ -175,6 +176,25 @@
     addIds()
   }
   onMount(() => { if (data.idsAdd) addIds(data.idsAdd) })
+  // Closing the form drops what was typed: a new draft mounts the fields again from the record as it stands.
+  // Without scripts the link loads the record afresh, which does the same.
+  let draft = $state(0)
+  let editSummary = $state<HTMLElement>()
+  async function cancelEdit(event: MouseEvent) {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+    event.preventDefault()
+    // Only a refused save or a proposed description is held in the address; otherwise the page stays, with
+    // whatever is being written in the discussion.
+    if (editing || data.idsAdd) await goto(href(`/${recordCode(entry.id)}`), { replaceState: true, noScroll: true, keepFocus: true })
+    else history.replaceState(history.state, '', location.pathname + location.search)
+    filled = null
+    primary = editIds[0] ?? ''
+    draft++
+    editOpen = false
+    await tick()
+    editSummary?.focus({ preventScroll: true })
+    editSummary?.scrollIntoView({ block: 'nearest' })
+  }
   const editIds = $derived(valuesOf(editValues.claims, 'ids'))
   let primary = $state(untrack(() => editIds[0] ?? ''))
   const editComposition = $derived.by(() => { const found = compositionOf(editValues.claims); return found ? JSON.stringify(found) : '' })
@@ -399,7 +419,7 @@
 <Seo data={structured} title={seoTitle} description={seoDescription} image={href(`/${recordCode(entry.id)}/card.png?v=${encodeURIComponent(entry.updated_at)}`)} imageAlt={seoTitle} />
 <div class="page narrow stack">
   <div class="row"><a class="text-link back" href={backHref} onclick={returnToBrowse}>← {t('nav.browse')}</a><a class="text-link" href={href(`/${recordCode(entry.id)}/history`)}>{t('entry.history')}</a><a class="text-link" href="#discussion">{t('discussion.title')}{#if shownComments}{' '}<span class="count">{shownComments}</span>{/if}</a><a class="text-link" href={href(`/${recordCode(entry.id)}/duplicate`)}>{t('entry.duplicate')}</a><a class="text-link" href={href(`/${recordCode(entry.id)}/remove`)}>{t('entry.removeLink')}</a><a class="text-link" href={href(`/${recordCode(entry.id)}/report`)}>{t('entry.report')}</a></div>
-  <div class="heading"><div class="stack title"><h1><span class="code">{recordCode(entry.id)}</span> <span class="code-name" lang="zh-Hant">{recordName(entry.id)}</span></h1>{#if entry.status || extK || data.earliest}<div class="row">{#if entry.status}<span class="badge {entry.status}">{t(`status.${entry.status}`)}</span>{/if}{#if extK}<a class="badge planned" href={browseHref(href(), { block: EXT_K })} title={t('unicodeBlock.plannedNote')}>{t(`unicodeBlock.${EXT_K}`)}</a>{/if}{#if data.earliest}<a class="first-seen" href="#sighting-{data.earliest.sighting}" title={t(data.earliest.kind === 'original' ? 'field.originalDate' : 'field.reportDate')}>{t('entry.firstSeen', { year: yearName(Number(data.earliest.year), true) })}</a>{/if}</div>{/if}</div><div class="row"><ShareRecord id={entry.id} /><FavouriteButton id={entry.id} initial={data.favourites.includes(entry.id)} onerror={message => favError = message} /></div></div>
+  <div class="heading"><div class="stack title"><h1><span class="code">{recordCode(entry.id)}</span> <span class="code-name" lang="zh-Hant">{recordName(entry.id)}</span></h1>{#if entry.status || extK || data.earliest}<div class="row">{#if entry.status}<span class="badge {entry.status}">{t(`status.${entry.status}`)}</span>{/if}{#if extK}<a class="badge planned" href={browseHref(href(), { block: EXT_K })} title={t('unicodeBlock.plannedNote')}>{t(`unicodeBlock.${EXT_K}`)}</a>{/if}{#if data.earliest}<a class="first-seen" href="#sighting-{data.earliest.sighting}" title={t(data.earliest.kind === 'original' ? 'field.originalDate' : 'field.reportDate')}>{t('entry.firstSeen', { year: yearName(Number(data.earliest.year), true) })}</a>{/if}</div>{/if}</div><div class="row"><a class="text-link" href="#feedback" data-feedback-subject={`Record ${recordCode(entry.id)}`} data-feedback-kind="data">{t('entry.report')}</a><ShareRecord id={entry.id} /><FavouriteButton id={entry.id} initial={data.favourites.includes(entry.id)} onerror={message => favError = message} /></div></div>
   {#if favError}<p class="notice bad" role="alert">{favError}</p>{/if}
   {#if entry.hidden_at}<p class="notice bad">{t('entry.hidden')}</p>{/if}
   {#if entry.merged_into}<p class="notice quiet"><a class="text-link" href={href(`/${recordCode(entry.merged_into)}`)}>{t('entry.mergedInto', { id: recordCode(entry.merged_into) })}</a></p>{/if}
@@ -452,8 +472,28 @@
       {/each}
       {#if ivd}<div><dt>{t('field.ivd')}</dt><dd class:mono={ivd !== 'none'}>{ivd === 'none' ? t('field.ivdNone') : ivd}</dd></div>{/if}
       {#if documents.length}<div><dt>{t('field.documents')}<EditLink field="identity" name={t('field.documents')} /></dt><dd><ul class="docs">{#each documents as doc (`${doc.doc}|${doc.page ?? ''}|${doc.url ?? ''}`)}{@const link = documentUrl(doc.doc, doc.url)}<li>{#if link}<a class="mono text-link" href={link} target="_blank" rel="noopener noreferrer">{doc.doc} ↗</a>{:else}<span class="mono">{doc.doc}</span>{/if}{#if doc.page}{' '}<span class="muted">{formatDocumentPage(doc.page)}</span>{/if}</li>{/each}</ul></dd></div>{/if}
-      {#if data.filed.length}<div><dt>{t('field.radical')}<EditLink field="identity" name={t('field.radicalStrokes')} /></dt><dd class="radicals">{#each data.filed as radical, index (radical.path)}{#if index}<span class="muted" aria-hidden="true">›</span>{/if}<a class="character text-link" href={browseHref(href(), { radical: radical.path })}>{radical.radical}</a>{/each}</dd></div>{:else if entry.radical}<div><dt>{t('field.radical')}<EditLink field="identity" name={t('field.radicalStrokes')} /></dt><dd>{entry.radical}</dd></div>{:else}<div><dt>{t('field.radical')}</dt><dd><EditLink field="identity" name={t('entry.addRadical')} add /></dd></div>{/if}
+      {#if data.filed.length}<div><dt>{t('field.radical')}<EditLink field="identity" name={t('field.radicalStrokes')} /></dt><dd class="radicals">{#each data.filed as radical, index (radical.path)}{#if index}<span class="muted" aria-hidden="true">›</span>{/if}<a class="character chip-link" href={browseHref(href(), { radical: radical.path })}>{radical.radical}</a>{/each}</dd></div>{:else if entry.radical}<div><dt>{t('field.radical')}<EditLink field="identity" name={t('field.radicalStrokes')} /></dt><dd>{entry.radical}</dd></div>{:else}<div><dt>{t('field.radical')}</dt><dd><EditLink field="identity" name={t('entry.addRadical')} add /></dd></div>{/if}
       {#if entry.strokes != null}<div><dt>{t('field.strokes')}</dt><dd>{entry.strokes}</dd></div>{/if}
+      {#if derivedShapeCodes.length}
+        <div>
+          <dt title={t('input.derivedHint')}>{t('field.shapeCodes')}<EditLink field="identity" name={t('field.shapeCodes')} /></dt>
+          <dd class="shape-codes">
+            {#each derivedShapeCodes as item (`${item.method}:${item.code}`)}
+              <a
+                class="shape-pill"
+                class:derived={!item.manual}
+                href={href(`/input?method=${item.method}&q=${encodeURIComponent(item.code)}`)}
+                title={item.manual ? t('input.manualHint') : t('input.derivedHint')}
+              >
+                <span class="shape-method">{t(`input.method.${item.method}`)}</span>
+                <span class="mono">{item.code}</span>
+              </a>
+            {/each}
+          </dd>
+        </div>
+      {:else}
+        <div><dt>{t('field.shapeCodes')}</dt><dd><EditLink field="identity" name={t('field.shapeCodes')} add /></dd></div>
+      {/if}
     </dl>
   </section>
   <section class="panel stack">
@@ -510,11 +550,11 @@
     </p>
   {/if}
   <details class="panel edit-panel" id="edit" bind:open={editOpen}>
-    <summary>{t('entry.edit')}</summary>
+    <summary bind:this={editSummary}>{t('entry.edit')}</summary>
     <form class="stack form" method="POST" action="?/edit">
       {#if editing}<p class="notice bad" role="alert">{t(`error.${form?.error}`)}</p>{/if}
       <input type="hidden" name="rev" value={entry.rev} />
-      {#key `${entry.id}:${entry.rev}:${editing}`}
+      {#key `${entry.id}:${entry.rev}:${editing}:${draft}`}
         <CharacterFields bind:this={fields} anchor="edit-ids" exclude={entry.id} encoded={editValues.claims.some(c => c.kind === 'encoding' || (c.kind === 'relation' && c.data?.relationship === 'homograph'))} values={editIds} layout={primaryLayoutOf(editValues.claims)} glyph={editValues.glyph} bind:primary onfill={facts => filled = facts}>
           <div class="sheet">
             <CompositionField anchor="edit-composition" ids={primary} value={editComposition} scripts={scriptOptions} />
@@ -527,9 +567,9 @@
           <summary class="section-title">{t('field.filing')}</summary>
           <div class="stack filed"><TagFields tags={data.tags} groups={data.groups} selected={valuesOf(editValues.claims, 'tag')} collections={valuesOf(editValues.claims, 'collection')} suggested={sourceTags} /></div>
         </details>
+        <div class="field"><label for="summary">{t('form.summary')}</label><input id="summary" class="input" name="summary" maxlength="500" /></div>
       {/key}
-      <div class="field"><label for="summary">{t('form.summary')}</label><input id="summary" class="input" name="summary" maxlength="500" /></div>
-      <SubmitBar sticky disabled={editing && form?.error === 'conflict'} initialDirty={editing} resetKey={`${entry.id}:${entry.rev}:${editing}`} />
+      <SubmitBar sticky disabled={editing && form?.error === 'conflict'} initialDirty={editing} resetKey={`${entry.id}:${entry.rev}:${editing}:${draft}`} cancel={href(`/${recordCode(entry.id)}`)} oncancel={cancelEdit} />
     </form>
   </details>
   {#if entry.status !== 'encoded'}
@@ -574,7 +614,7 @@
       {@const copies = (sighting.source_id && data.archives.get(sighting.source_id)) || []}
       {@const otherWitnesses = new Map([...witnessBySource].filter(([, sid]) => sid !== sighting.id))}
       <article class="panel stack" id="sighting-{sighting.id}">
-        <EvidencePictures pictures={sighting.media} alt={position => pictureAlt([subject, recordCode(entry.id), sighting.title, sighting.place], position, sighting.media.length)} preparing={position => Boolean(preparing[`${sighting.id}:${position}`])} ondownload={(picture, position) => download(sighting, picture, position)} />
+        <EvidencePictures pictures={sighting.media} sighting={{ id: sighting.id, rev: sighting.rev }} alt={position => pictureAlt([subject, recordCode(entry.id), sighting.title, sighting.place], position, sighting.media.length)} preparing={position => Boolean(preparing[`${sighting.id}:${position}`])} ondownload={(picture, position) => download(sighting, picture, position)} />
         {#if sighting.place}<h3>{sighting.place}</h3>{/if}
         {#if types.length || sighting.closeness || data.earliest?.sighting === sighting.id}<div class="row badges">{#if data.earliest?.sighting === sighting.id}<span class="badge earliest">{t('entry.earliest')}</span>{/if}{#if sighting.closeness}<span class="badge closeness" title={t(`closeness.${sighting.closeness}.hint`)}>{t(`closeness.${sighting.closeness}`)}</span>{/if}{#each types as type}<span class="badge">{t(`evidence.type.${type}`)}</span>{/each}</div>{/if}
         {#if web || copies.length}
@@ -643,7 +683,7 @@
   .back { align-self:start; color:var(--muted) } .title { gap:8px } .code { font-variant-numeric:tabular-nums } .code-name { margin-inline-start:6px; font-weight:400; color:var(--muted) } .panel { padding:20px; border:1px solid var(--line); border-radius:10px; background:var(--surface) }
   h3 { font-size:14px; font-weight:600 }
   .identity { display:flex; flex-wrap:wrap; align-items:center; gap:12px 18px; min-width:0 }
-  .pictured { display:grid; place-items:center; width:160px; aspect-ratio:1; overflow:hidden; border-radius:6px; background:var(--surface-tile) }
+  .pictured { display:grid; grid-template:100% / 100%; place-items:center; width:160px; aspect-ratio:1; overflow:hidden; border-radius:6px; background:var(--surface-tile) }
   .pictured img { max-width:100%; max-height:100%; object-fit:contain }
   .hand-hero { display:grid; place-items:center; width:160px; aspect-ratio:1; padding:8px; border:1px solid var(--line); border-radius:6px; background:var(--surface-tile); color:var(--ink) }
   /* The description drawn in each style the site composes, side by side, in place of one plate. */
@@ -712,4 +752,9 @@
   .stemma-strip { display:flex; flex-direction:column; gap:10px; padding:14px 16px }
   .stemma-head { justify-content:space-between; align-items:baseline }
   .stemma-meta, .stemma-actions { gap:10px }
+  .shape-codes { display:flex; flex-wrap:wrap; gap:6px; margin-top:4px }
+  .shape-pill { display:inline-flex; align-items:baseline; gap:6px; padding:2px 8px; border:1px solid var(--line-strong); border-radius:999px; font-size:12.5px; color:var(--ink); text-decoration:none }
+  .shape-pill.derived { border-style:dashed; border-color:var(--line) }
+  .shape-pill:hover { border-color:var(--accent); color:var(--accent) }
+  .shape-method { color:var(--muted); font-size:11.5px }
 </style>

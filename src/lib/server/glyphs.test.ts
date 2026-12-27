@@ -400,9 +400,9 @@ function composerOf(files: Record<string, string>, status = 404) {
   return asked
 }
 
-test('a composer file read once is not read from the bucket again', async () => {
-  const asked = composerOf({})
-  const { bucket, gets } = bucketOf({ [fileKey('manifest.json')]: '{"format":7}', [fileKey('g/07/07a3.json')]: new Uint8Array([1, 2, 3]) })
+test('a composer file read once is kept in isolate memory without touching R2', async () => {
+  const asked = composerOf({ 'manifest.json': '{"format":7}', 'g/07/07a3.json': '\x01\x02\x03' })
+  const { bucket, gets, puts } = bucketOf()
   const read = composerReader(bucket, 'sans')
   const first = await read(fileUrl('manifest.json'))
   expect(first.headers.get('content-type')).toBe('application/json')
@@ -415,26 +415,26 @@ test('a composer file read once is not read from the bucket again', async () => 
   expect(shard.headers.get('content-type')).toBe('application/octet-stream')
   expect(new Uint8Array(await shard.arrayBuffer())).toEqual(new Uint8Array([1, 2, 3]))
   expect(new Uint8Array(await (await read(fileUrl('g/07/07a3.json'))).arrayBuffer())).toEqual(new Uint8Array([1, 2, 3]))
-  expect(gets).toEqual([fileKey('manifest.json'), fileKey('g/07/07a3.json')])
-  expect(asked).toEqual([])
+  expect(asked).toEqual([fileUrl('manifest.json'), fileUrl('g/07/07a3.json')])
+  expect(gets).toEqual([])
+  expect(puts).toEqual([])
 })
 
-test('a file the bucket lacks is fetched from the composer once, stored and kept', async () => {
+test('a composer file is fetched once and kept in isolate memory and edge cache without R2 mirroring', async () => {
   const edge = edgeOf()
   const asked = composerOf({ 'layout.json': '{"a":1}', 'p/0ab.json': '[2]' })
-  const { bucket, objects, gets, puts } = bucketOf()
+  const { bucket, gets, puts } = bucketOf()
   const read = composerReader(bucket, 'sans')
   expect(await (await read(fileUrl('layout.json'))).json()).toEqual({ a: 1 })
   expect(await (await read(fileUrl('p/0ab.json'))).json()).toEqual([2])
   expect(await (await read(fileUrl('layout.json'))).json()).toEqual({ a: 1 })
   expect(await (await read(fileUrl('p/0ab.json'))).json()).toEqual([2])
   expect(asked).toEqual([fileUrl('layout.json'), fileUrl('p/0ab.json')])
-  expect(gets).toEqual([fileKey('layout.json'), fileKey('p/0ab.json')])
-  expect(puts).toEqual(gets)
-  expect(new TextDecoder().decode(objects[fileKey('layout.json')] as Uint8Array)).toBe('{"a":1}')
+  expect(gets).toEqual([])
+  expect(puts).toEqual([])
   await settle()
-  expect(edge.puts).toEqual(gets.map(key => `https://rare.glyphatlas.org/r2-kept/${key}`))
-  // Another isolate takes both from the edge, asking neither the bucket nor the composer.
+  expect(edge.puts).toEqual([fileKey('layout.json'), fileKey('p/0ab.json')].map(key => `https://rare.glyphatlas.org/r2-kept/${key}`))
+  // Another isolate takes both from the edge, asking neither R2 nor the composer.
   const other = bucketOf()
   const otherRead = composerReader(other.bucket, 'sans')
   const layout = await otherRead(fileUrl('layout.json'))
@@ -457,7 +457,7 @@ test('a shard the export lacks is not asked for again for five minutes', async (
   for (let i = 0; i < 3; i++) expect((await read(fileUrl('g/07/07a3.json'))).status).toBe(404)
   expect((await composerReader(bucket, 'sans')(fileUrl('g/07/07a3.json'))).status).toBe(404)
   expect(asked).toEqual([fileUrl('g/07/07a3.json')])
-  expect(gets).toEqual([fileKey('g/07/07a3.json')])
+  expect(gets).toEqual([])
   expect(puts).toEqual([])
   await settle()
   const marker = edge.held.get(`https://rare.glyphatlas.org/r2-kept/${fileKey('g/07/07a3.json')}`)!
@@ -479,14 +479,15 @@ test('a shard the export lacks is not asked for again for five minutes', async (
 
   // Five minutes on, both ask again, even where the edge still has the old answer; the shard is there now.
   setSystemTime(new Date(Date.now() + 1000))
-  composerOf({ 'g/07/07a3.json': '{"k":1}' })
+  const refetched = composerOf({ 'g/07/07a3.json': '{"k":1}' })
   expect(await (await read(fileUrl('g/07/07a3.json'))).json()).toEqual({ k: 1 })
-  expect(gets.filter(key => key === fileKey('g/07/07a3.json'))).toHaveLength(2)
-  expect(puts).toEqual([fileKey('g/07/07a3.json')])
+  expect(refetched).toEqual([fileUrl('g/07/07a3.json')])
+  expect(gets).toEqual([])
+  expect(puts).toEqual([])
   const third = bucketOf()
   edge.held.set(`https://rare.glyphatlas.org/r2-kept/${fileKey('g/07/07a3.json')}`, marker)
   expect(await (await composerReader(third.bucket, 'sans')(fileUrl('g/07/07a3.json'))).json()).toEqual({ k: 1 })
-  expect(third.gets).toEqual([fileKey('g/07/07a3.json')])
+  expect(third.gets).toEqual([])
 })
 
 test('only a missing shard is remembered: other failures are asked again', async () => {
@@ -508,10 +509,8 @@ test('only a missing shard is remembered: other failures are asked again', async
 
 test('a composer file still being read for one request is read anew for the next', async () => {
   let reads = 0
-  const bucket = {
-    get: () => ++reads === 1 ? new Promise(() => {}) : Promise.resolve({ arrayBuffer: async () => new TextEncoder().encode('{"format":7}').buffer }),
-    put: async () => {},
-  } as unknown as Kept
+  globalThis.fetch = (() => ++reads === 1 ? new Promise(() => {}) : Promise.resolve(new Response('{"format":7}'))) as unknown as typeof fetch
+  const { bucket } = bucketOf()
   let first: unknown = 'waiting'
   void composerReader(bucket, 'sans')(fileUrl('manifest.json')).then(response => { first = response })
   await settle()

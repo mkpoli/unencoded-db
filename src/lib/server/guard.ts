@@ -37,6 +37,7 @@ export function writeLimitFor(event: RequestEvent): WriteLimit | null {
     case '/api/favourites':
     case '/api/report':
     case '/api/pdf-page':
+    case '/api/sightings/[id]/marks':
     case '/[locale]/[code=recordCode]/report':
     case '/[locale]/[code=recordCode]/remove':
     case '/[locale]/[code=recordCode]/links':

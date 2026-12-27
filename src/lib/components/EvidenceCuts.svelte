@@ -4,7 +4,8 @@
   // clicking its caption jumps to the sighting card below.
   import type { DateReading } from '$lib/dates'
   import { extractEvidenceCuts } from '$lib/evidence-cuts'
-  import { pictureAlt } from '$lib/picture'
+  import { pictureAlt, type Box } from '$lib/picture'
+  import { saveSightingMarks } from '$lib/save-marks'
   import type { Sighting, StoredImage } from '$lib/server/entries'
   import { media, t } from '$lib/t'
   import EvidenceDate from './EvidenceDate.svelte'
@@ -59,6 +60,12 @@
   function downloadAt(picture: StoredImage, index: number) {
     const item = pictures[index]
     if (item && ondownload) ondownload(item.sighting, picture, item.position)
+  }
+
+  function saveAt(index: number, picture: StoredImage, boxes: readonly Box[]) {
+    const item = pictures[index]
+    if (!item) return Promise.resolve({ ok: false as const, error: 'missing' })
+    return saveSightingMarks(item.sighting.id, item.sighting.rev, item.position, picture, boxes)
   }
 </script>
 
@@ -127,6 +134,7 @@
     alt={altAt}
     preparing={preparing ? preparingAt : undefined}
     ondownload={ondownload ? downloadAt : undefined}
+    onsave={saveAt}
   />
 {/if}
 
@@ -179,6 +187,8 @@
   }
   .plate {
     display: grid;
+    /* A sized row, so a tall cut is fitted to the plate instead of running past its foot. */
+    grid-template: 100% / 100%;
     place-items: center;
     width: 100%;
     aspect-ratio: 1;

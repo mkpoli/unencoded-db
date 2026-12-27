@@ -3,7 +3,7 @@
   import Seo from '$lib/components/Seo.svelte'
   import { href, t } from '$lib/t'
   const known = $derived(page.error?.message)
-  const message = $derived(page.status === 404 ? t('error.notFound') : known === 'slow' || known === 'paused' || known === 'banned' ? t(`error.${known}`) : t('error.title'))
+  const message = $derived(page.status === 404 ? t('error.notFound') : known === 'busy' || known === 'slow' || known === 'paused' || known === 'banned' ? t(`error.${known}`) : t('error.title'))
 </script>
 
 <Seo title={page.status === 404 ? t('error.notFound') : t('error.title')} />

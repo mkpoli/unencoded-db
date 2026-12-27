@@ -88,8 +88,9 @@ describe('server variant expansion and search', () => {
     expect(item?.sources).toContain('cbeta')
     expect(item?.note).toContain('A00474-002')
 
-    // Non-widening direct borrowing (七 -> 桼) reached via 2-hop widening (七 -> 漆 -> 桼) stays hop 2
-    const qi = await expandQueryVariants('七', localContext)
+    // Non-widening direct borrowing (七 -> 桼) reached via 2-hop widening (七 -> 漆 -> 桼) stays hop 2;
+    // the wide limit keeps the direct variants of 七 from filling the list first
+    const qi = await expandQueryVariants('七', localContext, undefined, 200)
     const qi2 = qi.variantItems.find(v => v.form === '桼')
     expect(qi2?.hop).toBe(2)
     expect(qi2?.sources).toEqual([])
@@ -175,6 +176,19 @@ describe('server variant expansion and search', () => {
     expect(idsListPlan).not.toContain('TEMP B-TREE')
   })
 
+  test('finds the newest records across more branches than D1 allows in one compound SELECT', async () => {
+    const { db } = openTestDb()
+    const who = { actor: (await createPerson(db)).id, ip: null }
+    const variants = ['艸', '草', '艹', '艹', '卝', '⺾', '⺿', '⻀', '䒑', '⿲丶丨人']
+    const made: number[] = []
+    for (const value of ['艹', ...variants.slice(0, 5)]) {
+      made.push(await createEntry(db, fields({ claims: [newClaim('ids', value)] }), seen(`p.${value}`), [], who))
+    }
+    // Enough records outside the variants that the search reads the variant tags, not the whole 'all' range.
+    for (let at = 0; at < 20; at++) await createEntry(db, fields({ claims: [newClaim('ids', '木')] }), seen(`f.${at}`), [], who)
+    expect(await searchFound(db, { query: '艹', variants }, 10)).toEqual(made.toReversed())
+  })
+
   test('derives 1-step structural 異寫字 for whole-IDS queries in a separate tier and matches D1 records', async () => {
     clearVariantsCache()
     const { db, raw } = openTestDb()
@@ -226,6 +240,17 @@ describe('server variant expansion and search', () => {
       const recovered = await expandQueryVariants('⿰山木', localContext)
       expect(recovered.derived.some(d => d.ids === '⿱山木')).toBe(true)
     }
+  })
+
+  test('a structure finds the records related to its character, not those whose text happens to hold it', async () => {
+    const { db } = openTestDb()
+    const who = { actor: (await createPerson(db)).id, ip: null }
+    const drawn = await createEntry(db, fields({ claims: [newClaim('ids', '⿰月⿳丿车一')] }), seen('p.1'), [], who)
+    const related = await createEntry(db, fields({ claims: [newClaim('ids', '⿱艹力'), newClaim('relation', '重', { relationship: 'variant' })] }), seen('p.2'), [], who)
+    await createEntry(db, fields({ description: '重複の字', claims: [newClaim('ids', '⿰魚遂')] }), { ...seen('p.3'), title: '度量衡重量表' }, [], who)
+    for (const variants of [['重'], ['重', '緟']])
+      expect((await list(db, { query: '⿳丿车一', variants, order: 'old' }))!.tiles.map(tile => tile.id)).toEqual([drawn, related])
+    expect(await searchTotal(db, { query: '⿳丿车一', variants: ['重', '緟'] })).toMatchObject({ n: 2 })
   })
 
   test('caps variant tags and stays well below D1 100-parameter bind limit', () => {
