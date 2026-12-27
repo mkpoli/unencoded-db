@@ -18,6 +18,7 @@
   import EvidenceGroups from '$lib/components/EvidenceGroups.svelte'
   import EvidencePictures from '$lib/components/EvidencePictures.svelte'
   import CopyButton from '$lib/components/CopyButton.svelte'
+  import { ivdText } from '$lib/ivd'
   import EditLink from '$lib/components/EditLink.svelte'
   import FavouriteButton from '$lib/components/FavouriteButton.svelte'
   import ShareRecord from '$lib/components/ShareRecord.svelte'
@@ -470,7 +471,7 @@
         {@const page = character ? null : codePage(encoding)}
         <div><dt>{registryLabel(encoding.charset)}</dt><dd>{#if character}<span class="character encoded">{character}</span><CopyButton text={character} />{' '}{/if}{#if page}<a class="mono text-link" href={page} target="_blank" rel="noopener">{encoding.code} ↗</a>{:else}<span class="mono">{encoding.code}</span>{/if}{#if character}<span class="sites">{#each characterLinks(character, at, data.irgSources[character]) as link}<a class="text-link small" href={link.href} target="_blank" rel="noopener" title={link.title}>{link.name} ↗</a>{/each}</span>{/if}</dd></div>
       {/each}
-      {#if ivd}<div><dt>{t('field.ivd')}</dt><dd class:mono={ivd !== 'none'}>{ivd === 'none' ? t('field.ivdNone') : ivd}</dd></div>{/if}
+      {#if ivd}<div><dt>{t('field.ivd')}</dt><dd>{#if ivd === 'none'}{t('field.ivdNone')}{:else}<span class="mono ivs">{ivd}</span><CopyButton text={ivdText(ivd)} label={ivd} />{/if}</dd></div>{/if}
       {#if documents.length}<div><dt>{t('field.documents')}<EditLink field="identity" name={t('field.documents')} /></dt><dd><ul class="docs">{#each documents as doc (`${doc.doc}|${doc.page ?? ''}|${doc.url ?? ''}`)}{@const link = documentUrl(doc.doc, doc.url)}<li>{#if link}<a class="mono text-link" href={link} target="_blank" rel="noopener noreferrer">{doc.doc} ↗</a>{:else}<span class="mono">{doc.doc}</span>{/if}{#if doc.page}{' '}<span class="muted">{formatDocumentPage(doc.page)}</span>{/if}</li>{/each}</ul></dd></div>{/if}
       {#if data.filed.length}<div><dt>{t('field.radical')}<EditLink field="identity" name={t('field.radicalStrokes')} /></dt><dd class="radicals">{#each data.filed as radical, index (radical.path)}{#if index}<span class="muted" aria-hidden="true">›</span>{/if}<a class="character chip-link" href={browseHref(href(), { radical: radical.path })}>{radical.radical}</a>{/each}</dd></div>{:else if entry.radical}<div><dt>{t('field.radical')}<EditLink field="identity" name={t('field.radicalStrokes')} /></dt><dd>{entry.radical}</dd></div>{:else}<div><dt>{t('field.radical')}</dt><dd><EditLink field="identity" name={t('entry.addRadical')} add /></dd></div>{/if}
       {#if entry.strokes != null}<div><dt>{t('field.strokes')}</dt><dd>{entry.strokes}</dd></div>{/if}
@@ -670,6 +671,7 @@
 </div>
 {/if}
 <style>
+  .ivs { white-space:nowrap }
   .removed-notice p { margin: 0 }
   .heading { display:flex; flex-wrap:wrap; align-items:flex-start; justify-content:space-between; gap:12px 16px }
   .head { display:flex; align-items:center; justify-content:space-between; gap:12px }
