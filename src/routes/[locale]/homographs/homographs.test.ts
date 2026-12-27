@@ -157,11 +157,12 @@ test('describes the encoded character from Unihan when no record stands for it',
   await add('徉')
   await add('徉')
   await add('𠷯') // Unihan has neither a reading nor a definition
+  await add('〇') // outside the ideographs Unihan covers
   await add('𠂤')
   await createEntry(db, fields([newClaim('encoding', 'U+200A4', { charset: 'unicode' })]), seen('Shuowen'), [], who)
 
   const { unihan } = await open()
-  expect(Object.keys(unihan).sort()).toEqual(['徉', '𠷯'])
+  expect(Object.keys(unihan).sort()).toEqual(['〇', '徉', '𠷯'])
   expect(unihan['徉']).toEqual({
     definition: 'wonder, rove, stray; hesitating',
     readings: [
@@ -170,12 +171,12 @@ test('describes the encoded character from Unihan when no record stands for it',
     ],
     fields: ['kDefinition', 'kMandarin', 'kCantonese', 'kJapanese', 'kHangul'],
   })
-  expect(unihan['𠷯']).toEqual({ definition: null, readings: [], fields: [] })
+  for (const char of ['𠷯', '〇']) expect(unihan[char]).toEqual({ definition: null, readings: [], fields: [] })
 
   // A table that cannot be read says nothing about the character.
   clearUnihanCache()
   const failing = (async () => new Response('', { status: 500 })) as unknown as typeof fetch
-  expect((await open('', failing)).unihan).toEqual({})
+  expect(Object.keys((await open('', failing)).unihan)).toEqual(['〇'])
 })
 
 test('groups record-to-record and IDS homographs, follows merges, and excludes hidden or merged records', async () => {

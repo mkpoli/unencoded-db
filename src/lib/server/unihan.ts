@@ -131,10 +131,9 @@ export type UnihanUse = {
  * empty use; one whose block could not be read is left out.
  */
 export async function unihanUsesFor(chars: readonly string[], context: UnihanContext): Promise<Record<string, UnihanUse>> {
-  const ideographs = ideographsIn(chars)
-  const { rowOf, failedBlocks } = await rowsFor(ideographs, context)
+  const { rowOf, failedBlocks } = await rowsFor(ideographsIn(chars), context)
   const uses: Record<string, UnihanUse> = {}
-  for (const char of ideographs) {
+  for (const char of new Set(chars)) {
     if (failedBlocks.includes(unihanBlock(char))) continue
     const row = rowOf(char)
     const doculects = (Object.keys(READING_FIELDS) as (keyof typeof READING_FIELDS)[]).filter(doculect => row?.[doculect])
