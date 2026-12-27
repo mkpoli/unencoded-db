@@ -2,7 +2,7 @@
   import IdsGlyph from '$lib/components/IdsGlyph.svelte'
   import Seo from '$lib/components/Seo.svelte'
   import { doculectName } from '$lib/claim-label'
-  import { recordCode } from '$lib/code'
+  import { recordCode, recordPath } from '$lib/code'
   import { href, locale, media, t } from '$lib/t'
   import type { HomographSighting } from '$lib/server/homographs'
   let { data } = $props()
@@ -68,7 +68,7 @@
                 {/if}
                 <td class="cell-record">
                   <div class="record-meta">
-                    <a class="code" href={href(`/entry/${record.id}`)}>{recordCode(record.id)}</a>
+                    <a class="code" href={href(recordPath(record.id))}>{recordCode(record.id)}</a>
                     {#each record.unicodeCodes as code (code)}
                       <span class="badge encoded mono">{code}</span>
                     {/each}
@@ -108,7 +108,7 @@
                       {#each record.sightings as sighting (sighting.id)}
                         <li class="evidence-item">
                           {#if sighting.thumb_key}
-                            <a class="thumb" href={href(`/entry/${record.id}`)} aria-label={t('entry.record', { id: recordCode(record.id) })}>
+                            <a class="thumb" href={href(recordPath(record.id))} aria-label={t('entry.record', { id: recordCode(record.id) })}>
                               <img src={media(sighting.thumb_key)} alt="" loading="lazy" decoding="async" />
                             </a>
                           {/if}
