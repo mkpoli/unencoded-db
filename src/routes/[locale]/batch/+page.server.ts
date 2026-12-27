@@ -67,7 +67,8 @@ export const actions: Actions = {
     if (shots.error) return reject(400, shots.error, values)
     const cited = readSightingFields(form, shots.all)
     if (count > BATCH_ROWS_MAX) return reject(400, 'batchTooMany', values)
-    if (related.length !== relationships.length) return reject(400, 'relatedCharacters', values)
+    // A row's related character is found by its place, so a form that sends any sends one for every row.
+    if ((related.length || relationships.length) && (related.length !== count || relationships.length !== count)) return reject(400, 'relatedCharacters', values)
 
     // Optional shared image: either uploaded once (`shared_image`) or kept from the seed sighting (`seed_media_key`).
     const sharedFile = form.get('shared_image')

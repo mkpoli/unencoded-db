@@ -353,6 +353,20 @@ test('rejects misaligned related-character and relationship arrays without savin
   expect(count('entries')).toBe(0)
 })
 
+test('rejects a related character sent for some rows only', async () => {
+  const { event, count } = fixture()
+  const data = new FormData()
+  data.set('url', 'https://example.test/source')
+  data.append('ids', '⿰山東')
+  data.append('ids', '⿱木木')
+  data.append('row_related_character', '林')
+  data.append('row_related_relationship', 'homograph')
+  const result = await actions.default(event(data)) as any
+  expect(result.status).toBe(400)
+  expect(result.data.error).toBe('relatedCharacters')
+  expect(count('entries')).toBe(0)
+})
+
 test('rejects a related character on a row that names an existing record', async () => {
   const { event, count } = fixture()
   await expect(actions.default(event(form([{ ids: '⿰山東', picture: true }])))).rejects.toMatchObject({ status: 303 })
