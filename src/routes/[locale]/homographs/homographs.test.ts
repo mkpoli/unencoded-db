@@ -100,20 +100,24 @@ test('groups encoded-character homographs side by side, including encoded record
     who,
   )
 
-  // Self-referencing encoded record (should NOT appear)
-  await createEntry(
+  // A record that carries the code point of 一 and documents an unrelated use of it
+  const sameCode = await createEntry(
     db,
     fields([newClaim('encoding', 'U+4E00', { charset: 'unicode' }), homograph('一')], 'han'),
-    seen('Self only'),
+    seen('Same code point'),
     [],
     who,
   )
 
   const page = await open()
   expect(page.next).toBeNull()
-  expect(page.groups).toHaveLength(3)
+  expect(page.groups).toHaveLength(4)
 
   const byChar = new Map(page.groups.map(group => [group.encoded?.char, group]))
+  const g4 = byChar.get('一')!
+  expect(g4.encoded).toEqual({ char: '一', codePoint: 'U+4E00', hasRecord: false })
+  expect(g4.records.map(r => r.id)).toEqual([sameCode])
+
   const g1 = byChar.get('厼')!
   expect(g1.encoded).toEqual({ char: '厼', codePoint: 'U+53BC', hasRecord: false })
   expect(g1.records.map(r => r.id)).toEqual([mulam, bouyei])

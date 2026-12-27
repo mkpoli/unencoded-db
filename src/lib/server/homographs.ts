@@ -364,13 +364,14 @@ async function expandWindow(db: D1Database, seeds: readonly SeedRow[]) {
     leader: HomographCursor
     entries: Set<number>
     chars: Map<string, string> // char -> codePoint
+    claimants: Map<string, Set<number>> // char -> records that say they are a homograph of it
     idsTargets: Set<string>
   }
   const components = new Map<string, Component>()
   const ensure = (root: string, seed: HomographCursor): Component => {
     let comp = components.get(root)
     if (!comp) {
-      comp = { leader: seed, entries: new Set(), chars: new Map(), idsTargets: new Set() }
+      comp = { leader: seed, entries: new Set(), chars: new Map(), claimants: new Map(), idsTargets: new Set() }
       components.set(root, comp)
     }
     return comp
@@ -387,6 +388,7 @@ async function expandWindow(db: D1Database, seeds: readonly SeedRow[]) {
       if (live !== undefined) comp.entries.add(live)
     } else if (target.kind === 'char') {
       comp.chars.set(target.char, target.codePoint)
+      comp.claimants.set(target.char, (comp.claimants.get(target.char) ?? new Set<number>()).add(claim.entry_id))
       for (const entryId of encodedByChar.get(target.char) ?? []) comp.entries.add(entryId)
     } else {
       comp.idsTargets.add(target.ids)
@@ -398,8 +400,14 @@ async function expandWindow(db: D1Database, seeds: readonly SeedRow[]) {
   for (const comp of components.values()) {
     const entryIds = [...comp.entries].sort((a, b) => a - b)
     const firstChar = comp.chars.entries().next().value as [string, string] | undefined
+    // A record may carry the code point and still be a homograph of that character: it documents the
+    // unrelated use, so only another record stands for the character itself.
     const encoded: HomographEncoded | null = firstChar
-      ? { char: firstChar[0], codePoint: firstChar[1], hasRecord: [...(encodedByChar.get(firstChar[0]) ?? [])].some(id => comp.entries.has(id)) }
+      ? {
+          char: firstChar[0],
+          codePoint: firstChar[1],
+          hasRecord: [...(encodedByChar.get(firstChar[0]) ?? [])].some(id => comp.entries.has(id) && !comp.claimants.get(firstChar[0])?.has(id)),
+        }
       : null
     const targetIds = comp.idsTargets.values().next().value ?? null
     if (entryIds.length >= 2 || (entryIds.length === 1 && encoded !== null && !encoded.hasRecord)) {
