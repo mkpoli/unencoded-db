@@ -229,7 +229,7 @@ export const actions: Actions = {
     const who = { actor: person.id, ip: await ipHash(event) }
     let first = 0
     const touched: number[] = []
-    const failed: { row: number; error: 'batchRecord' | 'sightingLimit'; input: { ids: string; record: string; note: string } }[] = []
+    const failed: { row: number; error: 'batchRecord' | 'sightingLimit'; input: (typeof typed)[number] }[] = []
     for (const [i, row] of rows.entries()) {
       const sightingFields = { ...cited, note: row.note.trim() || cited.note }
       if (row.targetId !== null) {
