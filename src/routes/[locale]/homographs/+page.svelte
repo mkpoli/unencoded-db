@@ -3,6 +3,8 @@
   import Seo from '$lib/components/Seo.svelte'
   import { doculectName } from '$lib/claim-label'
   import { recordCode, recordPath } from '$lib/code'
+  import { unihanUrl } from '$lib/links'
+  import { UNIHAN_VERSION } from '$lib/character-tables'
   import { href, locale, media, t } from '$lib/t'
   import type { HomographSighting } from '$lib/server/homographs'
   let { data } = $props()
@@ -38,7 +40,7 @@
           </tr>
         </thead>
         {#each data.groups as group (group.key)}
-          {@const showCounterpart = Boolean(group.encoded && !group.encoded.hasRecord && group.records.length === 1)}
+          {@const showCounterpart = Boolean(group.encoded && !group.encoded.hasRecord)}
           {@const rowCount = group.records.length + (showCounterpart ? 1 : 0)}
           <tbody class="group">
             {#each group.records as record, index (record.id)}
@@ -126,6 +128,7 @@
               </tr>
             {/each}
             {#if showCounterpart && group.encoded}
+              {@const use = data.unihan[group.encoded.char]}
               <tr class="counterpart-row">
                 <td class="cell-record">
                   <div class="record-meta">
@@ -134,9 +137,28 @@
                     <span class="badge">{t('homographs.encodedCounterpart')}</span>
                   </div>
                 </td>
-                <td class="cell-reading"><span class="muted">—</span></td>
-                <td class="cell-meaning"><span class="muted">—</span></td>
-                <td class="cell-evidence"><span class="muted">—</span></td>
+                {#if use?.fields.length}
+                  <td class="cell-reading">
+                    {#if use.readings.length}
+                      <ul class="items">
+                        {#each use.readings as reading (reading.doculect)}
+                          <li><span class="doculect">{doculectName(reading.doculect)}</span><span lang={reading.doculect}>{reading.value}</span></li>
+                        {/each}
+                      </ul>
+                    {:else}
+                      <span class="muted">—</span>
+                    {/if}
+                  </td>
+                  <td class="cell-meaning">
+                    {#if use.definition}<span lang="en">{use.definition}</span>{:else}<span class="muted">—</span>{/if}
+                  </td>
+                  <td class="cell-evidence">
+                    <a class="citation unihan" href={unihanUrl(group.encoded.char)}>Unihan {UNIHAN_VERSION}</a>
+                    <div class="fields muted">{use.fields.join(' · ')}</div>
+                  </td>
+                {:else}
+                  <td class="cell-none muted" colspan="3">{use ? t('homographs.notInUnihan') : '—'}</td>
+                {/if}
               </tr>
             {/if}
           </tbody>
@@ -255,6 +277,9 @@
   .thumb img { inline-size: 100%; block-size: 100%; object-fit: contain }
   .citation { min-width: 0; font-size: 13px; overflow-wrap: anywhere }
   .sighting-count { margin-top: 6px }
+  .unihan { text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px }
+  .unihan:hover { color: var(--accent) }
+  .fields { margin-top: 2px; font-size: 12px; overflow-wrap: anywhere }
 
   .empty { padding: 48px 16px; text-align: center }
   .more { align-self: start }

@@ -1001,6 +1001,7 @@
   "homographs.column.meaning": "Ý nghĩa",
   "homographs.column.evidence": "Bằng chứng",
   "homographs.encodedCounterpart": "Chữ đã mã hóa Unicode",
+  "homographs.notInUnihan": "Unihan không ghi âm đọc và nghĩa",
   "homographs.more": "+{n} mục nữa",
   "stemma.title": "Nguồn gốc",
   "stemma.full": "Sơ đồ đầy đủ",

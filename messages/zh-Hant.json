@@ -1001,6 +1001,7 @@
   "homographs.column.meaning": "釋義",
   "homographs.column.evidence": "證據",
   "homographs.encodedCounterpart": "Unicode已編碼字",
+  "homographs.notInUnihan": "Unihan未收讀音與釋義",
   "homographs.more": "另有{n}筆",
   "stemma.title": "來源譜系",
   "stemma.full": "完整譜系圖",

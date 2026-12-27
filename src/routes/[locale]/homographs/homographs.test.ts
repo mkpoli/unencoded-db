@@ -1,4 +1,5 @@
-import { expect, test } from 'bun:test'
+import { beforeEach, expect, test } from 'bun:test'
+import { readFileSync } from 'node:fs'
 import { newClaim, type Claim } from '$lib/claims'
 import { recordCode } from '$lib/code'
 import { addSighting, createEntry, mergeEntry, setHidden, type EntryFields, type SightingFields, type StoredImage } from '$lib/server/entries'
@@ -20,7 +21,10 @@ import {
 } from '$lib/server/homographs'
 import { createPerson } from '$lib/server/people'
 import { openTestDb } from '$lib/server/testdb'
+import { clearUnihanCache, type UnihanUse } from '$lib/server/unihan'
 import { load } from './+page.server'
+
+beforeEach(() => clearUnihanCache())
 
 const fields = (claims: Claim[], _script = 'han', _scriptOther: string | null = null): EntryFields => ({
   description: null, radical: null, strokes: null, claims,
@@ -38,12 +42,14 @@ async function fixture() {
   const { db, raw } = openTestDb()
   const person = await createPerson(db)
   const who = { actor: person.id, ip: null }
-  const open = async (query = '') => await load({
+  const staticFile = (async (path: string) => new Response(readFileSync(`static${path}`, 'utf8'))) as unknown as typeof fetch
+  const open = async (query = '', fetch = staticFile) => await load({
+    fetch,
     url: new URL(`https://example.test/en/homographs${query}`),
     params: { locale: 'en' },
     locals: {},
     platform: { env: { DB: db } },
-  } as never) as { groups: HomographGroup[]; next: string | null; glyphs: Record<number, string> }
+  } as never) as { groups: HomographGroup[]; next: string | null; glyphs: Record<number, string>; unihan: Record<string, UnihanUse> }
   return { db, raw, who, open }
 }
 
@@ -143,6 +149,33 @@ test('groups encoded-character homographs side by side, including encoded record
   const g3 = byChar.get('乚')!
   expect(g3.encoded).toEqual({ char: '乚', codePoint: 'U+4E5A', hasRecord: false })
   expect(g3.records.map(r => r.id)).toEqual([solo])
+})
+
+test('describes the encoded character from Unihan when no record stands for it', async () => {
+  const { db, who, open } = await fixture()
+  const add = (char: string) => createEntry(db, fields([homograph(char)]), seen(char), [], who)
+  await add('徉')
+  await add('徉')
+  await add('𠷯') // Unihan has neither a reading nor a definition
+  await add('𠂤')
+  await createEntry(db, fields([newClaim('encoding', 'U+200A4', { charset: 'unicode' })]), seen('Shuowen'), [], who)
+
+  const { unihan } = await open()
+  expect(Object.keys(unihan).sort()).toEqual(['徉', '𠷯'])
+  expect(unihan['徉']).toEqual({
+    definition: 'wonder, rove, stray; hesitating',
+    readings: [
+      { value: 'yáng', doculect: 'cmn' }, { value: 'joeng4', doculect: 'yue' },
+      { value: 'ヨウ たちもとおる', doculect: 'ja' }, { value: '양', doculect: 'ko' },
+    ],
+    fields: ['kDefinition', 'kMandarin', 'kCantonese', 'kJapanese', 'kHangul'],
+  })
+  expect(unihan['𠷯']).toEqual({ definition: null, readings: [], fields: [] })
+
+  // A table that cannot be read says nothing about the character.
+  clearUnihanCache()
+  const failing = (async () => new Response('', { status: 500 })) as unknown as typeof fetch
+  expect((await open('', failing)).unihan).toEqual({})
 })
 
 test('groups record-to-record and IDS homographs, follows merges, and excludes hidden or merged records', async () => {

@@ -1001,6 +1001,7 @@
   "homographs.column.meaning": "意味",
   "homographs.column.evidence": "証拠",
   "homographs.encodedCounterpart": "Unicode収録字",
+  "homographs.notInUnihan": "Unihanに読みと意味の記載なし",
   "homographs.more": "ほか{n}件",
   "stemma.title": "出典系統",
   "stemma.full": "系統図全体",

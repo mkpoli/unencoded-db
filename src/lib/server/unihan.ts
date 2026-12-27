@@ -74,6 +74,20 @@ async function readBlock(block: string, context: UnihanContext): Promise<BlockRe
   return promise
 }
 
+/** The rows of the given ideographs, and the blocks that could not be read. */
+async function rowsFor(ideographs: readonly string[], context: UnihanContext) {
+  const loaded = new Map<string, Map<string, UnihanRow>>()
+  const failedBlocks: string[] = []
+  await Promise.all([...new Set(ideographs.map(unihanBlock))].map(async block => {
+    const { rows, error } = await readBlock(block, context)
+    if (error) failedBlocks.push(block)
+    else if (rows.size) loaded.set(block, rows)
+  }))
+  return { rowOf: (char: string) => loaded.get(unihanBlock(char))?.get(char), failedBlocks }
+}
+
+const ideographsIn = (chars: readonly string[]) => [...new Set(chars.filter(char => [...char].length === 1 && isIdeograph(char)))]
+
 /**
  * Looks up Unihan `kIRG_*Source` values and reports any block assets that failed to load
  * (network error, non-404 HTTP error, HTML fallback, or missing context).
@@ -82,19 +96,12 @@ export async function irgSourcesForChecked(
   chars: readonly string[],
   context: UnihanContext,
 ): Promise<{ sources: Record<string, string[]>; failedBlocks: string[] }> {
-  const ideographs = [...new Set(chars.filter(char => [...char].length === 1 && isIdeograph(char)))]
+  const ideographs = ideographsIn(chars)
   if (!ideographs.length) return { sources: {}, failedBlocks: [] }
-  const blocks = [...new Set(ideographs.map(unihanBlock))]
-  const loaded = new Map<string, Map<string, UnihanRow>>()
-  const failedBlocks: string[] = []
-  await Promise.all(blocks.map(async block => {
-    const { rows, error } = await readBlock(block, context)
-    if (error) failedBlocks.push(block)
-    else if (rows.size) loaded.set(block, rows)
-  }))
+  const { rowOf, failedBlocks } = await rowsFor(ideographs, context)
   const sources: Record<string, string[]> = {}
   for (const char of ideographs) {
-    const raw = loaded.get(unihanBlock(char))?.get(char)?.sources
+    const raw = rowOf(char)?.sources
     if (!raw) continue
     const list = raw.split(' ').filter(Boolean)
     if (list.length) sources[char] = list
@@ -108,6 +115,36 @@ export async function irgSourcesForChecked(
  */
 export async function irgSourcesFor(chars: readonly string[], context: UnihanContext): Promise<Record<string, string[]>> {
   return (await irgSourcesForChecked(chars, context)).sources
+}
+
+const READING_FIELDS = { cmn: 'kMandarin', yue: 'kCantonese', ja: 'kJapanese', ko: 'kHangul', vi: 'kVietnamese' } as const
+
+export type UnihanUse = {
+  definition: string | null
+  readings: { value: string; doculect: keyof typeof READING_FIELDS }[]
+  /** The Unihan fields these come from. */
+  fields: string[]
+}
+
+/**
+ * The definition and readings Unihan gives each character. A character Unihan says nothing about has an
+ * empty use; one whose block could not be read is left out.
+ */
+export async function unihanUsesFor(chars: readonly string[], context: UnihanContext): Promise<Record<string, UnihanUse>> {
+  const ideographs = ideographsIn(chars)
+  const { rowOf, failedBlocks } = await rowsFor(ideographs, context)
+  const uses: Record<string, UnihanUse> = {}
+  for (const char of ideographs) {
+    if (failedBlocks.includes(unihanBlock(char))) continue
+    const row = rowOf(char)
+    const doculects = (Object.keys(READING_FIELDS) as (keyof typeof READING_FIELDS)[]).filter(doculect => row?.[doculect])
+    uses[char] = {
+      definition: row?.definition || null,
+      readings: doculects.map(doculect => ({ value: row![doculect], doculect })),
+      fields: [...(row?.definition ? ['kDefinition'] : []), ...doculects.map(doculect => READING_FIELDS[doculect])],
+    }
+  }
+  return uses
 }
 
 /** Clears the in-isolate block cache (for tests). */

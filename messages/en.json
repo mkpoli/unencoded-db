@@ -1001,6 +1001,7 @@
   "homographs.column.meaning": "Meaning",
   "homographs.column.evidence": "Evidence",
   "homographs.encodedCounterpart": "Encoded in Unicode",
+  "homographs.notInUnihan": "Unihan gives no reading or meaning",
   "homographs.more": "+{n} more",
   "stemma.title": "Provenance",
   "stemma.full": "Full stemma",
