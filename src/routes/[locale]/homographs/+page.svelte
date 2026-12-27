@@ -40,17 +40,19 @@
           </tr>
         </thead>
         {#each data.groups as group (group.key)}
-          {@const showCounterpart = Boolean(group.encoded && !group.encoded.hasRecord)}
-          {@const rowCount = group.records.length + (showCounterpart ? 1 : 0)}
+          {@const counterparts = group.encoded.filter(item => !item.hasRecord)}
+          {@const rowCount = group.records.length + counterparts.length + (group.rest.length ? 1 : 0)}
           <tbody class="group">
             {#each group.records as record, index (record.id)}
               <tr class:first={index === 0}>
                 {#if index === 0}
                   <th scope="rowgroup" rowspan={rowCount} class="form-cell">
                     <div class="form-head">
-                      {#if group.encoded}
-                        <span class="form-char">{group.encoded.char}</span>
-                        <span class="form-code mono">{group.encoded.codePoint}</span>
+                      {#if group.encoded.length}
+                        {#each group.encoded as item (item.char)}
+                          <span class="form-char">{item.char}</span>
+                          <span class="form-code mono">{item.codePoint}</span>
+                        {/each}
                         {#if group.formIds}<span class="form-ids muted">{group.formIds}</span>{/if}
                       {:else if group.formIds}
                         <span class="form-plate">
@@ -61,9 +63,6 @@
                         <span class="form-plate"><img src={media(group.formCover)} alt="" loading="lazy" decoding="async" /></span>
                       {:else}
                         <span class="muted">—</span>
-                      {/if}
-                      {#if group.totalRecords > group.records.length}
-                        <a class="badge more-records" href={href(`/?filter=homograph${group.encoded ? `&q=${encodeURIComponent(group.encoded.char)}` : group.formIds ? `&q=${encodeURIComponent(group.formIds)}` : ''}`)}>{t('homographs.more', { n: group.totalRecords - group.records.length })}</a>
                       {/if}
                     </div>
                   </th>
@@ -127,13 +126,13 @@
                 </td>
               </tr>
             {/each}
-            {#if showCounterpart && group.encoded}
-              {@const use = data.unihan[group.encoded.char]}
+            {#each counterparts as item (item.char)}
+              {@const use = data.unihan[item.char]}
               <tr class="counterpart-row">
                 <td class="cell-record">
                   <div class="record-meta">
-                    <span class="counterpart-char">{group.encoded.char}</span>
-                    <span class="badge encoded mono">{group.encoded.codePoint}</span>
+                    <span class="counterpart-char">{item.char}</span>
+                    <span class="badge encoded mono">{item.codePoint}</span>
                     <span class="badge">{t('homographs.encodedCounterpart')}</span>
                   </div>
                 </td>
@@ -153,12 +152,22 @@
                     {#if use.definition}<span lang="en">{use.definition}</span>{:else}<span class="muted">—</span>{/if}
                   </td>
                   <td class="cell-evidence">
-                    <a class="citation unihan" href={unihanUrl(group.encoded.char)}>Unihan {UNIHAN_VERSION}</a>
+                    <a class="citation unihan" href={unihanUrl(item.char)}>Unihan {UNIHAN_VERSION}</a>
                     <div class="fields muted">{use.fields.join(' · ')}</div>
                   </td>
                 {:else}
                   <td class="cell-none muted" colspan="3">{use ? t('homographs.notInUnihan') : '—'}</td>
                 {/if}
+              </tr>
+            {/each}
+            {#if group.rest.length}
+              <tr>
+                <td class="cell-rest" colspan="4">
+                  <div class="record-meta">
+                    <span class="muted">{t('homographs.more', { n: group.rest.length })}</span>
+                    {#each group.rest as id (id)}<a class="code" href={href(recordPath(id))}>{recordCode(id)}</a>{/each}
+                  </div>
+                </td>
               </tr>
             {/if}
           </tbody>

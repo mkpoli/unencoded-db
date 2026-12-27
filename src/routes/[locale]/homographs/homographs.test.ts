@@ -4,19 +4,17 @@ import { newClaim, type Claim } from '$lib/claims'
 import { recordCode } from '$lib/code'
 import { addSighting, createEntry, mergeEntry, setHidden, type EntryFields, type SightingFields, type StoredImage } from '$lib/server/entries'
 import {
+  HOMOGRAPH_GROUP_MAX,
   HOMOGRAPH_PAGE,
   HOMOGRAPH_SIGHTINGS,
   encodedEntriesStatement,
   homographClaimsStatement,
   homographEntriesStatement,
-  homographSeedsStatement,
+  homographRelationsStatement,
   homographSightingsStatement,
-  homographsByEntryStatement,
-  homographsByValueStatement,
   idsEntriesStatement,
-  mergedIntoStatement,
+  liveRecordsStatement,
   parseHomographCursor,
-  resolveMergedCodesStatement,
   type HomographGroup,
 } from '$lib/server/homographs'
 import { createPerson } from '$lib/server/people'
@@ -119,13 +117,13 @@ test('groups encoded-character homographs side by side, including encoded record
   expect(page.next).toBeNull()
   expect(page.groups).toHaveLength(4)
 
-  const byChar = new Map(page.groups.map(group => [group.encoded?.char, group]))
+  const byChar = new Map(page.groups.map(group => [group.encoded[0]?.char, group]))
   const g4 = byChar.get('一')!
-  expect(g4.encoded).toEqual({ char: '一', codePoint: 'U+4E00', hasRecord: false })
+  expect(g4.encoded).toEqual([{ char: '一', codePoint: 'U+4E00', hasRecord: false }])
   expect(g4.records.map(r => r.id)).toEqual([sameCode])
 
   const g1 = byChar.get('厼')!
-  expect(g1.encoded).toEqual({ char: '厼', codePoint: 'U+53BC', hasRecord: false })
+  expect(g1.encoded).toEqual([{ char: '厼', codePoint: 'U+53BC', hasRecord: false }])
   expect(g1.records.map(r => r.id)).toEqual([mulam, bouyei])
   expect(g1.records[0]).toMatchObject({
     readings: [{ value: 'pɔ²', doculect: 'Mulam' }],
@@ -142,12 +140,12 @@ test('groups encoded-character homographs side by side, including encoded record
   })
 
   const g2 = byChar.get('𠂤')!
-  expect(g2.encoded).toEqual({ char: '𠂤', codePoint: 'U+200A4', hasRecord: true })
+  expect(g2.encoded).toEqual([{ char: '𠂤', codePoint: 'U+200A4', hasRecord: true }])
   expect(g2.records.map(r => r.id)).toEqual([encodedRec, homographRec])
   expect(g2.records[0].unicodeCodes).toEqual(['U+200A4'])
 
   const g3 = byChar.get('乚')!
-  expect(g3.encoded).toEqual({ char: '乚', codePoint: 'U+4E5A', hasRecord: false })
+  expect(g3.encoded).toEqual([{ char: '乚', codePoint: 'U+4E5A', hasRecord: false }])
   expect(g3.records.map(r => r.id)).toEqual([solo])
 })
 
@@ -203,11 +201,11 @@ test('groups record-to-record and IDS homographs, follows merges, and excludes h
   const page = await open()
   expect(page.groups).toHaveLength(2)
   const idsGroup = page.groups.find(group => group.formIds === '⿰山東')!
-  expect(idsGroup.encoded).toBeNull()
+  expect(idsGroup.encoded).toEqual([])
   expect(idsGroup.records.map(r => r.id)).toEqual([idsA, idsB])
 
   const recGroup = page.groups.find(group => group.formIds === '⿰木木')!
-  expect(recGroup.encoded).toBeNull()
+  expect(recGroup.encoded).toEqual([])
   expect(recGroup.records.map(r => r.id)).toEqual([keeper, a, c])
 
   // Hiding one member of a 2-record group removes the group
@@ -249,7 +247,7 @@ test('paginates cleanly without duplicating multi-record groups and rejects malf
   expect(second.groups).toHaveLength(3)
   expect(second.next).toBeNull()
 
-  const allChars = [...first.groups, ...second.groups].map(group => group.encoded?.char)
+  const allChars = [...first.groups, ...second.groups].map(group => group.encoded[0]?.char)
   expect(new Set(allChars).size).toBe(HOMOGRAPH_PAGE + 3)
   expect([...first.groups, ...second.groups].every(group => group.records.length === 2)).toBe(true)
 
@@ -262,12 +260,8 @@ test('paginates cleanly without duplicating multi-record groups and rejects malf
 test('every SQL statement uses an index with zero TEMP B-TREE and zero unindexed SCAN', async () => {
   const { db, raw } = await fixture()
   const statements = [
-    homographSeedsStatement(db, null),
-    homographSeedsStatement(db, { entry: 50, id: 10 }),
-    homographsByValueStatement(db, ['厼', 'R+0001']),
-    homographsByEntryStatement(db, [1, 2]),
-    resolveMergedCodesStatement(db, [1, 2]),
-    mergedIntoStatement(db, [1, 2]),
+    homographRelationsStatement(db),
+    liveRecordsStatement(db, [1, 2]),
     encodedEntriesStatement(db, ['U+53BC', 'u+53bc']),
     idsEntriesStatement(db, ['⿰山東']),
     homographEntriesStatement(db, [1, 2]),
@@ -287,45 +281,59 @@ test('every SQL statement uses an index with zero TEMP B-TREE and zero unindexed
   }
 })
 
-test('dropping claims_homograph breaks the indexed seed plan and forces a full scan without the index', async () => {
+test('the relation list needs claims_homograph', async () => {
   const { db, raw } = await fixture()
-  const { sql, values } = homographSeedsStatement(db, null) as unknown as { sql: string; values: unknown[] }
-  const { sql: byValueSql, values: byValueVals } = homographsByValueStatement(db, ['厼']) as unknown as { sql: string; values: unknown[] }
-  raw.exec('DROP INDEX claims_homograph; DROP INDEX claims_homograph_by_value')
-  // With INDEXED BY, SQLite rejects both queries once the partial indexes are gone.
+  const { sql, values } = homographRelationsStatement(db) as unknown as { sql: string; values: unknown[] }
+  raw.exec('DROP INDEX claims_homograph')
   expect(() => raw.query(`EXPLAIN QUERY PLAN ${sql}`).all(...(values as never[]))).toThrow(/no such index: claims_homograph/)
-  expect(() => raw.query(`EXPLAIN QUERY PLAN ${byValueSql}`).all(...(byValueVals as never[]))).toThrow(/no such index: claims_homograph_by_value/)
-  // Even without INDEXED BY, SQLite falls back to a full scan or temp sort without claims_homograph.
-  const unhinted = sql.replace('INDEXED BY claims_homograph', '')
-  const plan = (raw.query(`EXPLAIN QUERY PLAN ${unhinted}`).all(...(values as never[])) as { detail: string }[]).map(row => row.detail).join('\n')
-  expect(plan).toMatch(/SCAN c\b|TEMP B-TREE/)
 })
 
-test('expands multi-hop chains across pages, exposes totalRecords above the cap, and bounds hidden-claim reads', async () => {
-  const { db, raw, who, open } = await fixture()
-  // Chain: 5 -> 4 -> 3 -> 2 -> 1 (5 records linked transitively by R+ code).
+test('lists the members beyond the cap by id', async () => {
+  const { db, who, open } = await fixture()
   const ids: number[] = []
-  for (let i = 0; i < 5; i++) {
-    const claims: Claim[] = [newClaim('meaning', `chain ${i + 1}`)]
-    if (i > 0) claims.push(homograph(recordCode(ids[i - 1])))
-    ids.push(await createEntry(db, fields(claims, 'han'), seen(`C${i + 1}`), [], who))
-  }
-  const page = await open()
-  const chainGroup = page.groups.find(g => g.records.some(r => r.id === ids[4]))
-  expect(chainGroup?.records.map(r => r.id)).toEqual(ids)
-
-  // Group with 13 records reports totalRecords = 13 while capping shown rows at HOMOGRAPH_GROUP_MAX (12).
-  for (let i = 0; i < 13; i++) {
-    await createEntry(db, fields([homograph('厼'), newClaim('meaning', `m${i}`)], 'han'), seen(`M${i}`), [], who)
-  }
-  const bigPage = await open()
-  const big = bigPage.groups.find(g => g.encoded?.char === '厼')
-  expect(big?.records.length).toBe(12)
-  expect(big?.totalRecords).toBe(13)
-
-  // Seed statement returns at most limit rows even when all matching claims belong to hidden entries.
-  raw.exec("INSERT INTO entries(id, created_by, created_at, updated_at, hidden_at) VALUES (9001, (SELECT id FROM people LIMIT 1), '2026', '2026', '2026')")
-  raw.exec("INSERT INTO claims(entry_id, position, key, kind, value, data) VALUES (9001, 0, 'hid00001', 'relation', '木', '{\"relationship\":\"homograph\"}')")
-  const { results } = await homographSeedsStatement(db, null, 1).all<{ entry_id: number; visible: number }>()
-  expect(results).toEqual([expect.objectContaining({ entry_id: 9001, visible: 0 })])
+  for (let i = 0; i < 14; i++) ids.push(await createEntry(db, fields([homograph('厼')]), seen(`M${i}`), [], who))
+  const { groups: [group] } = await open()
+  expect(group.records.map(r => r.id)).toEqual(ids.slice(0, HOMOGRAPH_GROUP_MAX))
+  expect(group.rest).toEqual(ids.slice(HOMOGRAPH_GROUP_MAX))
 })
+
+test('keeps every encoded character a record is a homograph of', async () => {
+  const { db, who, open } = await fixture()
+  const id = await createEntry(db, fields([homograph('一'), homograph('丁')]), seen(), [], who)
+  const { groups, unihan } = await open()
+  expect(groups).toHaveLength(1)
+  expect(groups[0].records.map(r => r.id)).toEqual([id])
+  expect(groups[0].encoded.map(item => item.char).sort()).toEqual(['一', '丁'])
+  expect(Object.keys(unihan).sort()).toEqual(['一', '丁'])
+})
+
+test('a group is whole and listed once however many relations lie between its members', async () => {
+  const { db, who, open } = await fixture()
+  const add = (...claims: Claim[]) => createEntry(db, fields(claims), seen(), [], who)
+  // c and a are homographs of 一, a only through b, which carries the code point.
+  const c = await add(homograph('一'))
+  const b = await add(newClaim('encoding', 'U+4E00', { charset: 'unicode' }))
+  // A chain of 70 records, each naming the one before.
+  const chain = [await add(newClaim('meaning', 'start'))]
+  for (let i = 1; i < 70; i++) chain.push(await add(homograph(recordCode(chain[i - 1]))))
+  // 70 single homographs of different characters, the oldest of which is named again last.
+  const chars = Array.from({ length: 70 }, (_, i) => String.fromCodePoint(0x5000 + i))
+  const singles: number[] = []
+  for (const char of chars) singles.push(await add(homograph(char)))
+  const again = await add(homograph(chars[0]))
+  const a = await add(homograph(recordCode(b)))
+
+  const groups: HomographGroup[] = []
+  let next: string | null = null
+  do {
+    const page = await open(next ? `?after=${next}` : '')
+    groups.push(...page.groups)
+    next = page.next
+  } while (next)
+  const members = groups.map(group => [...group.records.map(r => r.id), ...group.rest])
+  expect(members).toHaveLength(72)
+  expect(members).toContainEqual([c, b, a])
+  expect(members).toContainEqual(chain)
+  expect(members).toContainEqual([singles[0], again])
+  expect(new Set(members.flat()).size).toBe(members.flat().length)
+}, 30000)
