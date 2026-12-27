@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto'
-import { afterEach, expect, test } from 'bun:test'
+import { afterEach, expect, test, spyOn } from 'bun:test'
+import * as pixels from '$lib/server/pixels'
+import { decode, encode } from 'fast-png'
 import { LOCALE_COOKIE } from '$lib/i18n'
 import { handle } from '../../hooks.server'
 import { openTestDb } from '$lib/server/testdb'
@@ -92,7 +94,7 @@ test('the protocol answers its own methods and refuses the rest', async () => {
   expect(result.tools.map((tool: { name: string }) => tool.name)).toEqual([
     'find_similar_records', 'search_records', 'get_record', 'list_tags', 'get_history',
     'add_record', 'add_sighting', 'edit_record', 'edit_sighting', 'edit_source', 'link_sightings',
-    'remove_record', 'remove_sighting', 'merge_records', 'unmerge_record', 'add_comment', 'edit_source_alias', 'create_tag', 'edit_tag', 'restore_revision',
+    'remove_record', 'remove_sighting', 'move_sighting', 'split_sighting', 'merge_records', 'unmerge_record', 'add_comment', 'edit_source_alias', 'create_tag', 'edit_tag', 'restore_revision',
   ])
   expect(result.tools.every((tool: Record<string, unknown>) => !('run' in tool) && (tool.inputSchema as any).type === 'object')).toBe(true)
   expect((await (await send({ jsonrpc: '2.0', id: 3, method: 'resources/list' })).json() as any).error.code).toBe(-32601)
@@ -132,7 +134,7 @@ test('a record is added with its claims, sightings and fetched pictures', async 
       { place: 'A dictionary', title: 'Book', author: 'Someone', report_date: '1936', page: '12', types: ['definition', 'reading'], contexts: ['running_text', 'heading'], vias: [{ url: 'https://example.test/post/1', author: '@poster', publisher: 'X', report_date: '2026-11-14', container: null, source_kind: null, publication_kind: null, volume: null, number: null, quote: '書影 p. 3' }] },
     ],
   })
-  expect(added).toEqual({ failed: false, value: { id: 1, code: 'R+0001', url: `${ORIGIN}/R+0001` } })
+  expect(added).toEqual({ failed: false, value: { id: 1, code: 'R+0001', url: `${ORIGIN}/R+0001`, warnings: [expect.stringContaining('could not be read')] } })
   expect(asked).toEqual(['https://img.example/sign.png'])
   // Some image hosts refuse a request without one.
   expect(agents.at(-1)).toBe(`GlyphAtlasRare/1.0 (+${ORIGIN}/mcp)`)
@@ -968,6 +970,61 @@ test('remove_sighting, merge_records, unmerge_record, get_history, and restore_r
   expect(await call('unmerge_record', { record: 2, agent: { harness: 'Test' } })).toMatchObject({ failed: true })
 })
 
+test('move_sighting and split_sighting check as their pages do and stand under the agent', async () => {
+  const { call, raw, count } = fixture()
+  const agent = { harness: 'Test', model: 'M 1' }
+  await call('add_record', { ids: ['⿰山東'], sightings: [{ place: 'p. 1', url: 'https://example.test/1' }], agent })
+  await call('add_record', { ids: ['⿱山東'], sightings: [{ place: 'p. 2', url: 'https://example.test/2' }], agent })
+  const first = (await call('get_record', { record: 1 })).value.sightings[0].id as number
+  const other = (await call('add_sighting', { record: 1, place: 'p. 3', url: 'https://example.test/3', agent })).value.sighting as number
+  // An agent not seen before gets no row from a call that is refused.
+  const fresh = { harness: 'Other', model: 'M 2' }
+  const people = count('people'), revisions = count('revisions')
+
+  const move = { record: 1, sighting: other, rev: 1, to: 'R+0002', summary: 'Shows ⿱', agent: fresh }
+  expect(await call('move_sighting', { ...move, rev: 2 })).toMatchObject({ failed: true, value: expect.stringContaining('rev 1') })
+  expect(await call('move_sighting', { ...move, rev: undefined })).toMatchObject({ failed: true })
+  expect(await call('move_sighting', { ...move, to: 1 })).toMatchObject({ failed: true, value: 'This evidence is on that record already.' })
+  expect(await call('move_sighting', { ...move, to: 9 })).toMatchObject({ failed: true, value: 'That record does not exist.' })
+  expect(await call('move_sighting', { ...move, record: 2 })).toMatchObject({ failed: true, value: expect.stringContaining('no sighting') })
+  const split = { record: 1, sighting: other, rev: 1, ids: ['⿺辶東'], summary: 'Another form', agent: fresh }
+  expect(await call('split_sighting', { ...split, rev: 2 })).toMatchObject({ failed: true, value: expect.stringContaining('rev 1') })
+  expect(await call('split_sighting', { ...split, ids: undefined })).toMatchObject({ failed: true, value: expect.stringContaining('undescribed') })
+  expect(await call('split_sighting', { ...split, ids: ['⿱木'] })).toMatchObject({ failed: true })
+  expect(await call('split_sighting', { ...split, ids: ['⿰山東'] })).toMatchObject({ failed: true, value: expect.stringContaining('describes this form already') })
+  expect(await call('split_sighting', { ...split, ids: ['⿱山東'] })).toMatchObject({ failed: true, value: expect.stringMatching(/R\+0002.*move_sighting/) })
+  expect(await call('split_sighting', { ...split, tags: ['nom'] })).toMatchObject({ failed: true, value: expect.stringContaining('edit_record') })
+  expect(await call('split_sighting', { ...split, meanings: [{ text: 'a fish', evidence: [other] }] })).toMatchObject({ failed: true, value: expect.stringContaining('edit_record') })
+  const lone = (await call('get_record', { record: 2 })).value.sightings[0].id as number
+  expect(await call('move_sighting', { ...move, record: 2, sighting: lone, to: 1 })).toMatchObject({ failed: true, value: expect.stringContaining('only evidence') })
+  expect(await call('split_sighting', { ...split, record: 2, sighting: lone })).toMatchObject({ failed: true, value: expect.stringContaining('only evidence') })
+  expect([count('people'), count('revisions'), count('entries')]).toEqual([people, revisions, 2])
+
+  expect(await call('move_sighting', move)).toMatchObject({ failed: false, value: { sighting: other, from: { id: 1 }, to: { id: 2 }, moved: true } })
+  expect((await call('get_record', { record: 2 })).value.sightings.map((s: { id: number }) => s.id)).toContain(other)
+  expect(await call('move_sighting', { ...move, record: 2, to: 1 })).toMatchObject({ failed: false })
+
+  expect(await call('split_sighting', { ...split, meanings: [{ text: 'a fish' }] })).toMatchObject({ failed: false, value: { sighting: other, from: { id: 1 }, record: { id: 3, code: 'R+0003' }, split: true } })
+  const made = (await call('get_record', { record: 3 })).value
+  expect(made.sightings.map((s: { id: number }) => s.id)).toEqual([other])
+  expect(made.claims.map((claim: { kind: string; value: string }) => [claim.kind, claim.value])).toEqual([['ids', '⿺辶東'], ['meaning', 'a fish']])
+  const plain = (await call('add_sighting', { record: 1, place: 'p. 5', url: 'https://example.test/5', agent })).value.sighting as number
+  expect(await call('split_sighting', { ...split, sighting: plain, ids: undefined, undescribed: true })).toMatchObject({ failed: false, value: { record: { id: 4 } } })
+  const bare = (await call('get_record', { record: 4 })).value
+  expect([bare.claims, bare.sightings.map((s: { id: number }) => s.id)]).toEqual([[], [plain]])
+  const written = raw.query("SELECT r.entry_id, r.agent, r.summary, p.agent AS person, p.agent_model, p.merged_into FROM revisions r JOIN people p ON p.id = r.actor WHERE json_extract(r.snapshot, '$.moved') IS NOT NULL ORDER BY r.id").all() as Record<string, unknown>[]
+  expect(written).toHaveLength(8)
+  for (const row of written) expect(row).toMatchObject({ agent: 1, person: 1, agent_model: 'M 2', merged_into: 'testcmd00001' })
+  expect(written.filter(row => row.entry_id === 3)).toMatchObject([{ summary: 'Another form' }])
+
+  expect(await call('merge_records', { record: 3, duplicate_of: 1, agent })).toMatchObject({ failed: false })
+  // Evidence that came with the merged record is all that record had.
+  expect(await call('move_sighting', { ...move, to: 2 })).toMatchObject({ failed: true, value: expect.stringContaining('merged record') })
+  const spare = (await call('add_sighting', { record: 2, place: 'p. 4', url: 'https://example.test/4', agent })).value.sighting as number
+  expect(await call('move_sighting', { ...move, record: 2, sighting: spare, to: 3 })).toMatchObject({ failed: true, value: expect.stringContaining('Write to R+0001') })
+  expect((await call('get_record', { record: 1 })).value.sightings.map((s: { id: number }) => s.id)).toEqual([first, other])
+})
+
 test('moderator MCP tools are advertised and callable only by unbanned moderators, even when writes are paused', async () => {
   const { db, raw, send, call } = fixture({ WRITES_PAUSED: '1' })
   const tokenHash = (token: string) => createHash('sha256').update(token).digest('hex')
@@ -1318,4 +1375,151 @@ test('a simplification distinguishes the source character from the model record'
       expected.map(([character, relationship], index) => ({ value: character, data: { relationship }, evidence: [value.sightings[index].id] })),
     )
   }
+})
+
+/** A page of box-shaped characters, 40 pixels a side and 60 apart, from (20, 20). `size` makes another picture of the same page. */
+function inkPage(size = 260) {
+  const data = new Uint8Array(size * size).fill(235)
+  for (let v = 0; v < size; v++) for (let u = 0; u < size; u++) {
+    const x = (u + 40) % 60, y = (v + 40) % 60
+    if (u >= 20 && v >= 20 && x < 40 && y < 40 && (x % 18 < 4 || y % 18 < 4) && u < 200 && v < 200) data[v * size + u] = 30
+  }
+  return encode({ width: size, height: size, data, channels: 1 })
+}
+const page = 'https://img.example/page.png'
+const inked = () => pictures(url => new Response(inkPage(url.includes('other') ? 270 : 260) as BodyInit, { headers: { 'content-type': 'image/png' } }))
+const marked = (box: number[], url = page) => ({ place: 'A book', title: 'Book', pictures: [{ url, marks: [box] }] })
+
+test('a box on blank paper is refused before anything is stored, and one through strokes is stored with a warning', async () => {
+  const { call, count, objects } = fixture()
+  inked()
+  const blank = await call('add_record', { ids: ['⿰山東'], sightings: [marked([206, 150, 40, 40])] })
+  expect(blank).toMatchObject({ failed: true, value: expect.stringContaining('blank paper') })
+  expect([count('entries'), count('sightings'), objects.size]).toEqual([0, 0, 0])
+  const cut = await call('add_record', { ids: ['⿰山東'], sightings: [marked([98, 77, 46, 46])] })
+  expect(cut.failed).toBe(false)
+  expect(cut.value.warnings).toEqual([expect.stringContaining('[98, 77, 46, 46] cuts through strokes')])
+  const whole = await call('add_record', { ids: ['⿰山西'], sightings: [marked([77, 77, 46, 46])] })
+  expect(whole.value.warnings).toBeUndefined()
+})
+
+test('the same picture and box twice is refused on one record and told on another', async () => {
+  const { call, count } = fixture()
+  inked()
+  const box = [77, 77, 46, 46], next = [17, 77, 46, 46]
+  expect(await call('add_record', { ids: ['⿰山東'], sightings: [marked(box), { ...marked(box), title: 'Other title' }] })).toMatchObject({ failed: true, value: expect.stringContaining('twice') })
+  expect(count('entries')).toBe(0)
+  await call('add_record', { ids: ['⿰山東'], sightings: [marked(box)] })
+  expect(await call('add_sighting', { record: 1, ...marked(box) })).toMatchObject({ failed: true, value: expect.stringContaining('R+0001, sighting 1, already shows') })
+  expect(await call('add_sighting', { record: 1, from_sighting: 1, marks: [box] })).toMatchObject({ failed: true, value: expect.stringContaining('sighting 1') })
+  expect((await call('add_sighting', { record: 1, ...marked(next) })).value.warnings).toBeUndefined()
+  // One box of several repeated is the same evidence too, and the answer names it.
+  const several = { place: 'A book', pictures: [{ url: page, marks: [[137, 137, 46, 46], box] }] }
+  expect((await call('add_sighting', { record: 1, ...several })).value).toContain('[77, 77, 46, 46]')
+  // Another file of the same page is another picture.
+  expect((await call('add_sighting', { record: 1, ...marked(box, 'https://img.example/other.png') })).value.warnings).toBeUndefined()
+  const second = await call('add_record', { ids: ['⿰山西'], sightings: [marked([78, 77, 46, 46])] })
+  expect(second.value.warnings).toEqual([expect.stringContaining('R+0001, sighting 1, already marks the place')])
+})
+
+test('an edit is held to the marks it changes', async () => {
+  const { call, raw } = fixture()
+  inked()
+  await call('add_record', { ids: ['⿰山東'], sightings: [marked([77, 77, 46, 46]), marked([17, 77, 46, 46])] })
+  // A box that came in before the check, such as one drawn by a person on the page.
+  raw.run("UPDATE sighting_media SET box = '[[206,150,40,40]]' WHERE sighting_id = 1")
+  const [first] = (await call('get_record', { record: 1 })).value.sightings
+  const kept = { url: first.pictures[0].url, marks: first.pictures[0].marks }
+  expect(await call('edit_sighting', { record: 1, sighting: 1, rev: 1, place: 'Another book', pictures: [kept] })).toMatchObject({ failed: false, value: { rev: 2 } })
+  expect((await call('edit_sighting', { record: 1, sighting: 1, rev: 2, pictures: [{ url: kept.url, marks: [[207, 150, 40, 40]] }] })).value).toContain('blank paper')
+  expect((await call('edit_sighting', { record: 1, sighting: 1, rev: 2, pictures: [{ url: kept.url, marks: [[17, 77, 46, 46]] }] })).value).toContain('sighting 2, already shows')
+  // The old mark stays while another is added beside it, and the same mark twice is refused.
+  const both = await call('edit_sighting', { record: 1, sighting: 1, rev: 2, pictures: [{ url: kept.url, marks: [[206, 150, 40, 40], [77, 137, 46, 46]] }] })
+  expect(both).toMatchObject({ failed: false, value: { rev: 3 } })
+  expect((await call('edit_sighting', { record: 1, sighting: 1, rev: 3, pictures: [{ url: kept.url, marks: [[77, 137, 46, 46]] }, { url: kept.url, marks: [[77, 137, 46, 46]] }] })).value).toContain('twice')
+  const moved = await call('edit_sighting', { record: 1, sighting: 1, rev: 3, pictures: [{ url: kept.url, marks: [[137, 77, 46, 46]] }] })
+  expect(moved).toMatchObject({ failed: false, value: { rev: 4 } })
+  expect(moved.value.warnings).toBeUndefined()
+})
+
+test('a description missing from its own quotation is told, on each tool that can bring it in', async () => {
+  const { call } = fixture()
+  const quoting = (text: string) => ({ ...sighting, quotes: [{ text }] })
+  const added = await call('add_record', { ids: ['⿰口杉'], sightings: [quoting('⿰口彬，pin')] })
+  expect(added.value.warnings).toEqual([expect.stringMatching(/⿰口彬.*⿰口杉/)])
+  expect((await call('add_sighting', { record: 1, ...quoting('⿰口杉') })).value.warnings).toBeUndefined()
+  expect((await call('add_sighting', { record: 1, ...quoting('⿱口杉') })).value.warnings).toHaveLength(1)
+  expect((await call('edit_sighting', { record: 1, sighting: 2, rev: 1, quotes: [{ text: '⿰口林' }] })).value.warnings).toHaveLength(1)
+  expect((await call('edit_sighting', { record: 1, sighting: 2, rev: 2, page: '3' })).value.warnings).toBeUndefined()
+  expect((await call('edit_record', { record: 1, rev: 1, description: 'A note.' })).value.warnings).toBeUndefined()
+  expect((await call('edit_record', { record: 1, rev: 2, ids: ['⿰口彭'] })).value.warnings).toHaveLength(1)
+})
+
+test('a reading with a letter its work uses nowhere else is told', async () => {
+  const { call, raw } = fixture()
+  const from = { place: 'A page', title: 'Word list', url: 'https://example.test/list' }
+  const reading = (text: string, doculect = 'pcc') => ({ text, doculect, evidence: [1] })
+  await call('add_record', { ids: ['⿰山東'], readings: [reading('mɯ5')], sightings: [from] })
+  // The work's other readings, on records of their own.
+  raw.exec('CREATE TEMP TABLE numbers AS WITH RECURSIVE n(value) AS (VALUES(2) UNION ALL SELECT value + 1 FROM n WHERE value < 60) SELECT value FROM n')
+  raw.exec(`INSERT INTO entries SELECT ${(raw.query("SELECT name FROM pragma_table_info('entries')").all() as { name: string }[]).map(({ name }) => name === 'id' ? 'n.value' : `e.${name}`).join(', ')} FROM entries e, numbers n WHERE e.id = 1`)
+  raw.exec(`INSERT INTO sightings SELECT ${(raw.query("SELECT name FROM pragma_table_info('sightings')").all() as { name: string }[]).map(({ name }) => name === 'id' || name === 'entry_id' || name === 'first_entry' ? 'n.value' : `s.${name}`).join(', ')} FROM sightings s, numbers n WHERE s.id = 1`)
+  raw.exec("INSERT INTO claims(entry_id, position, key, kind, value, data, sightings) SELECT n.value, 9, 'reading1', 'reading', 'mɯ5', '{\"doculect\":\"pcc\"}', json_array(n.value) FROM numbers n")
+  const strange = await call('add_record', { ids: ['⿰山西'], readings: [reading('mu5')], sightings: [from] })
+  expect(strange.value.warnings).toEqual([expect.stringMatching(/mu5 uses u,.*Word list/)])
+  expect((await call('add_record', { ids: ['⿰山南'], readings: [reading('mɯ5'), reading('mu5', 'cmn')], sightings: [from] })).value.warnings).toBeUndefined()
+  const { rev } = (await call('get_record', { record: strange.value.id })).value
+  expect((await call('edit_record', { record: strange.value.id, rev, description: 'A note.' })).value.warnings).toBeUndefined()
+})
+
+test('an answer shows each place its call marked, with the box in red and the description to compare it with', async () => {
+  const { send, ensureAuth } = fixture()
+  inked()
+  let id = 0
+  const answer = async (name: string, args: unknown) => (await (await send({ jsonrpc: '2.0', id: ++id, method: 'tools/call', params: { name, arguments: args } }, ensureAuth())).json() as any).result.content as { type: string; text?: string; data?: string; mimeType?: string }[]
+  const added = await answer('add_record', { ids: ['⿰山東'], sightings: [{ place: 'A book', pictures: [{ url: page, marks: [[77, 77, 46, 46], [17, 77, 46, 46]] }] }] })
+  expect(added.map(part => part.type)).toEqual(['text', 'text', 'text', 'image', 'text', 'image'])
+  expect(added[1].text).toContain('compare the character inside the box with the description ⿰山東')
+  expect([added[2].text, added[4].text]).toEqual(['Newly marked picture 1, box [77, 77, 46, 46]:', 'Newly marked picture 1, box [17, 77, 46, 46]:'])
+  expect(added[3].mimeType).toBe('image/png')
+  const view = decode(Buffer.from(added[3].data!, 'base64'))
+  expect(Math.max(view.width, view.height)).toBe(320)
+  const reds = Array.from({ length: view.width * view.height }, (_, at) => view.data.slice(at * view.channels, at * view.channels + 3)).filter(([r, g, b]) => r > 180 && g < 60 && b < 80)
+  expect(reds.length).toBeGreaterThan(200)
+  // A refused box is shown where it stands; an edit shows the marks it adds, and none when it adds none.
+  expect((await answer('add_sighting', { record: 1, ...marked([206, 150, 40, 40]) })).map(part => part.type)).toEqual(['text', 'text', 'text', 'image'])
+  const again = await answer('add_sighting', { record: 1, ...marked([17, 77, 46, 46]) })
+  expect(again.map(part => part.type)).toEqual(['text', 'text', 'text', 'image'])
+  expect(again[0].text).toMatch(/already shows.*Nothing was saved/)
+  const moved = await answer('edit_sighting', { record: 1, sighting: 1, rev: 1, pictures: [{ url: JSON.parse((await answer('get_record', { record: 1 }))[0].text!).sightings[0].pictures[0].url, marks: [[77, 77, 46, 46], [137, 77, 46, 46]] }] })
+  expect(moved.filter(part => part.type === 'text').at(-1)?.text).toBe('Newly marked picture 1, box [137, 77, 46, 46]:')
+  expect(moved.filter(part => part.type === 'image')).toHaveLength(1)
+  expect(await answer('edit_sighting', { record: 1, sighting: 1, rev: 2, page: '4' })).toHaveLength(1)
+})
+
+test('a marked place that cannot be shown is told, on a stored entry and on a refused one', async () => {
+  const { call } = fixture()
+  inked()
+  const draw = spyOn(pixels, 'boxView').mockRejectedValue(new Error('no renderer')), log = spyOn(console, 'warn').mockImplementation(() => {})
+  try {
+    const stored = await call('add_record', { ids: ['⿰山東'], sightings: [marked([77, 77, 46, 46])] })
+    expect(stored).toMatchObject({ failed: false, value: { warnings: [expect.stringContaining('One marked place could not be shown')] } })
+    expect((await call('add_sighting', { record: 1, ...marked([206, 150, 40, 40]) })).value).toMatch(/blank paper.*could not be shown.*Nothing was saved/)
+  } finally { draw.mockRestore(); log.mockRestore() }
+})
+
+test('evidence is not moved to a record that shows the same picture and box already', async () => {
+  const { call, raw } = fixture()
+  inked()
+  const box = [77, 77, 46, 46], next = [17, 77, 46, 46]
+  await call('add_record', { ids: ['⿰山東'], sightings: [marked(box), marked(next)] })
+  await call('add_record', { ids: ['⿰山西'], sightings: [marked(box)] })
+  const move = { record: 1, sighting: 1, rev: 1, to: 2, agent: { harness: 'Test' } }
+  const same = await call('move_sighting', move)
+  expect(same).toMatchObject({ failed: true, value: expect.stringMatching(/R\+0002, sighting 3, already shows .*Nothing was moved.*remove_sighting/) })
+  expect(raw.query('SELECT entry_id FROM sightings WHERE id = 1').get()).toEqual({ entry_id: 1 })
+  // A box one sighting holds twice, from before the check, does not hold back its move.
+  raw.run(`UPDATE sighting_media SET box = '[[17,77,46,46],[17,77,46,46]]' WHERE sighting_id = 2`)
+  expect(await call('move_sighting', { ...move, sighting: 2 })).toMatchObject({ failed: false, value: { moved: true } })
+  expect(raw.query('SELECT entry_id FROM sightings WHERE id = 2').get()).toEqual({ entry_id: 2 })
 })

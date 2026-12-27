@@ -8,11 +8,13 @@
   import Seo from '$lib/components/Seo.svelte'
   import FontDownload from '$lib/components/FontDownload.svelte'
   import GlyphStyleTabs from '$lib/components/GlyphStyleTabs.svelte'
+  import ShapeInputBar from '$lib/components/ShapeInputBar.svelte'
   import type { PageProps } from './$types'
 
   let { data }: PageProps = $props()
   const glyph = (id: number) => String.fromCodePoint(privateCode(id))
   const rows = $derived(data.catalogue.records)
+  const availableIds = $derived(new Set(rows.map(row => row.id)))
   const positions = $derived(new Map(rows.map((row, index) => [glyph(row.id), index])))
   const pageSize = 24
   const sampleLimit = 256
@@ -98,6 +100,7 @@
       <span role="status">{previewState === 'loading' || previewState === 'retrying' ? t('about.fontPreparing') : previewState === 'error' ? t('fonts.previewError') : failedCount ? t('fonts.partial', { n: failedCount }) : ''}</span>
       {#if previewState === 'error' || failedCount}<button class="button" disabled={previewState === 'retrying'} onclick={() => retry++}>{t('fonts.retry')}</button>{/if}
     </div>
+    <ShapeInputBar compact allowedIds={availableIds} onpick={item => insert(glyph(item.id))} />
   </section>
   <section>
     <div class="toolbar gallery-head">

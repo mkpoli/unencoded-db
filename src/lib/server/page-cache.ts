@@ -4,7 +4,8 @@ import { isLocale } from '$lib/i18n'
 import { sessionName } from '$lib/server/people'
 
 const EDGE_CACHE_CONTROL = 'public, max-age=300'
-const CLIENT_CACHE_CONTROL = 'public, max-age=30, stale-while-revalidate=60'
+// Private, because the SvelteKit adapter keeps a public answer by its address alone and serves it before the hooks read a cookie.
+const CLIENT_CACHE_CONTROL = 'private, max-age=30, stale-while-revalidate=60'
 
 // Localized pages that hold account-specific state, forms, or live-only views must never be shared in edge cache.
 const PRIVATE_SUBPATH = /^\/(me|new|batch|moderate|notifications|favourites|fonts)(?:\/|$)|\/(edit|new|move|split|card\.png)$|\/sighting(?:\/|$)/
@@ -17,20 +18,18 @@ export type PageCache = {
 export const defaultPageCache = (): PageCache | null =>
   (globalThis as unknown as { caches?: { default?: PageCache } }).caches?.default ?? null
 
-function stripDataSuffix(subpath: string) {
-  return subpath.endsWith('/__data.json') ? subpath.slice(0, -'/__data.json'.length) || '/' : subpath
-}
-
 /**
  * Returns the edge-cache key for an anonymous, read-only localized page request, or `null` when
  * the request must bypass the shared page cache.
  */
-export function pageCacheKey(event: Pick<RequestEvent, 'request' | 'url' | 'cookies' | 'locals'>): Request | null {
+export function pageCacheKey(event: Pick<RequestEvent, 'request' | 'url' | 'cookies' | 'locals' | 'isDataRequest'>): Request | null {
   if (event.request.method !== 'GET') return null
+  // SvelteKit takes `/__data.json` and `x-sveltekit-invalidated` off `event.url`, so a data request would share the key of its page and be answered with HTML.
+  if (event.isDataRequest) return null
   if (event.request.headers.has('authorization')) return null
   const first = event.url.pathname.split('/')[1]
   if (!isLocale(first)) return null
-  const subpath = stripDataSuffix(event.url.pathname.slice(first.length + 1) || '/')
+  const subpath = event.url.pathname.slice(first.length + 1) || '/'
   if (PRIVATE_SUBPATH.test(subpath)) return null
   if (event.cookies.get(sessionName(event))) return null
   if (event.cookies.get(BROWSE_PREFS_COOKIE)) return null
@@ -47,11 +46,11 @@ export function pageCacheKey(event: Pick<RequestEvent, 'request' | 'url' | 'cook
   return new Request(key.href, { method: 'GET' })
 }
 
-export function isCacheablePageResponse(pathname: string, response: Response) {
+export function isCacheablePageResponse(response: Response) {
   if (response.status !== 200) return false
   if (response.headers.has('set-cookie')) return false
   if (response.headers.has('cache-control')) return false
-  return response.headers.get('x-sveltekit-page') === 'true' || pathname.endsWith('/__data.json')
+  return response.headers.get('x-sveltekit-page') === 'true'
 }
 
 function withClientHeaders(response: Response, hit: boolean) {

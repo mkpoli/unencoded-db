@@ -28,6 +28,7 @@ export const KIND_LABELS: Record<ClaimKind, `${string}.${string}`> = {
   reading: 'field.reading',
   meaning: 'field.meaning',
   encoding: 'field.encodings',
+  shape_code: 'field.shapeCodes',
   document: 'field.documents',
   relation: 'field.relatedCharacters',
   ivd: 'field.ivd',
@@ -40,6 +41,8 @@ export function formatClaim(claim: Claim, claims: Claim[], { locale, t, labels }
   switch (claim.kind) {
     case 'encoding':
       return `${registryLabel(String(claim.data?.charset ?? ''))} ${claim.value}`
+    case 'shape_code':
+      return `${t(`input.method.${String(claim.data?.method ?? '')}`)} ${claim.value}`
     case 'document': {
       const label = formatDocument(claim.value, typeof claim.data?.page === 'string' ? claim.data.page : null)
       const url = typeof claim.data?.url === 'string' ? claim.data.url : ''

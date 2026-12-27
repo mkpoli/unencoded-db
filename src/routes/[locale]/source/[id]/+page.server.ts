@@ -12,12 +12,15 @@ import { editSourceAlias, sourceAliasChanges, sourceAliases } from '$lib/server/
 import { archiveNow, offersArchiveNow } from '$lib/server/archive'
 import { editSourceArchive, sourceArchiveChanges, sourceArchives } from '$lib/server/source-archives'
 import { ARCHIVE_URL_MAX, archiveUrl } from '$lib/source-archives'
+import { sourceSightingSortOf } from '$lib/order'
 import type { Actions, PageServerLoad } from './$types'
 
 export const load: PageServerLoad = async (event) => {
   const id = positiveId(event.params.id)
   if (!id) error(404)
-  const found = await sourcePage(env(event).DB, id)
+  const sort = sourceSightingSortOf(event.url.searchParams.get('sort'))
+  if (!sort) error(404)
+  const found = await sourcePage(env(event).DB, id, sort)
   if (!found) error(404)
   const glyphs = await tileGlyphs(event.platform, event.url.origin, [...found.sightings.map(sighting => sighting.tile), ...found.namedIn.map(item => item.tile)], event.locals.glyphStyle)
   const cursor = (name: string) => {
@@ -37,7 +40,7 @@ export const load: PageServerLoad = async (event) => {
     ...lineage.cites.map(peer => peer.report_date),
     ...lineage.citedBy.map(peer => peer.report_date),
   ])
-  return { ...found, glyphs, dates, aliases, copy, lineage, ...history, before, archives, archiveChanges: archiveHistory.changes, olderArchives: archiveHistory.older, archivesBefore,
+  return { ...found, sort, glyphs, dates, aliases, copy, lineage, ...history, before, archives, archiveChanges: archiveHistory.changes, olderArchives: archiveHistory.older, archivesBefore,
     archiveNow: offersArchiveNow(found.source.url, archives), syncMax: SHARED_SYNC_MAX }
 }
 

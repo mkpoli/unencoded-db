@@ -4,6 +4,7 @@ import { readDates, sightingDates } from '$lib/server/date-readings'
 // the same readers, limits and store, so a record an agent adds is checked exactly as one typed into /new.
 // The tool names, schemas and result shapes follow the Model Context Protocol, revision 2025-11-25
 // (https://modelcontextprotocol.io/specification/2025-11-25/server/tools).
+import { Buffer } from 'node:buffer'
 import { isHttpError, type RequestEvent } from '@sveltejs/kit'
 import { idsLevels, isDescription } from 'ids-input'
 import { creatorKey, newClaimKey, primaryIdsOf, type Claim, type ClaimKind } from '$lib/claims'
@@ -22,14 +23,16 @@ import { candidates } from '$lib/server/candidates'
 import { addComment, cleanComment, commentsOf, setCommentHidden } from '$lib/server/comments'
 import { createTag, implyTag, moveTag, renameTag, tagList, taxonomy, unimplyTag } from '$lib/server/tags'
 import { exactTagMatches, extractHashTags } from '$lib/tag-search'
-import { addSighting, CITATION_FIELDS, citesEvidence, CiteValidationError, createEntry, editEntry, editSighting, editSource, ENTRY_HISTORY_PAGE, getEntry, getEntryRow, getSighting, getVisibleSource, heldPictures, history, linkedSightings, linkSightings, list, mediaVisible, mergeEntry, mergedInto, namedVias, openReports, preserveHiddenCites, putBackEntry, putBackSighting, rawCitesOfSighting, readBoxes, readCitationFields, readEntryFields, readSightingFields, redactRevision, removeEntry, removeSighting, resolveReport, restoreSighting, sameIds, SEARCH_LENGTH_MAX, SEARCH_TEXT_TERMS_MAX, setHidden, SHARED_SYNC_MAX, SIGHTING_FIELDS, SightingLimitError, SIGHTINGS_MAX, syncLinkedSightings, unmergeEntry, validateBatchCites, validateCiteTargets, viaKey, viaRows, type Cite, type SightingFields, type StoredImage, type ViaPicture } from '$lib/server/entries'
+import { addSighting, CITATION_FIELDS, citesEvidence, CiteValidationError, createEntry, describedBy, editEntry, editSighting, editSource, ENTRY_HISTORY_PAGE, getEntry, getEntryRow, getSighting, getVisibleSource, heldPictures, history, linkedSightings, linkSightings, list, mediaVisible, mergeEntry, mergedInto, moveSighting, namedVias, openReports, preserveHiddenCites, putBackEntry, putBackSighting, rawCitesOfSighting, readBoxes, readCitationFields, readEntryFields, readSightingFields, redactRevision, removeEntry, removeSighting, resolveReport, restoreSighting, sameIds, SEARCH_LENGTH_MAX, SEARCH_TEXT_TERMS_MAX, setHidden, SHARED_SYNC_MAX, SIGHTING_FIELDS, SightingLimitError, SIGHTINGS_MAX, splitSighting, standsAlone, syncLinkedSightings, unmergeEntry, validateBatchCites, validateCiteTargets, viaKey, viaRows, type Cite, type SightingFields, type StoredImage, type ViaPicture } from '$lib/server/entries'
 import { chargeWrites, env, guardWrite, ipHash } from '$lib/server/guard'
 import { archiveCited } from '$lib/server/archive'
+import { checkInk, checkQuotes, checkReadings, checkRepeats, type MarkedPicture, type View } from '$lib/server/entry-check'
 import { citedBy, notifyIndexNow } from '$lib/server/indexnow'
 import { IRG_ORT_BATCH_MAX, OrtAttributionError, syncOrtBatch } from '$lib/server/irg-ort-sync'
 import { MAX_WRITE_BODY } from '$lib/server/body-limit'
 import { MAX_IMAGE, prepareImage, sniff } from '$lib/server/image'
 import { pagesOf } from '$lib/pdf-pages'
+import { boxesOf } from '$lib/picture'
 import { heavyJpx, isPdf, JPX_PIXELS, PDF_SIDE, renderPdfPage } from '$lib/server/pdf'
 import { AGENT_NAME_MAX, agentWriter, cleanAgentName, type AgentSaid } from '$lib/server/people'
 import { entrySnapshot, revisionDates, revisionFields, sightingSnapshot } from '$lib/server/revisions'
@@ -37,10 +40,26 @@ import { editSourceAlias } from '$lib/server/source-aliases'
 import { described, storeImages, type ReadImage } from '../_submission.server'
 
 type Json = Record<string, unknown>
-export type ToolResult = { content: { type: 'text'; text: string }[]; isError?: boolean }
+type Content = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string }
+export type ToolResult = { content: Content[]; isError?: boolean }
 
 /** What a tool answers in place of a result, in words the agent can act on. */
-class Refusal extends Error {}
+class Refusal extends Error {
+  constructor(message: string, readonly views: readonly View[] = []) { super(message) }
+}
+
+/** What a tool answers together with views of the places its call marked. */
+class Shown {
+  constructor(readonly value: Json, readonly views: readonly View[], readonly claims: readonly Claim[]) {}
+}
+const viewsOf = (views: readonly View[], words: string): Content[] => views.length ? [
+  { type: 'text', text: words },
+  ...views.flatMap(({ picture, box, png }): Content[] => [{ type: 'text', text: `Newly marked picture ${picture}, box [${box.join(', ')}]:` }, { type: 'image', data: Buffer.from(png).toString('base64'), mimeType: 'image/png' }]),
+] : []
+function compareWith(claims: readonly Claim[]) {
+  const ids = claims.filter(claim => claim.kind === 'ids').map(claim => claim.value).join(', ')
+  return `Below is each place you marked, with the box in red. You must compare the character inside the box with the description${ids ? ` ${ids}` : ' of this record'}, component by component. If the box holds a neighbouring character or cuts this one, correct the marks with edit_sighting; if the character differs from the description, correct the description.`
+}
 
 const said = (code: string, values?: Record<string, string | number>) => translate('en', `error.${code}`, values)
 const record = (value: unknown): Json => value && typeof value === 'object' && !Array.isArray(value) ? value as Json : {}
@@ -398,6 +417,49 @@ function sightingForm(input: Json, allowDraftCites = false) {
   return form
 }
 
+const readMarks = ({ image, box }: ReadImage): MarkedPicture => ({ key: image.key, type: image.type, width: image.width, height: image.height, box, bytes: async () => image.bytes })
+const storedMarks = (media: R2Bucket, picture: StoredImage): MarkedPicture => ({
+  key: picture.image_key, type: picture.image_type, width: picture.image_w, height: picture.image_h, box: picture.box,
+  bytes: async () => { const object = await media.get(picture.image_key); return object ? new Uint8Array(await object.arrayBuffer()) : null },
+})
+
+// The marks a call states, read against the pictures and against the sightings that show them, before anything
+// is stored. What is surely wrong is refused, and the rest goes back as warnings.
+async function markWarnings(db: D1Database, sightings: readonly MarkedPicture[][], entry: number | null, edited: Parameters<typeof checkRepeats>[3] = null): Promise<{ marks: string[]; views: View[] }> {
+  const repeats = await checkRepeats(db, sightings, entry, edited)
+  const ink = await checkInk(sightings.flat(), true), warnings = [...repeats.warnings, ...ink.warnings]
+  if (repeats.refused.length) throw new Refusal([...new Set([...repeats.refused, ...ink.refused, ...warnings, 'Nothing was saved.'])].join(' '), ink.views)
+  if (ink.refused.length) throw new Refusal([...new Set([...ink.refused, ...warnings, 'Look at the picture, give the place of the character in its pixels, and send the call again. Nothing was saved.'])].join(' '), ink.views)
+  return { marks: [...new Set(warnings)], views: ink.views }
+}
+
+// The words of an entry already stored: a check that fails says nothing, as the entry stands.
+async function wordWarnings(db: D1Database, quoted: string[], claims: readonly Claim[], titles: ReadonlyMap<number, string | null>, entry: number): Promise<string[]> {
+  return [...quoted, ...await checkReadings(db, claims, titles, entry).catch(cause => { console.warn('entry-check: readings were not compared:', cause); return [] })]
+}
+
+// The pictures an edit states with the marks it adds, apart from those the sighting had: a mark kept as it was does
+// not hold back an edit of something else.
+function marksAdded(media: R2Bucket, held: readonly StoredImage[], pictures: readonly (StoredImage | ReadImage)[]) {
+  const unkept = held.map(picture => ({ key: picture.image_key, boxes: boxesOf(picture.box) }))
+  const kept: MarkedPicture[] = [], added: MarkedPicture[] = []
+  for (const picture of pictures) {
+    const stated = 'image_key' in picture ? storedMarks(media, picture) : readMarks(picture)
+    const fresh = boxesOf(stated.box).filter(box => {
+      for (const { key, boxes } of unkept) {
+        const at = key === stated.key ? boxes.findIndex(other => other.every((side, index) => Math.round(side) === box[index])) : -1
+        if (at < 0) continue
+        boxes.splice(at, 1)
+        kept.push({ ...stated, box: JSON.stringify([box]) })
+        return false
+      }
+      return true
+    })
+    if (fresh.length) added.push({ ...stated, box: JSON.stringify(fresh) })
+  }
+  return { added, kept }
+}
+
 async function citeDateWarnings(db: D1Database, list: readonly SightingFields[]): Promise<string[]> {
   try {
     const targetIds = [...new Set(list.flatMap(fields => (fields.cites ?? []).map(cite => cite.sighting)).filter((id): id is number => id !== null))]
@@ -673,6 +735,7 @@ async function addRecord(event: RequestEvent, input: Json) {
       : await readViaPictures(event, planViaPictures(event, vias, seedViaPictures), budget)
     read.push({ fields: readSightingFields(form, via.pictures.map(row => row ?? [])), pictures: own, seedMedia, files: via.files })
   }
+  const { marks, views } = await markWarnings(DB, read.map(({ pictures, seedMedia }) => seedMedia ? seedMedia.map(picture => storedMarks(MEDIA, picture)) : pictures.map(readMarks)), null)
   const drafts = []
   for (const { fields, pictures, seedMedia, files } of read) {
     await storeImages(MEDIA, files)
@@ -682,8 +745,12 @@ async function addRecord(event: RequestEvent, input: Json) {
   const id = await createEntry(DB, entry, drafts[0].fields, drafts[0].media, { actor: person.id, ip: await ipHash(event) }, drafts.slice(1))
   notifyIndexNow(event, { entries: [id] })
   archiveCited(event, person.id, drafts.map(draft => draft.fields))
-  const warnings = await citeDateWarnings(DB, drafts.map(draft => draft.fields))
-  return { ...shown(event, id), ...(warnings.length ? { warnings } : {}) }
+  const warnings = [
+    ...marks,
+    ...await wordWarnings(DB, checkQuotes(entry.claims, drafts.map(draft => draft.fields)), entry.claims, new Map(drafts.map((draft, index) => [index + 1, draft.fields.title])), id),
+    ...await citeDateWarnings(DB, drafts.map(draft => draft.fields)),
+  ]
+  return new Shown({ ...shown(event, id), ...(warnings.length ? { warnings } : {}) }, views, entry.claims)
 }
 
 async function addSightingTo(event: RequestEvent, input: Json) {
@@ -706,6 +773,7 @@ async function addSightingTo(event: RequestEvent, input: Json) {
     ? { pictures: items(merged.vias).map(row => (record(row).pictures as ViaPicture[] | undefined) ?? []), files: [] as ReadImage[] }
     : await readViaPictures(event, planViaPictures(event, vias, seedViaPictures), budget)
   const fields = readSightingFields(form, via.pictures.map(row => row ?? []))
+  const { marks, views } = await markWarnings(DB, [seedMedia ? seedMedia.map(picture => storedMarks(MEDIA, picture)) : pictures.map(readMarks)], id)
   await storeImages(MEDIA, via.files)
   const media = seedMedia ?? await storeImages(MEDIA, pictures)
   const person = await agentWriter(event, DB, agentSaid(input))
@@ -718,8 +786,8 @@ async function addSightingTo(event: RequestEvent, input: Json) {
   if (!sighting) throw new Refusal(said('missing'))
   notifyIndexNow(event, { entries: [id] })
   archiveCited(event, person.id, [fields])
-  const warnings = await citeDateWarnings(DB, [fields])
-  return { record: shown(event, id), sighting, ...(warnings.length ? { warnings } : {}) }
+  const warnings = [...marks, ...checkQuotes(found.claims, [fields]), ...await citeDateWarnings(DB, [fields])]
+  return new Shown({ record: shown(event, id), sighting, ...(warnings.length ? { warnings } : {}) }, views, found.claims)
 }
 
 // Like the record's edit form: what the input leaves out stays, and the edit is made against the
@@ -742,7 +810,12 @@ async function editRecordOf(event: RequestEvent, input: Json) {
   const result = await editEntry(DB, id, rev, fields, { actor: person.id, ip: await ipHash(event) }, summaryOf(input))
   if (!result.ok) throw result.code === 'conflict' ? changed((await getEntry(DB, id))?.entry.rev ?? rev) : new Refusal(said(result.code))
   notifyIndexNow(event, { entries: [id] })
-  return { record: shown(event, id), rev: result.rev }
+  const visible = found.sightings.filter(sighting => !sighting.hidden_at)
+  const claims = fields.claims
+  const stated = ({ value, data, sightings }: Claim) => JSON.stringify([value, data?.doculect ?? null, sightings])
+  const was = new Set(found.claims.filter(claim => claim.kind === 'reading').map(stated))
+  const warnings = await wordWarnings(DB, input.ids === undefined ? [] : checkQuotes(claims, visible), claims.filter(claim => claim.kind === 'reading' && !was.has(stated(claim))), new Map(visible.map(sighting => [sighting.id, sighting.title])), id)
+  return { record: shown(event, id), rev: result.rev, ...(warnings.length ? { warnings } : {}) }
 }
 
 // Like the sighting's edit form. Given pictures are the whole list: a picture the sighting holds is named
@@ -790,6 +863,8 @@ async function editSightingOf(event: RequestEvent, input: Json) {
   const via = await readViaPictures(event, planned, budget)
   const fields = { ...read, cites: citesToSave, vias: chain(via.pictures) }
   if (!(pictures ?? sighting.media).length && !citesEvidence(fields) && !fields.place) throw new Refusal(said('evidence'))
+  const { added, kept } = marksAdded(MEDIA, sighting.media, pictures ?? [])
+  const { marks, views } = await markWarnings(DB, [added], id, { id: sighting.id, kept })
   await storeImages(MEDIA, via.files)
   let media: StoredImage[] | null = null
   if (pictures) {
@@ -819,8 +894,8 @@ async function editSightingOf(event: RequestEvent, input: Json) {
   }
   notifyIndexNow(event, { entries: [...new Set([id, ...synced.map(item => item.record.id)])], sources: citedBy(sighting) })
   archiveCited(event, person.id, [fields])
-  const warnings = await citeDateWarnings(DB, [fields])
-  return { record: shown(event, id), sighting: sighting.id, rev: result.rev, ...(synced.length ? { synced } : {}), ...(skipped ? { skipped } : {}), ...(warnings.length ? { warnings } : {}) }
+  const warnings = [...marks, ...(input.quotes === undefined ? [] : checkQuotes(found.claims, [fields])), ...await citeDateWarnings(DB, [fields])]
+  return new Shown({ record: shown(event, id), sighting: sighting.id, rev: result.rev, ...(synced.length ? { synced } : {}), ...(skipped ? { skipped } : {}), ...(warnings.length ? { warnings } : {}) }, views, found.claims)
 }
 
 async function editSourceTo(event: RequestEvent, input: Json) {
@@ -947,6 +1022,76 @@ async function removeSightingFrom(event: RequestEvent, input: Json) {
   if (result !== 'done') throw new Refusal(said('missing'))
   notifyIndexNow(event, { entries: [id], sources: citedBy(sighting) })
   return { record: shown(event, id), sighting: sighting.id, removed: true }
+}
+
+const ONLY = 'It is the only evidence of its record. Evidence that came with a merged record counts apart, so that the merge can be undone.'
+// Evidence that is to leave a record, and the revision the agent read it at. What can be refused is refused
+// before the agent is given a row; the store checks again as it writes.
+async function leaving(event: RequestEvent, input: Json) {
+  const { id, found } = await openRecord(event, input.record)
+  const sightingId = positiveInt(input.sighting, 'sighting')
+  const sighting = found.sightings.find(sighting => sighting.id === sightingId && !sighting.hidden_at)
+  if (!sighting) throw new Refusal(`${recordCode(id)} has no sighting ${sightingId}.`)
+  const rev = revisionOf(input.rev)
+  if (rev !== sighting.rev) throw changed(sighting.rev)
+  if (standsAlone(found.sightings, sighting.id)) throw new Refusal(ONLY)
+  return { id, sighting, rev }
+}
+const stayed = async (db: D1Database, id: number, rev: number, code: 'only' | 'same' | 'crowded' | 'conflict' | 'merged' | 'missing') =>
+  code === 'conflict' ? changed((await getSighting(db, id))?.rev ?? rev) : new Refusal(code === 'only' ? ONLY : said(code))
+
+// The marks of evidence that is to move, each once: a box it holds twice already does not hold it back.
+function marksOf(media: R2Bucket, held: readonly StoredImage[]): MarkedPicture[] {
+  const boxes = new Map<string, Set<string>>()
+  return held.flatMap(picture => {
+    const seen = boxes.get(picture.image_key) ?? new Set<string>()
+    boxes.set(picture.image_key, seen)
+    const fresh = boxesOf(picture.box).filter(box => !seen.has(String(box)) && seen.add(String(box)))
+    return fresh.length ? [{ ...storedMarks(media, picture), box: JSON.stringify(fresh) }] : []
+  })
+}
+
+// Like the sighting's move page, and held to one sighting for a place in a source, as an addition is.
+async function moveSightingTo(event: RequestEvent, input: Json) {
+  await guard(event, 'EDITS')
+  const { id, sighting, rev } = await leaving(event, input)
+  const { id: to, found: target } = await openRecord(event, input.to)
+  if (to === id) throw new Refusal(said('same'))
+  if (target.sightings.length >= SIGHTINGS_MAX) throw new Refusal(said('crowded'))
+  const { DB, MEDIA } = env(event)
+  const repeats = await checkRepeats(DB, [marksOf(MEDIA, sighting.media)], to, { id: sighting.id, kept: [] })
+  if (repeats.refused.length) throw new Refusal(`${repeats.refused.join(' ')} Nothing was moved. Put what this sighting adds into that one, and take this one away with remove_sighting.`)
+  const person = await agentWriter(event, DB, agentSaid(input))
+  const result = await moveSighting(DB, id, sighting.id, rev, to, { actor: person.id, ip: await ipHash(event) }, summaryOf(input))
+  if (result !== 'done') throw await stayed(DB, sighting.id, rev, result)
+  notifyIndexNow(event, { entries: [id, to], sources: citedBy(sighting) })
+  return { sighting: sighting.id, from: shown(event, id), to: shown(event, to), moved: true, ...(repeats.warnings.length ? { warnings: repeats.warnings } : {}) }
+}
+
+// Like the sighting's split page.
+async function splitSightingFrom(event: RequestEvent, input: Json) {
+  await guard(event, 'ADDS')
+  const { id, sighting, rev } = await leaving(event, input)
+  for (const name of ['script', 'tags', 'categories', 'collections']) if (input[name] !== undefined) throw new Refusal(`${name} is given to the new record afterwards, with edit_record.`)
+  const { DB } = env(event)
+  const tags = await tagList(DB)
+  const none = (value: unknown) => {
+    if (items(value).length) throw new Refusal('evidence is given to the new record afterwards, with edit_record.')
+    return []
+  }
+  const { fields, error } = readEntryFields(entryForm(input, tags.map(tag => tag.name), none), tags)
+  if (error) throw new Refusal(said(error))
+  // A record number is never given back, so a record left undescribed is made on purpose.
+  if (!fields.claims.some(claim => claim.kind === 'ids' && isDescription(claim.value)) && input.undescribed !== true) throw new Refusal('Give the form\'s ids, or undescribed: true when it cannot be described.')
+  const elsewhere = (described: number) => new Refusal(described === id ? 'The record it is on describes this form already.' : `${said('described', { id: recordCode(described) })} Move the evidence there with move_sighting.`)
+  const described = await describedBy(DB, fields.claims)
+  if (described !== null) throw elsewhere(described)
+  const person = await agentWriter(event, DB, agentSaid(input))
+  const result = await splitSighting(DB, id, sighting.id, rev, fields, { actor: person.id, ip: await ipHash(event) }, summaryOf(input))
+  if (typeof result === 'string') throw await stayed(DB, sighting.id, rev, result)
+  if ('described' in result) throw elsewhere(result.described)
+  notifyIndexNow(event, { entries: [id, result.id], sources: citedBy(sighting) })
+  return { sighting: sighting.id, from: shown(event, id), record: shown(event, result.id), split: true }
 }
 
 async function mergeRecords(event: RequestEvent, input: Json) {
@@ -1478,6 +1623,10 @@ To add a character:
 
 To correct a record or a sighting, read it with get_record and call edit_record or edit_sighting with the rev it shows, giving only what changes. Say what changed and why in summary. When multiple characters share one evidence image or source, pass from_sighting (and optional marks) on add_record or add_sighting to reuse its citation and pictures; pass sync_linked: true on edit_sighting or call edit_source to update the shared citation across all linked sightings at once. Merge two records with merge_records only when their evidence pictures clearly show the exact same written form; when unsure, leave them separate and add a related claim with relationship "uncertain". Use get_history and restore_revision to inspect or revert earlier changes. Call list_tags before create_tag or edit_tag to check existing tags, types, groups and implications (a tag's parent in the tree is determined by the same-type tag it implies).
 
+An answer to a call that marks a place on a picture shows that place with the box drawn in red. Compare it with the description each time: a box squarely on a neighbouring character raises no warning.
+
+An answer may carry warnings: what was saved looks wrong against its picture, its quotation or its source. Look at the picture again for each, and correct the entry with edit_record or edit_sighting when the warning is right. A box on blank paper and the same picture with the same box twice on one record are refused.
+
 Every change you make is shown as an agent's. Say what you are in agent on each add and edit: the harness you run in and the model you run on.
 
 Record every attested form, whether or not Unicode encodes it; an encoded character takes an encoding with charset "unicode". State only the readings, meanings, creators and relations the evidence gives.`
@@ -1548,7 +1697,8 @@ const REV = { type: 'integer', minimum: 1, description: 'The rev get_record answ
 const SUMMARY = { type: 'string', maxLength: 500, description: 'What the edit changes and why, shown in the history.' }
 
 // The record's own fields. `evidence` says how a row names its sightings; `key` lets an edit's row continue a claim.
-function recordFields(evidence: Json, key?: Json) {
+function recordFields(evidence?: Json, key?: Json) {
+  const cited = evidence ? { evidence } : {}
   const own = key ? { key } : {}
   return {
     ids: { type: 'array', minItems: 1, items: { type: 'string' }, description: 'Ideographic description sequences of the form as the picture shows it. The first one draws the glyph; the others are further ways to describe the same form. Leave it out when the form cannot be described: the record then shows its picture.' },
@@ -1574,15 +1724,15 @@ function recordFields(evidence: Json, key?: Json) {
     description: { type: 'string', description: 'What is notable about the form, in prose.' },
     radical: { type: 'string', description: 'The radical, when the source states one.' },
     strokes: { type: 'integer', minimum: 0, description: 'Total strokes.' },
-    meanings: { type: 'array', items: { type: 'object', required: ['text'], properties: { ...own, text: { type: 'string' }, evidence } } },
+    meanings: { type: 'array', items: { type: 'object', required: ['text'], properties: { ...own, text: { type: 'string' }, ...cited } } },
     readings: { type: 'array', items: { type: 'object', required: ['text'], properties: {
       ...own,
       text: { type: 'string' },
       doculect: { type: 'string', description: `The language or dialect: one of ${DOCULECTS.join(', ')}, or another name.` },
       meanings: { type: 'array', items: { type: 'integer', minimum: 1 }, description: 'The meanings this reading goes with, by their place in `meanings`, from 1.' },
-      evidence,
+      ...cited,
     } } },
-    creators: { type: 'array', description: 'Who made the character, when a source says so: each person by name as the source writes it.', items: { type: 'object', required: ['name'], properties: { ...own, name: { type: 'string' }, evidence } } },
+    creators: { type: 'array', description: 'Who made the character, when a source says so: each person by name as the source writes it.', items: { type: 'object', required: ['name'], properties: { ...own, name: { type: 'string' }, ...cited } } },
     encodings: { type: 'array', description: 'The character sets, dictionaries and glyph registries that hold the character.', items: { type: 'object', required: ['charset', 'code'], properties: {
       charset: { type: 'string', description: `One of ${REGISTRIES.map(registry => registry.id).join(', ')}, or another work's name.` },
       code: { type: 'string', description: 'The code as the work writes it, such as U+2D6DD for unicode.' },
@@ -1600,7 +1750,7 @@ function recordFields(evidence: Json, key?: Json) {
       basis: { type: 'string', description: 'The evidence or source for the relation, in words.' },
       meanings: { type: 'array', items: { type: 'integer', minimum: 1 }, description: 'The meanings under which the relation holds, by their place in `meanings`.' },
       readings: { type: 'array', items: { type: 'integer', minimum: 1 }, description: 'The readings under which the relation holds, by their place in `readings`.' },
-      evidence,
+      ...cited,
     } } },
     ivd: { type: 'string', description: 'A registered IVD sequence such as "U+4E00 U+E0100", or "none" when the form is known to have none.' },
     categories: { type: 'array', items: { type: 'string' } },
@@ -1614,6 +1764,9 @@ const READS = { readOnlyHint: true }
 const ADDS = { readOnlyHint: false, destructiveHint: false, idempotentHint: false }
 // An edit replaces what it changes; the history keeps the version before it.
 const EDITS = { readOnlyHint: false, destructiveHint: true, idempotentHint: false }
+
+// A record made of evidence takes its tags, and what its evidence supports, in an edit of its own.
+const { categories: _categories, collections: _collections, tags: _tags, ids: _ids, ...SPLIT_FIELDS } = recordFields()
 
 const TOOLS: Tool[] = [
   {
@@ -1725,6 +1878,32 @@ const TOOLS: Tool[] = [
       sighting: { type: 'integer', minimum: 1, description: 'The sighting\'s id in get_record.' },
       rev: REV,
       summary: SUMMARY,
+    } },
+  },
+  {
+    name: 'move_sighting', title: 'Move evidence to another record', annotations: EDITS, run: moveSightingTo,
+    description: 'Move one sighting to the record of the form it shows, with its pictures, comments and history. Refused when that record shows the same picture with the same box already. What the first record states on this evidence alone goes with it. Cannot take the only evidence of a record; evidence that came with a merged record counts apart.',
+    inputSchema: { type: 'object', required: ['record', 'sighting', 'rev', 'to', 'agent'], properties: {
+      agent: AGENT,
+      record: RECORD,
+      sighting: { type: 'integer', minimum: 1, description: 'The sighting\'s id in get_record.' },
+      rev: { type: 'integer', minimum: 1, description: 'The sighting\'s rev in get_record.' },
+      to: { type: 'string', description: 'The id or code of the record that shows this form.' },
+      summary: SUMMARY,
+    } },
+  },
+  {
+    name: 'split_sighting', title: 'Make a record of evidence', annotations: EDITS, run: splitSightingFrom,
+    description: 'Move one sighting to a new record made for the form it shows, when no record describes that form yet. The fields given are the new record\'s own; what the first record states on this evidence alone goes with it. Cannot take the only evidence of a record; evidence that came with a merged record counts apart. Give the new record its tags, script included, with edit_record afterwards. The new record keeps its number for good.',
+    inputSchema: { type: 'object', required: ['record', 'sighting', 'rev', 'agent'], properties: {
+      agent: AGENT,
+      record: RECORD,
+      sighting: { type: 'integer', minimum: 1, description: 'The sighting\'s id in get_record.' },
+      rev: { type: 'integer', minimum: 1, description: 'The sighting\'s rev in get_record.' },
+      summary: SUMMARY,
+      undescribed: { type: 'boolean', description: 'Set true to make the record without ids, when the form cannot be described.' },
+      ids: { type: 'array', minItems: 1, items: { type: 'string' }, description: 'Ideographic description sequences of the form as the picture shows it. The first one draws the glyph. Required unless undescribed is true.' },
+      ...SPLIT_FIELDS,
     } },
   },
   {
@@ -1934,9 +2113,11 @@ export async function callTool(event: RequestEvent, name: unknown, input: unknow
   const tool = TOOLS.find(tool => tool.name === name) ?? MOD_TOOLS.find(tool => tool.name === name)
   if (!tool) return null
   try {
-    return { content: [{ type: 'text', text: JSON.stringify(await tool.run(event, record(input))) }] }
+    const answer = await tool.run(event, record(input))
+    if (!(answer instanceof Shown)) return { content: [{ type: 'text', text: JSON.stringify(answer) }] }
+    return { content: [{ type: 'text', text: JSON.stringify(answer.value) }, ...viewsOf(answer.views, compareWith(answer.claims))] }
   } catch (cause) {
-    if (cause instanceof Refusal) return { content: [{ type: 'text', text: cause.message }], isError: true }
+    if (cause instanceof Refusal) return { content: [{ type: 'text', text: cause.message }, ...viewsOf(cause.views, 'Below is each place you marked, with the box in red.')], isError: true }
     throw cause
   }
 }

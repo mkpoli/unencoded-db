@@ -18,7 +18,7 @@ import { statusClaim, statusOf } from '$lib/status'
 import { isPlannedBlock, isUnicodeBlock, PLANNED, sortUnicodeBlockSlices, statusUnicodeBlocks, type UnicodeBlockId, type UnicodeBlockSlice } from '$lib/unicode-blocks'
 import { plannedForExtK } from '$lib/ext-k'
 import { EXT_K_TAG } from './ext-k-tags'
-import { compositionOf, creatorKey, encodingsOf, joinClaims, mapSightings, moveClaims, newClaim, parseClaims, partClaims, primaryIdsOf, primaryLayoutOf, readClaims, relationsTo, restoreClaims, validCreator, valuesOf, type Brought, type Claim, type ClaimError } from '$lib/claims'
+import { compositionOf, creatorKey, encodingsOf, joinClaims, mapSightings, moveClaims, newClaim, parseClaims, partClaims, primaryIdsOf, primaryLayoutOf, readClaims, relationsTo, restoreClaims, shapeCodeClaimsOf, validCreator, valuesOf, type Brought, type Claim, type ClaimError } from '$lib/claims'
 import { partRoleRowsOf, partScriptsOf, type PartRole } from '$lib/composition'
 import { layoutText } from '$lib/layout'
 import { MARKED, registeredIn } from '$lib/registries'
@@ -39,9 +39,12 @@ import { compareDays, dateText, decadeOf, decadeStart, isDecade } from '$lib/dat
 import { buildEntryStemma, removedNodeId, STEMMA_NODES_LIMIT, unseenNodeId, witnessNodeId, yearFor, type StemmaEdge, type StemmaGraph, type StemmaNode } from '$lib/stemma'
 import { datedYear, prepareDates, readDates, sightingDates, type DateBook } from './date-readings'
 import { hashHex } from './image'
-import { ORDER, PAGE, PAGE_SIZES, SEEDS, seedOf, type Order, type SourceSort } from '$lib/order'
+import { ORDER, PAGE, PAGE_SIZES, SEEDS, seedOf, type Order, type SourceSightingSort, type SourceSort } from '$lib/order'
+import { charOrderOf, pageOrderOf } from '$lib/book-order'
 import { cleanHandGlyph } from '$lib/hand-glyph'
 import { cleanCoordinates, cleanLocation } from '$lib/location'
+import { nextPrefix, normalizeShapeInput, parseShapeQuery, type DerivedShapeCode, type ShapeMethod } from '$lib/shape-codes'
+import { resolveShapeCodeIndex } from './shape-codes'
 import { buildFtsQuery, FTS_CLAUSES_MAX, ftsIndexText, ftsOrTerms } from '$lib/fts'
 
 export type EntryFields = { description: string | null; radical: string | null; strokes: number | null; glyph?: string | null; claims: Claim[] }
@@ -440,7 +443,6 @@ export function readBoxes(raw: unknown, width: number, height: number) {
 // ---------- The tags a record holds ----------
 
 const WORD = /[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Hangul}\p{N}]+|[^\s\p{P}\p{S}\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Hangul}\p{N}]|[⿰-⿿]|[\u31C0-\u31E5]/gu
-const WORDS_MAX = 400
 export const SEARCH_TERMS_MAX = 5
 export const SEARCH_LENGTH_MAX = 200
 
@@ -461,7 +463,6 @@ export function parseMarks(raw: string | null | undefined): string[] {
   } catch { return [] }
 }
 
-type TagInput = Pick<Entry, 'status' | 'description'>
 // A record's tag rows (`t:`) are written by `tagRows` from the tags and implications as its batch finds
 // them, and are left out here.
 export function facetTags(entry: Pick<Entry, 'status' | 'ids' | 'cover_key' | 'radical' | 'first_year'>, hasSource: boolean, claims: readonly Claim[] = [], provenance: { hasUnseenCite?: boolean; allDerived?: boolean } = {}) {
@@ -492,23 +493,6 @@ export function facetTags(entry: Pick<Entry, 'status' | 'ids' | 'cover_key' | 'r
   // Component sub-scripts are indexed under `cs:<script>` apart from the record's own `t:<script>` tag.
   const partScripts = partScriptsOf(entry.ids, compositionOf(claims)).map(script => `cs:${script}`)
   return ['all', ...filters, ...own, ...marks, ...filed, ...decade, ...blocks, ...partScripts]
-}
-
-const WORD_KINDS = ['ids', 'reading', 'meaning', 'encoding', 'document', 'relation', 'ivd', 'tag', 'creator']
-function wordTags(entry: TagInput, claims: readonly Claim[], sightings: SightingFields[]) {
-  const words = new Set<string>()
-  const add = (value: unknown) => { if (typeof value === 'string') for (const term of terms(value)) words.add(term) }
-  add(entry.description)
-  for (const claim of claims) if (WORD_KINDS.includes(claim.kind)) { add(claim.value); add(claim.data?.difference); add(claim.data?.evidence) }
-  // Compact document numbers without a space (e.g. IRGN2850) find the normalized form (IRG N2850).
-  for (const claim of claims) if (claim.kind === 'document') add(claim.value.replace(/\s+/g, ''))
-  // A Unicode code is found by the character it names, which is what another site links with.
-  for (const claim of claims) if (claim.kind === 'encoding' && claim.data?.charset === 'unicode') add(encodedCharacter(claim.value))
-  for (const sighting of sightings) for (const field of ['place', 'title', 'author', 'publisher', 'container', 'note'] as const) add(sighting[field])
-  for (const sighting of sightings) for (const quote of quotations(sighting.quotes)) { add(quote.text); add(quote.locator) }
-  for (const sighting of sightings) for (const via of sighting.vias) for (const field of ['title', 'quote', 'author', 'publisher', 'container'] as const) add(via[field])
-  for (const sighting of sightings) for (const cite of sighting.cites ?? []) for (const field of ['title', 'quote', 'note', 'author', 'publisher', 'container'] as const) add(cite[field])
-  return [...words].slice(0, WORDS_MAX).map(word => `w:${word}`)
 }
 
 export type FtsDocument = {
@@ -661,7 +645,7 @@ function summarize(sightings: SightingState[], dates: DateBook) {
 }
 
 const tagsOf = (entry: Entry, claims: readonly Claim[], summary: ReturnType<typeof summarize>) =>
-  [...facetTags({ ...entry, status: statusOf(claims), ids: primaryIdsOf(claims), cover_key: summary.cover_key, first_year: summary.first_year }, summary.hasSource, claims, { hasUnseenCite: summary.hasUnseenCite, allDerived: summary.allDerived }), ...wordTags(entry, claims, summary.visible), ...partTags(claims)]
+  [...facetTags({ ...entry, status: statusOf(claims), ids: primaryIdsOf(claims), cover_key: summary.cover_key, first_year: summary.first_year }, summary.hasSource, claims, { hasUnseenCite: summary.hasUnseenCite, allDerived: summary.allDerived }), ...partTags(claims)]
 const TAG_ROWS = "tag >= 't:' AND tag < 't;'"
 /**
  * A record's tag rows, written again from its claims, from whether it is live and from the tag
@@ -685,7 +669,8 @@ function tagRows(db: D1Database, owner: number | string) {
     db.prepare(`WITH RECURSIVE ${filedUnder('= ?1')} ${FILE_ROWS} WHERE e.merged_into IS NULL AND e.hidden_at IS NULL AND NOT EXISTS (SELECT 1 FROM entry_tags cur WHERE cur.entry_id = up.entry_id AND cur.tag = 't:' || up.name)`).bind(owner),
   ]
 }
-// Word and part rows are looked up by key and are no list of their own: they keep no count, year or tag count.
+// Part rows are looked up by key and are no list of their own: they keep no count, year or tag count. Word rows (`w:`),
+// which `entry_fts` replaces, are no longer written, and go when their record is next saved.
 const facet = (tag: string) => !/^[wp]:/.test(tag)
 /** The forms of a record, brought to `forms`; triggers keep the count of each. `owner` is as for `owned`. */
 function formRows(db: D1Database, owner: number | string, forms: readonly string[]) {
@@ -693,6 +678,23 @@ function formRows(db: D1Database, owner: number | string, forms: readonly string
   return [
     db.prepare(`DELETE FROM forms WHERE entry_id = ${sql} AND form NOT IN (SELECT value FROM json_each(?))`).bind(...values, JSON.stringify(forms)),
     db.prepare(`INSERT INTO forms(form, entry_id) SELECT value, ${sql} FROM json_each(?) WHERE NOT EXISTS (SELECT 1 FROM forms WHERE form = value AND entry_id = ${sql})`).bind(...values, JSON.stringify(forms), ...values),
+  ]
+}
+const shapeCodesOf = (claims: readonly Claim[]) => resolveShapeCodeIndex(
+  claims.filter(claim => claim.kind === 'ids').map(claim => claim.value),
+  shapeCodeClaimsOf(claims),
+)
+function shapeCodeRows(db: D1Database, owner: number | string, rows: readonly DerivedShapeCode[]) {
+  const { sql, values } = owned(owner)
+  const payload = JSON.stringify(rows)
+  return [
+    db.prepare(`DELETE FROM entry_shape_codes WHERE entry_id = ${sql} AND NOT EXISTS (
+      SELECT 1 FROM json_each(?) j
+      WHERE json_extract(j.value, '$.method') = entry_shape_codes.method
+        AND json_extract(j.value, '$.code') = entry_shape_codes.code
+    )`).bind(...values, payload),
+    ...(rows.length ? [db.prepare(`INSERT OR IGNORE INTO entry_shape_codes(entry_id, method, code)
+      SELECT ${sql}, json_extract(value, '$.method'), json_extract(value, '$.code') FROM json_each(?)`).bind(...values, payload)] : []),
   ]
 }
 /** The composition part-role rows of a record, brought to `entry_part_roles`; triggers keep `part_function_counts` and `part_counts` in sync. */
@@ -744,7 +746,7 @@ async function reindex(db: D1Database, id: number, entry: Entry, claims: readonl
     db.prepare(`UPDATE entries SET ${SUMMARY_SET} WHERE id = ?`).bind(...summaryValues(claims, summary), id),
     ...(gone.length ? [db.prepare('DELETE FROM entry_tags WHERE entry_id = ? AND tag IN (SELECT value FROM json_each(?))').bind(id, JSON.stringify(gone))] : []),
     ...(added.length ? [db.prepare("INSERT OR IGNORE INTO entry_tags(tag, entry_id, sightings, year) SELECT value, ?, CASE WHEN value GLOB '[wp]:*' THEN 0 ELSE ? END, CASE WHEN value GLOB '[wp]:*' THEN NULL ELSE ? END FROM json_each(?)").bind(id, sightingsCount, firstYear, JSON.stringify(added))] : []),
-    // Word rows are only looked up by key, never read in order, so they keep no count.
+    // Part rows are only looked up by key, never read in order, so they keep no count.
     db.prepare("UPDATE entry_tags SET sightings = ?1, year = ?2 WHERE entry_id = ?3 AND (sightings != ?1 OR year IS NOT ?2) AND tag NOT GLOB '[wp]:*'").bind(sightingsCount, firstYear, id),
     ...(goneFacets.length ? [db.prepare('UPDATE tag_counts SET n = n - 1 WHERE tag IN (SELECT value FROM json_each(?))').bind(JSON.stringify(goneFacets))] : []),
     ...(addedFacets.length ? [db.prepare('INSERT INTO tag_counts(tag, n) SELECT value, 1 FROM json_each(?) WHERE true ON CONFLICT(tag) DO UPDATE SET n = n + 1').bind(JSON.stringify(addedFacets))] : []),
@@ -752,6 +754,7 @@ async function reindex(db: D1Database, id: number, entry: Entry, claims: readonl
     ...partRoleRows(db, id, live ? partRoleRowsOf(primaryIdsOf(claims), compositionOf(claims)) : []),
     ...tagRows(db, id),
     ...formRows(db, id, live ? formsOf(claims) : []),
+    ...shapeCodeRows(db, id, live ? shapeCodesOf(claims) : []),
   ]
 }
 
@@ -914,18 +917,22 @@ const OCCURRENCE_MARKS = OCCURRENCE_FIELDS.map(() => '?').join(', ')
 export type SightingDraft = { fields: SightingFields; media: StoredImage[] }
 
 // Counts again the visible records that cite each source a record's sightings cite, and the sources in
-// `also`, which a sighting cited before this write. Runs after the write in the same batch.
+// `also`, which a sighting cited before this write. A source whose count stands is not written, since the
+// count is in most of the table's indexes. Runs after the write in the same batch.
 const LIVE = 'e.hidden_at IS NULL AND e.merged_into IS NULL'
 const CITING = `SELECT s.entry_id FROM sightings s INDEXED BY sightings_by_source CROSS JOIN entries e ON e.id = s.entry_id WHERE s.source_id = sources.id AND s.hidden_at IS NULL AND ${LIVE}`
 const CITING_AS_VIA = `SELECT s.entry_id FROM sighting_vias v INDEXED BY sighting_vias_by_source CROSS JOIN sightings s ON s.id = v.sighting_id CROSS JOIN entries e ON e.id = s.entry_id WHERE v.source_id = sources.id AND s.hidden_at IS NULL AND ${LIVE}`
 const NAMED_UNSEEN = `SELECT s.entry_id FROM sighting_cites sc INDEXED BY sighting_cites_by_source CROSS JOIN sightings s ON s.id = sc.sighting_id CROSS JOIN entries e ON e.id = s.entry_id LEFT JOIN sightings cs ON cs.id = sc.cited_id LEFT JOIN entries ce ON ce.id = cs.entry_id WHERE sc.source_id = sources.id AND s.hidden_at IS NULL AND ${LIVE} AND (sc.cited_id IS NULL OR cs.id IS NULL OR cs.hidden_at IS NOT NULL OR ce.hidden_at IS NOT NULL OR ce.merged_into IS NOT NULL)`
 export function recountStatement(db: D1Database, entry: number | string, also: (number | null)[] = []) {
   const { sql, values } = owned(entry)
-  return db.prepare(`UPDATE sources SET records = (SELECT count(*) FROM (${CITING} UNION ${CITING_AS_VIA})) WHERE id IN (
-      SELECT source_id FROM sightings WHERE entry_id = ${sql}
-      UNION SELECT v.source_id FROM sightings s CROSS JOIN sighting_vias v ON v.sighting_id = s.id WHERE s.entry_id = ${sql}
-      UNION SELECT value FROM json_each(?)
-    )`)
+  return db.prepare(`WITH counted(id, n) AS MATERIALIZED (
+      SELECT sources.id, (SELECT count(*) FROM (${CITING} UNION ${CITING_AS_VIA})) FROM sources WHERE sources.id IN (
+        SELECT source_id FROM sightings WHERE entry_id = ${sql}
+        UNION SELECT v.source_id FROM sightings s CROSS JOIN sighting_vias v ON v.sighting_id = s.id WHERE s.entry_id = ${sql}
+        UNION SELECT value FROM json_each(?)
+      )
+    )
+    UPDATE sources SET records = counted.n FROM counted WHERE sources.id = counted.id AND sources.records <> counted.n`)
     .bind(...values, ...values, JSON.stringify(also.filter(id => id !== null)))
 }
 const recount = recountStatement
@@ -964,8 +971,8 @@ export async function createEntry(db: D1Database, fields: EntryFields, sighting:
         .bind(entrySnapshot({ ...fields, claims }), who.actor, at, who.ip),
       ...drafts.flatMap((draft, index) => [
         ...sources[index].statements,
-        db.prepare(`INSERT INTO sightings(entry_id, first_entry, source_id, ${OCCURRENCE_COLUMNS}, created_by, created_at, updated_at) VALUES(${ENTRY_SEQ}, ${ENTRY_SEQ}, ${SOURCE_ID}, ${OCCURRENCE_MARKS}, ?, ?, ?)`)
-          .bind(sources[index].hash, ...OCCURRENCE_FIELDS.map(field => draft.fields[field] ?? null), who.actor, at, at),
+        db.prepare(`INSERT INTO sightings(entry_id, first_entry, source_id, ${OCCURRENCE_COLUMNS}, page_order, char_order, created_by, created_at, updated_at) VALUES(${ENTRY_SEQ}, ${ENTRY_SEQ}, ${SOURCE_ID}, ${OCCURRENCE_MARKS}, ?, ?, ?, ?, ?)`)
+          .bind(sources[index].hash, ...OCCURRENCE_FIELDS.map(field => draft.fields[field] ?? null), pageOrderOf(draft.fields.page), charOrderOf(draft.media), who.actor, at, at),
         ...insertVias(db, SIGHTING_SEQ, sources[index].vias),
         insertMedia(db, SIGHTING_SEQ, draft.media),
         db.prepare(`INSERT INTO revisions(entry_id, sighting_id, kind, rev, snapshot, actor, at, ip_hash) VALUES(${ENTRY_SEQ}, ${SIGHTING_SEQ}, 'sighting', 1, ?, ?, ?, ?)`)
@@ -981,6 +988,7 @@ export async function createEntry(db: D1Database, fields: EntryFields, sighting:
       ...partRoleRows(db, ENTRY_SEQ, partRoleRowsOf(primaryIdsOf(claims), compositionOf(claims))),
       ...tagRows(db, ENTRY_SEQ),
       ...formRows(db, ENTRY_SEQ, formsOf(claims)),
+      ...shapeCodeRows(db, ENTRY_SEQ, shapeCodesOf(claims)),
       recount(db, ENTRY_SEQ),
       ...(hasAnyCites ? sourceCitationsRefreshStatements(db, ENTRY_SEQ) : []),
       ...dates.reindex,
@@ -1264,8 +1272,8 @@ export async function addSighting(db: D1Database, id: number, fields: SightingFi
     try {
       const results = await db.batch<{ id: number }>([
         ...before,
-        db.prepare(`INSERT INTO sightings(entry_id, first_entry, source_id, ${OCCURRENCE_COLUMNS}, created_by, created_at, updated_at) VALUES(?, ?, ${SOURCE_ID}, ${OCCURRENCE_MARKS}, ?, ?, ?) RETURNING id`)
-          .bind(id, id, source.hash, ...OCCURRENCE_FIELDS.map(field => fields[field] ?? null), who.actor, at, at),
+        db.prepare(`INSERT INTO sightings(entry_id, first_entry, source_id, ${OCCURRENCE_COLUMNS}, page_order, char_order, created_by, created_at, updated_at) VALUES(?, ?, ${SOURCE_ID}, ${OCCURRENCE_MARKS}, ?, ?, ?, ?, ?) RETURNING id`)
+          .bind(id, id, source.hash, ...OCCURRENCE_FIELDS.map(field => fields[field] ?? null), pageOrderOf(fields.page), charOrderOf(media), who.actor, at, at),
         ...insertVias(db, SIGHTING_SEQ, source.vias),
         ...insertCites(db, SIGHTING_SEQ, source.cites),
         insertMedia(db, SIGHTING_SEQ, media),
@@ -1804,8 +1812,8 @@ async function writeSighting(db: D1Database, id: number, baseRev: number, sent: 
         checkMark(db, current.entry_id, mark, who),
         ...dates.save,
         ...source.statements,
-        db.prepare(`UPDATE sightings SET source_id = ${SOURCE_ID}, ${OCCURRENCE_FIELDS.map(column => `${column} = ?`).join(', ')}, rev = ?, updated_at = ? WHERE id = ? AND entry_id = ? AND rev = ? AND hidden_at IS NULL AND EXISTS (SELECT 1 FROM entries WHERE id = sightings.entry_id AND hidden_at IS NULL AND merged_into IS NULL)`)
-          .bind(source.hash, ...OCCURRENCE_FIELDS.map(field => fields[field] ?? null), rev, now(), id, current.entry_id, baseRev),
+        db.prepare(`UPDATE sightings SET source_id = ${SOURCE_ID}, ${OCCURRENCE_FIELDS.map(column => `${column} = ?`).join(', ')}, page_order = ?, char_order = ?, rev = ?, updated_at = ? WHERE id = ? AND entry_id = ? AND rev = ? AND hidden_at IS NULL AND EXISTS (SELECT 1 FROM entries WHERE id = sightings.entry_id AND hidden_at IS NULL AND merged_into IS NULL)`)
+          .bind(source.hash, ...OCCURRENCE_FIELDS.map(field => fields[field] ?? null), pageOrderOf(fields.page), charOrderOf(kept), rev, now(), id, current.entry_id, baseRev),
         checkChanged(db, current.entry_id, who),
         db.prepare('DELETE FROM sighting_via_media WHERE sighting_id = ?').bind(id),
         db.prepare('DELETE FROM sighting_vias WHERE sighting_id = ?').bind(id),
@@ -2596,14 +2604,16 @@ export const SEARCH_TEXT_TERMS_MAX = FTS_CLAUSES_MAX
 // read into the keys a record must hold (see `$lib/structure`), and the rest is full-text.
 function readQuery(query: string) {
   const whole = exactSearchIds(query)
-  if (whole) return { structures: [structurePattern(whole)!], words: [] as string[], text: '', fts: null as string | null, ftsClauses: 0, quoted: false }
-  const structures: string[][] = [], rest: string[] = []
+  if (whole) return { structures: [structurePattern(whole)!], shapes: [] as { method: ShapeMethod; code: string }[], words: [] as string[], text: '', fts: null as string | null, ftsClauses: 0, quoted: false }
+  const structures: string[][] = [], shapes: { method: ShapeMethod; code: string }[] = [], rest: string[] = []
   let quoted = false
   for (const match of query.trim().matchAll(/"([^"]+)"|(\S+)/gu)) {
     if (match[1] !== undefined) {
       quoted = true
       rest.push(`"${match[1]}"`)
     } else if (match[2] !== undefined) {
+      const shape = parseShapeQuery(match[2])
+      if (shape) { shapes.push(shape); continue }
       const keys = structurePattern(match[2])
       if (keys) structures.push(keys)
       else rest.push(match[2])
@@ -2611,22 +2621,22 @@ function readQuery(query: string) {
   }
   const text = rest.join(' ')
   const { match: fts, clauses: ftsClauses } = buildFtsQuery(text)
-  return { structures, words: [...new Set(terms(text))], text, fts, ftsClauses, quoted }
+  return { structures, shapes, words: [...new Set(terms(text))], text, fts, ftsClauses, quoted }
 }
 
 /** Why a query cannot be searched, or null for one that can, the empty one included. */
 export function searchProblem(query: string): 'queryTooLong' | 'noSearchTerms' | 'tooManyTerms' | null {
   const typed = query.trim()
   if (typed.length > SEARCH_LENGTH_MAX) return 'queryTooLong'
-  const { structures, fts, ftsClauses } = readQuery(typed)
-  if (typed && !structures.length && !fts) return 'noSearchTerms'
-  return structures.length > SEARCH_TERMS_MAX || structures.flat().length > SEARCH_KEYS_MAX || ftsClauses > SEARCH_TEXT_TERMS_MAX ? 'tooManyTerms' : null
+  const { structures, shapes, fts, ftsClauses } = readQuery(typed)
+  if (typed && !structures.length && !shapes.length && !fts) return 'noSearchTerms'
+  return structures.length + shapes.length > SEARCH_TERMS_MAX || structures.flat().length > SEARCH_KEYS_MAX || ftsClauses > SEARCH_TEXT_TERMS_MAX ? 'tooManyTerms' : null
 }
 
 /** The parts of a query that is parts alone, such as 艹時, or null for a description, a structure, a quoted phrase or a query with a longer word. */
 export function searchParts(query: string) {
-  const { structures, words, quoted } = readQuery(query)
-  return !structures.length && !quoted && words.length && words.length <= SEARCH_TERMS_MAX && words.every(isPart) ? words : null
+  const { structures, shapes, words, quoted } = readQuery(query)
+  return !structures.length && !shapes.length && !quoted && words.length && words.length <= SEARCH_TERMS_MAX && words.every(isPart) ? words : null
 }
 
 // Other spellings of the parts searched for, found in the browser, are searched with them: at most
@@ -2684,8 +2694,8 @@ export function yearRangeOf(from?: number | null, to?: number | null) {
   return { yearFrom: f, yearTo: t }
 }
 
-// One predicate a matching record must satisfy: any of `tags` in `entry_tags`, or `fts` in `entry_fts` (or either when both are set).
-type SearchClause = { tags?: readonly string[]; fts?: string }
+// One predicate a matching record must satisfy: any of `tags` in `entry_tags`, `fts` in `entry_fts`, or `shape` in `entry_shape_codes`.
+type SearchClause = { tags?: readonly string[]; fts?: string; shape?: { method: ShapeMethod; code: string } }
 
 // The keys every row of a listing holds and the clauses it is searched for. `spelt` are alternative spellings
 // (other part spellings, or full-text matching for multi-part queries) any of which satisfies the search.
@@ -2694,7 +2704,7 @@ function listPlan({ filter, block, facet, facets, hashTags, matchedTags, exclude
   const base = listTag(filter), unicodeBlock = blockTag(filter, block), own = facetTag(facet), extraFacets = requiredFacetTags(facets), requiredTags = excludeFacetTags(hashTags), matchedTagKeys = excludeFacetTags(matchedTags), exclude = excludeFacetTags(excludeTags), years = yearRangeOf(yearFrom, yearTo), maker = creatorTag(creator), filed = radicalTag(radical), period = decadeTag(decade), marks = markTags(within, without)
   if (!base || unicodeBlock === undefined || own === undefined || !extraFacets || !requiredTags || !matchedTagKeys || !exclude || !years || maker === undefined || filed === undefined || period === undefined || !marks) return null
   if (searchProblem(query ?? '')) return null
-  const { structures, words, text, fts, quoted } = readQuery(query ?? '')
+  const { structures, shapes, words, text, fts, quoted } = readQuery(query ?? '')
   // A whole description is found under its other spellings too, each one structure of its own.
   const others = alsoSearchIds(query ?? '', also).flatMap(ids => { const keys = structurePattern(ids); return keys?.length === 1 ? keys : [] })
   const abstractOf = (key: string): string[] => {
@@ -2702,20 +2712,24 @@ function listPlan({ filter, block, facet, facets, hashTags, matchedTags, exclude
     const struct = idsAtLevel(key, 'structure')
     return struct ? [...(struct !== key ? [`p:${struct}`] : []), `p:s:${struct}`] : []
   }
-  const extraIdsVariants = structures.length === 1 && !fts && variants?.length ? variantRows(variants) : { rows: [], chars: [] }
-  const held: SearchClause[] = structures.flatMap((keys, sIdx) => keys.map((key, kIdx) => {
-    const spellings = keys.length === 1 ? [key, ...assimilationStructures(key), ...others] : [key, ...assimilationStructures(key)]
-    const primary = sIdx === 0 && kIdx === 0 && keys.length === 1
-    const tags = [...new Set([...spellings.map(row => `p:${row}`), ...spellings.flatMap(abstractOf), ...(primary ? extraIdsVariants.rows : [])])]
-    const variantFts = primary && extraIdsVariants.chars.length ? ftsOrTerms(extraIdsVariants.chars) : null
-    return variantFts ? { tags, fts: variantFts } : { tags }
-  }))
+  const extraIdsVariants = structures.length === 1 && !shapes.length && !fts && variants?.length ? variantRows(variants) : { rows: [], chars: [] }
+  const held: SearchClause[] = [
+    ...shapes.map(shape => ({ shape })),
+    ...structures.flatMap((keys, sIdx) => keys.map((key, kIdx) => {
+      const spellings = keys.length === 1 ? [key, ...assimilationStructures(key), ...others] : [key, ...assimilationStructures(key)]
+      const primary = sIdx === 0 && kIdx === 0 && keys.length === 1
+      const tags = [...new Set([...spellings.map(row => `p:${row}`), ...spellings.flatMap(abstractOf), ...(primary ? extraIdsVariants.rows : [])])]
+      // A character the description is written for is sought in what records state, their readings and relations among it, never in their prose or citations.
+      const variantFts = primary && extraIdsVariants.chars.length ? ftsOrTerms(extraIdsVariants.chars) : null
+      return variantFts ? { tags, fts: `{claims} : ${variantFts}` } : { tags }
+    })),
+  ]
   const baseKey = unicodeBlock ?? (base !== 'all' ? base : null)
   const keys = [...new Set([...(own ? [own] : []), ...extraFacets, ...requiredTags, ...(maker ? [maker] : []), ...(filed ? [filed] : []), ...(period ? [period] : []), ...marks, ...(baseKey ? [baseKey] : [])])]
 
   const spelt: SearchClause[][] = []
   const textClauses: SearchClause[] = []
-  const pureParts = !structures.length && !quoted && words.length > 0 && words.length <= SEARCH_TERMS_MAX && words.every(isPart)
+  const pureParts = !structures.length && !shapes.length && !quoted && words.length > 0 && words.length <= SEARCH_TERMS_MAX && words.every(isPart)
   if (pureParts && words.length === 1) {
     const word = words[0]
     const extra = variants?.length ? variantRows(variants) : { rows: [], chars: [] }
@@ -2792,8 +2806,13 @@ function clauseSql(clause: SearchClause, from: 't' | 'd'): { sql: string; values
     values.push(...clause.tags)
   }
   if (clause.fts) {
-    parts.push(`EXISTS (SELECT 1 FROM entry_fts WHERE entry_fts MATCH ? AND rowid = ${from}.entry_id)`)
+    // The match is read once and its records looked up. Tied to the row tested, it would run again for each of them.
+    parts.push(`${from}.entry_id IN (SELECT rowid FROM entry_fts WHERE entry_fts MATCH ?)`)
     values.push(clause.fts)
+  }
+  if (clause.shape) {
+    parts.push(`EXISTS (SELECT 1 FROM entry_shape_codes sc WHERE sc.method = ? AND sc.code >= ? AND sc.code < ? AND sc.entry_id = ${from}.entry_id)`)
+    values.push(clause.shape.method, clause.shape.code, nextPrefix(clause.shape.code))
   }
   return { sql: parts.length > 1 ? `(${parts.join(' OR ')})` : parts[0], values }
 }
@@ -2883,9 +2902,13 @@ export type TileRow = Pick<Entry, 'id' | 'ids' | 'layout' | 'glyph' | 'cover_key
 export type Tile = Pick<Entry, 'id' | 'ids' | 'layout' | 'glyph' | 'cover_key' | 'sightings' | 'status' | 'status_of'> & { types: SightingType[]; firstYear: string | null; firstYearKind: YearKind | null; marks: string[] }
 export const toTile = ({ types, first_year, first_year_kind, marks, ...row }: TileRow): Tile => ({ ...row, types: parseSightingTypes(types), firstYear: first_year, firstYearKind: first_year_kind, marks: parseMarks(marks) })
 
+/** One page of a listing. A search whose shortest range is at most TOTAL_READ rows is read whole from that range, so
+ * its first page holds its first records; a broader one is tested a window at a time and may need further reads. */
 export async function list(db: D1Database, listing: Listing) {
   const plan = listPlan(listing)
   if (!plan || !cursorOf(listing.order ?? ORDER, listing.after) || (listing.order === 'random' && (listing.seed ?? null) === null)) return null
+  const searched = plan.words.length || plan.spelt.length ? await searchRange(db, listing) : null
+  if (searched && searched.from.size <= TOTAL_READ) return foundPage(db, listing, searched.from)
   // Of several keys the one with the fewest records is read, so a short list is not sought in a long one.
   let range: string | undefined
   if (plan.keys.length > 1) {
@@ -2956,15 +2979,20 @@ export async function pageCount(db: D1Database, listing: Listing): Promise<{ rec
 // that the count is a floor.
 export const TOTAL_READ = 1000
 export type TotalRange =
-  | { tag: string; words?: undefined; fts?: undefined }
-  | { tag?: undefined; words: readonly string[]; fts?: readonly string[] }
-  | { tag?: undefined; words?: undefined; fts: readonly string[] }
+  | { tag: string; words?: undefined; fts?: undefined; shape?: undefined }
+  | { tag?: undefined; words: readonly string[]; fts?: readonly string[]; shape?: undefined }
+  | { tag?: undefined; words?: undefined; fts: readonly string[]; shape?: undefined }
+  | { tag?: undefined; words?: undefined; fts?: undefined; shape: { method: ShapeMethod; code: string } }
 const rowsIn = (rows: number) => rows === 1 ? '= ?' : `IN (${Array(rows).fill('?')})`
 export const wordSize = (rows: number) => `SELECT count(*) AS n FROM (SELECT 1 FROM entry_tags WHERE tag ${rowsIn(rows)} LIMIT ${TOTAL_READ + 1})`
 export const ftsSize = `SELECT count(*) AS n FROM (SELECT 1 FROM entry_fts WHERE entry_fts MATCH ? LIMIT ${TOTAL_READ + 1})`
+// Probe code rows, not distinct records: DISTINCT before LIMIT can traverse an unbounded range.
+export const shapeSize = `SELECT count(*) AS n FROM (SELECT 1 FROM entry_shape_codes WHERE method = ? AND code >= ? AND code < ? LIMIT ${TOTAL_READ + 1})`
 
 function sameClauseRange(clause: SearchClause, from: TotalRange): boolean {
   if (from.tag !== undefined) return false
+  if (from.shape) return Boolean(clause.shape && clause.shape.method === from.shape.method && clause.shape.code === from.shape.code)
+  if (clause.shape) return false
   const fTags = from.words ?? [], cTags = clause.tags ?? []
   const fFts = from.fts ?? [], cFts = clause.fts ? [clause.fts] : []
   return fTags.length === cTags.length && fTags.every((t, i) => t === cTags[i])
@@ -2990,13 +3018,27 @@ function foundFilter(plan: Plan, from: TotalRange) {
   return { tests, values: [...words.values, ...tags, ...plan.exclude, ...yearValues] }
 }
 
+// A search's range and its tests name the same rows, and D1 binds at most 100 values a statement: each value is bound once.
+function bindOnce(db: D1Database, sql: string, values: readonly (string | number)[]) {
+  const distinct = [...new Set(values)]
+  let at = 0
+  return db.prepare(sql.replace(/\?/g, () => `?${distinct.indexOf(values[at++]) + 1}`)).bind(...distinct)
+}
+
+// The rows read of each of a range's branches: all of them where the range is known to be short, else an equal share.
+const branchRows = (from: TotalRange & { size?: number }, branches: number) =>
+  from.size !== undefined && from.size <= TOTAL_READ ? TOTAL_READ : Math.ceil(TOTAL_READ / Math.max(1, branches))
+
 // The records of a range that the search finds, as `d`: at most TOTAL_READ read.
-function rangeFound(plan: Plan, from: TotalRange) {
+function rangeFound(plan: Plan, from: TotalRange & { size?: number }) {
   const { tests, values } = foundFilter(plan, from)
+  if (from.shape) {
+    const range = `SELECT DISTINCT entry_id FROM (SELECT entry_id FROM entry_shape_codes WHERE method = ? AND code >= ? AND code < ? ORDER BY code, entry_id LIMIT ${TOTAL_READ})`
+    return { range, tests, values: [from.shape.method, from.shape.code, nextPrefix(from.shape.code), ...values] }
+  }
   const tagBranches = from.tag !== undefined ? [from.tag] : [...(from.words ?? [])]
   const ftsBranches = from.tag !== undefined ? [] : [...(from.fts ?? [])]
-  const branchCount = tagBranches.length + ftsBranches.length
-  const each = Math.ceil(TOTAL_READ / Math.max(1, branchCount))
+  const each = branchRows(from, tagBranches.length + ftsBranches.length)
   let range: string
   let rangeValues: string[]
   if (!ftsBranches.length) {
@@ -3008,22 +3050,23 @@ function rangeFound(plan: Plan, from: TotalRange) {
     range = `SELECT rowid AS entry_id FROM entry_fts WHERE entry_fts MATCH ? LIMIT ${TOTAL_READ}`
     rangeValues = ftsBranches
   } else {
+    // The full-text branches are one MATCH, since D1 caps the terms of a compound SELECT.
     const parts = [
-      ...(tagBranches.length ? [`SELECT entry_id FROM (SELECT entry_id FROM entry_tags WHERE tag ${rowsIn(tagBranches.length)} LIMIT ${each * tagBranches.length})`] : []),
-      ...ftsBranches.map(() => `SELECT entry_id FROM (SELECT rowid AS entry_id FROM entry_fts WHERE entry_fts MATCH ? LIMIT ${each})`),
+      ...(tagBranches.length ? [`SELECT entry_id FROM (SELECT entry_id FROM entry_tags WHERE tag ${rowsIn(tagBranches.length)} LIMIT ${Math.min(TOTAL_READ, each * tagBranches.length)})`] : []),
+      `SELECT entry_id FROM (SELECT rowid AS entry_id FROM entry_fts WHERE entry_fts MATCH ? LIMIT ${Math.min(TOTAL_READ, each * ftsBranches.length)})`,
     ]
     range = parts.join(' UNION ALL ')
-    rangeValues = [...tagBranches, ...ftsBranches]
+    rangeValues = [...tagBranches, ftsBranches.map(match => `(${match})`).join(' OR ')]
   }
   return { range, tests, values: [...rangeValues, ...values] }
 }
-export function totalStatement(db: D1Database, listing: Listing, from: TotalRange) {
+export function totalStatement(db: D1Database, listing: Listing, from: TotalRange & { size?: number }) {
   const plan = listPlan(listing)
   if (!plan) return null
   const { range, tests, values } = rangeFound(plan, from)
   // A single tag or single FTS range holds each record once; several tags or branches can name one record twice.
   const several = from.tag === undefined && ((from.words?.length ?? 0) + (from.fts?.length ?? 0)) > 1
-  return db.prepare(`SELECT ${several ? 'count(DISTINCT d.entry_id)' : 'count(*)'} AS n FROM (${range}) d WHERE ${tests}`).bind(...values)
+  return bindOnce(db, `SELECT ${several ? 'count(DISTINCT d.entry_id)' : 'count(*)'} AS n FROM (${range}) d WHERE ${tests}`, values)
 }
 
 // The shortest range a search is tested against, as `searchTotal` counts it, with the size of the shortest
@@ -3036,22 +3079,25 @@ async function searchRange(db: D1Database, listing: Listing) {
   const probes: D1PreparedStatement[] = [
     db.prepare('SELECT tag, n FROM tag_counts WHERE tag IN (SELECT value FROM json_each(?))').bind(JSON.stringify(keys)),
   ]
-  const probeSlots: { clause: SearchClause; tagSlot: number | null; ftsSlot: number | null }[] = []
+  const probeSlots: { clause: SearchClause; tagSlot: number | null; ftsSlot: number | null; shapeSlot: number | null }[] = []
   for (const clause of clauses) {
-    let tagSlot: number | null = null, ftsSlot: number | null = null
+    let tagSlot: number | null = null, ftsSlot: number | null = null, shapeSlot: number | null = null
     if (clause.tags?.length) { tagSlot = probes.length; probes.push(db.prepare(wordSize(clause.tags.length)).bind(...clause.tags)) }
     if (clause.fts) { ftsSlot = probes.length; probes.push(db.prepare(ftsSize).bind(clause.fts)) }
-    probeSlots.push({ clause, tagSlot, ftsSlot })
+    if (clause.shape) { shapeSlot = probes.length; probes.push(db.prepare(shapeSize).bind(clause.shape.method, clause.shape.code, nextPrefix(clause.shape.code))) }
+    probeSlots.push({ clause, tagSlot, ftsSlot, shapeSlot })
   }
   const probeResults = await db.batch<{ tag: string; n: number }>(probes)
   const sizes = new Map(probeResults[0].results.map(row => [row.tag, row.n]))
   const sized = new Map<SearchClause, number>()
-  for (const { clause, tagSlot, ftsSlot } of probeSlots) {
+  for (const { clause, tagSlot, ftsSlot, shapeSlot } of probeSlots) {
     const tagN = tagSlot === null ? 0 : (probeResults[tagSlot].results[0]?.n ?? 0)
     const ftsN = ftsSlot === null ? 0 : (probeResults[ftsSlot].results[0]?.n ?? 0)
-    sized.set(clause, Math.min(TOTAL_READ + 1, tagN + ftsN))
+    const shapeN = shapeSlot === null ? 0 : (probeResults[shapeSlot].results[0]?.n ?? 0)
+    sized.set(clause, Math.min(TOTAL_READ + 1, tagN + ftsN + shapeN))
   }
   const clauseRange = (clause: SearchClause): TotalRange => {
+    if (clause.shape) return { shape: clause.shape }
     if (clause.tags?.length && clause.fts) return { words: clause.tags, fts: [clause.fts] }
     if (clause.tags?.length) return { words: clause.tags }
     return { fts: [clause.fts!] }
@@ -3073,6 +3119,35 @@ async function searchRange(db: D1Database, listing: Listing) {
   return { plan, from: ranges.reduce((best, range) => range.size < best.size ? range : best), pool: Math.min(...keys.map(tag => sizes.get(tag) ?? 0)) }
 }
 
+/** The records of a range that the search finds after the listing's cursor, in the listing's order: one page and a row more.
+ * The range holds at most TOTAL_READ rows, which bounds the rows tested and sorted. */
+export function foundPageStatement(db: D1Database, listing: Listing, from: TotalRange & { size?: number }) {
+  const plan = listPlan(listing), order = listing.order ?? ORDER, cursor = cursorOf(order, listing.after)
+  if (!plan || !cursor) return null
+  const { range, tests, values } = rangeFound(plan, from)
+  let by: string, past: string, key: string, places: number[]
+  if (order === 'random') {
+    if (!Number.isSafeInteger(listing.seed)) return null
+    // Whole numbers of our own are written in, which leaves the values one statement may bind to the search.
+    const ranges = shuffleRanges(listing.seed!, cursor[0] ?? null)
+    past = `(${ranges.map(([low, high]) => `(${RANK} >= ${low} AND ${RANK} < ${high})`).join(' OR ') || '0'}) AND ${LISTED}`
+    by = `${RANK} < ${listing.seed}, ${RANK}`
+    key = RANK
+    places = []
+  } else {
+    ({ by, past, key } = ORDER_READS[order])
+    places = cursor
+  }
+  return bindOnce(db, `SELECT ${TILE_COLUMNS}, ${key} AS counted FROM (SELECT DISTINCT entry_id FROM (${range})) d CROSS JOIN entry_tags t ON t.tag = 'all' AND t.entry_id = d.entry_id CROSS JOIN entries e ON e.id = d.entry_id WHERE ${tests} AND ${past} ORDER BY ${by} LIMIT ?`,
+    [...values, ...places, (listing.limit ?? PAGE) + 1])
+}
+async function foundPage(db: D1Database, listing: Listing, from: TotalRange & { size: number }) {
+  const { results } = await foundPageStatement(db, listing, from)!.all<TileRow & { counted: number }>()
+  const shown = results.slice(0, listing.limit ?? PAGE)
+  const next = results.length > shown.length ? cursorAt(listing.order ?? ORDER, shown.at(-1)!) : null
+  return { tiles: shown.map(({ counted: _, ...row }) => toTile(row)), next, partial: false, read: shown.length }
+}
+
 // How many records a search finds, and how many it looks through. Null for a listing that is no search.
 export async function searchTotal(db: D1Database, listing: Listing): Promise<{ n: number; floor: boolean; pool: number } | null> {
   const searched = await searchRange(db, listing)
@@ -3091,13 +3166,18 @@ export const D1_COMPOUND_TERMS_MAX = 5
 // of them in no one order and sorting them all would read every row. D1 caps a compound SELECT at five
 // terms, so the branches are split across statements that `searchFound` batches and merges. Hidden and
 // merged records are left out.
-export function foundStatements(db: D1Database, listing: Listing, from: TotalRange, limit: number) {
+export function foundStatements(db: D1Database, listing: Listing, from: TotalRange & { size?: number }, limit: number) {
   const plan = listPlan(listing)
   if (!plan) return null
   const { tests, values } = foundFilter(plan, from)
+  if (from.shape) {
+    const range = `SELECT DISTINCT entry_id FROM (SELECT entry_id FROM entry_shape_codes WHERE method = ? AND code >= ? AND code < ? ORDER BY code, entry_id LIMIT ${TOTAL_READ})`
+    return [db.prepare(`SELECT DISTINCT d.entry_id AS id FROM (${range}) d CROSS JOIN entries e ON e.id = d.entry_id WHERE e.hidden_at IS NULL AND e.merged_into IS NULL AND ${tests} ORDER BY d.entry_id DESC LIMIT ?`)
+      .bind(from.shape.method, from.shape.code, nextPrefix(from.shape.code), ...values, limit)]
+  }
   const tagBranches = from.tag !== undefined ? [from.tag] : [...(from.words ?? [])]
   const ftsBranches = from.tag !== undefined ? [] : [...(from.fts ?? [])]
-  const each = Math.ceil(TOTAL_READ / Math.max(1, tagBranches.length + ftsBranches.length))
+  const each = branchRows(from, tagBranches.length + ftsBranches.length)
   const branches = [
     ...tagBranches.map(tag => ({ sql: `SELECT entry_id FROM (SELECT entry_id FROM entry_tags WHERE tag = ? ORDER BY entry_id DESC LIMIT ${each})`, value: tag })),
     ...ftsBranches.map(fts => ({ sql: `SELECT entry_id FROM (SELECT rowid AS entry_id FROM entry_fts WHERE entry_fts MATCH ? ORDER BY rowid DESC LIMIT ${each})`, value: fts })),
@@ -3345,17 +3425,19 @@ export const getSourceArtwork = (db: D1Database, id: number) => db.prepare(`
 export const SOURCE_PAGE = 200
 
 // A source and the records seen in it, each once, with the pages it was seen on.
-export type SourceSighting = Pick<Sighting, 'id' | 'entry_id' | 'place' | 'original_date' | 'page' | 'style' | 'note' | 'quotes' | 'media'> & { contexts: Context[]; types: SightingType[]; tile: Tile; via: boolean; vias: (Via & { id: number })[] }
+export type SourceSighting = Pick<Sighting, 'id' | 'entry_id' | 'rev' | 'place' | 'original_date' | 'page' | 'style' | 'note' | 'quotes' | 'media'> & { contexts: Context[]; types: SightingType[]; tile: Tile; via: boolean; vias: (Via & { id: number })[] }
 export type SourceNamed = { sighting_id: number; position: number; entry_id: number; place: string; title: string | null; author: string | null; report_date: string | null; original_date: string | null; kind: CiteKind; quote: string | null; note: string | null; tile: Tile }
-const SOURCE_SIGHTING = ['place', 'original_date', 'page', 'contexts', 'style', 'types', 'note', 'quotes'].map(field => `s.${field} AS s_${field}`).join(', ')
+const SOURCE_SIGHTING = ['rev', 'place', 'original_date', 'page', 'contexts', 'style', 'types', 'note', 'quotes'].map(field => `s.${field} AS s_${field}`).join(', ')
 
 // A source with the visible sightings that cite it, each with its pictures and the record it belongs to:
 // first those that cite it as their work, then those found through it. A sighting that cites one source
 // both ways is listed once, as its work. Also returns `namedIn`: records naming this source in an unseen cite stub.
-export async function sourcePage(db: D1Database, id: number) {
+export async function sourcePage(db: D1Database, id: number, sort: SourceSightingSort = 'added') {
   // Found through a source: its rows of `sighting_vias`, in the order of their sightings. A sighting that
   // cites the source as its work too is left to the first way.
-  const direct = { from: 'sightings s INDEXED BY sightings_by_source CROSS JOIN entries e ON e.id = s.entry_id', live: 's.source_id = ?', order: 's.id' }
+  const direct = sort === 'book'
+    ? { from: 'sightings s INDEXED BY sightings_by_source_book CROSS JOIN entries e ON e.id = s.entry_id', live: 's.source_id = ?', order: 's.page_order, s.char_order, s.id' }
+    : { from: 'sightings s INDEXED BY sightings_by_source CROSS JOIN entries e ON e.id = s.entry_id', live: 's.source_id = ?', order: 's.id' }
   const via = { from: 'sighting_vias v INDEXED BY sighting_vias_by_source CROSS JOIN sightings s ON s.id = v.sighting_id CROSS JOIN entries e ON e.id = s.entry_id', live: 'v.source_id = ? AND s.source_id IS NOT v.source_id', order: 'v.sighting_id' }
   const live = (way: typeof direct) => `${way.live} AND s.hidden_at IS NULL AND ${LIVE}`
   const namedQuery = `SELECT ${TILE_COLUMNS}, s.id AS s_id, sc.position AS sc_position, s.place AS s_place, ${datingOriginal('s')} AS s_original_date, cs_src.title AS s_title, cs_src.author AS s_author, cs_src.report_date AS s_report_date, sc.kind AS sc_kind, sc.quote AS sc_quote, sc.note AS sc_note
@@ -3378,10 +3460,10 @@ export async function sourcePage(db: D1Database, id: number) {
     db.prepare(namedQuery).bind(id),
   ])
   const source = found.results[0] as Source | undefined
-  type Row = TileRow & { s_id: number; s_place: string; s_original_date: string | null; s_page: string | null; s_contexts: string | null; s_style: string | null; s_types: string | null; s_note: string | null; s_quotes: string | null }
+  type Row = TileRow & { s_id: number; s_rev: number; s_place: string; s_original_date: string | null; s_page: string | null; s_contexts: string | null; s_style: string | null; s_types: string | null; s_note: string | null; s_quotes: string | null }
   type NamedRow = TileRow & { s_id: number; sc_position: number; s_place: string; s_original_date: string | null; s_title: string | null; s_author: string | null; s_report_date: string | null; sc_kind: CiteKind; sc_quote: string | null; sc_note: string | null }
-  const listed = [false, true].flatMap((isVia, way) => withMedia((queries[way * 2].results as Row[]).map(({ s_id, s_place, s_original_date, s_page, s_contexts, s_style, s_types, s_note, s_quotes, ...tile }) => ({
-    id: s_id, entry_id: tile.id, place: s_place, original_date: s_original_date, page: s_page, contexts: parseContexts(s_contexts), style: s_style, note: s_note, quotes: s_quotes, types: parseSightingTypes(s_types), tile: toTile(tile), via: isVia,
+  const listed = [false, true].flatMap((isVia, way) => withMedia((queries[way * 2].results as Row[]).map(({ s_id, s_rev, s_place, s_original_date, s_page, s_contexts, s_style, s_types, s_note, s_quotes, ...tile }) => ({
+    id: s_id, entry_id: tile.id, rev: s_rev, place: s_place, original_date: s_original_date, page: s_page, contexts: parseContexts(s_contexts), style: s_style, note: s_note, quotes: s_quotes, types: parseSightingTypes(s_types), tile: toTile(tile), via: isVia,
   })), (queries[way * 2 + 1].results as (MediaRow & { position: number })[]).sort((a, b) => a.sighting_id - b.sighting_id || a.position - b.position).map(({ position: _, ...image }) => image)) as Omit<SourceSighting, 'vias'>[]).slice(0, SOURCE_PAGE)
   const namedIn: SourceNamed[] = (queries[4].results as NamedRow[]).map(({ s_id, sc_position, s_place, s_original_date, s_title, s_author, s_report_date, sc_kind, sc_quote, sc_note, ...tile }) => ({
     sighting_id: s_id, position: sc_position, entry_id: tile.id, place: s_place, title: s_title, author: s_author, report_date: s_report_date, original_date: s_original_date, kind: sc_kind, quote: sc_quote, note: sc_note, tile: toTile(tile),
@@ -3986,4 +4068,68 @@ export async function entryStemma(db: D1Database, entryId: number): Promise<{ en
     dates,
     graph: { entryId, nodes: resolvedNodes, edges, unlinkedCount, truncated },
   }
+}
+
+export type ShapeCandidate = {
+  id: number
+  recordCode: string
+  code: string
+  exact: boolean
+  ids: string | null
+  layout: string | null
+  glyph: string | null
+  cover_key: string | null
+  sightings: number
+  description: string | null
+}
+
+/** Bounded prefix search over `entry_shape_codes` for interactive shape-code input (exact matches first, index-ordered). */
+export async function searchByShapeCode(db: D1Database, method: ShapeMethod, prefix: string, limit = 60): Promise<ShapeCandidate[]> {
+  prefix = normalizeShapeInput(method, prefix)
+  if (!prefix) return []
+  const cap = Number.isFinite(limit) ? Math.max(1, Math.min(Math.trunc(limit), 120)) : 60
+  const upper = nextPrefix(prefix)
+  type Row = { id: number; code: string; ids: string | null; layout: string | null; glyph: string | null; cover_key: string | null; sightings: number; description: string | null }
+  const [exactRes, prefixRes] = await db.batch<Row>([
+    db.prepare(`
+      SELECT sc.entry_id AS id, sc.code, e.ids, e.layout, e.glyph, e.cover_key, e.sightings, e.description
+      FROM (
+        SELECT entry_id, code FROM entry_shape_codes
+        WHERE method = ? AND code = ?
+        ORDER BY entry_id
+        LIMIT ?
+      ) sc
+      CROSS JOIN entries e ON e.id = sc.entry_id
+      WHERE e.hidden_at IS NULL AND e.merged_into IS NULL
+    `).bind(method, prefix, cap * 2),
+    db.prepare(`
+      SELECT sc.entry_id AS id, sc.code, e.ids, e.layout, e.glyph, e.cover_key, e.sightings, e.description
+      FROM (
+        SELECT entry_id, code FROM entry_shape_codes
+        WHERE method = ? AND code > ? AND code < ?
+        ORDER BY code, entry_id
+        LIMIT ?
+      ) sc
+      CROSS JOIN entries e ON e.id = sc.entry_id
+      WHERE e.hidden_at IS NULL AND e.merged_into IS NULL
+    `).bind(method, prefix, upper, cap * 2),
+  ])
+  const seen = new Set<number>()
+  const out: ShapeCandidate[] = []
+  // Rank and deduplicate only the capped pools; repeated codes must not consume the result limit.
+  const rows = [...exactRes.results, ...prefixRes.results].sort((a, b) =>
+    Number(b.code === prefix) - Number(a.code === prefix)
+    || a.code.length - b.code.length || b.sightings - a.sightings
+    || (a.code < b.code ? -1 : a.code > b.code ? 1 : 0) || a.id - b.id)
+  for (const row of rows) {
+    if (seen.has(row.id)) continue
+    seen.add(row.id)
+    out.push({
+      ...row,
+      recordCode: recordCode(row.id),
+      exact: row.code === prefix,
+    })
+    if (out.length >= cap) break
+  }
+  return out
 }

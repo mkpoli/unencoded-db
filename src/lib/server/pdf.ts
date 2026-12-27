@@ -1,5 +1,6 @@
 import { PDFiumLibrary } from '@hyzyla/pdfium'
 import encodeWebp, { init as initWebp } from '@jsquash/webp/encode.js'
+import { compiled } from '$lib/server/wasm'
 
 // A PDF page given as a picture is drawn once, here, and kept as the WebP it draws to. The page's longer
 // side comes out at PDF_SIDE pixels, so marks can be measured on any rendering made to that size. A page
@@ -52,13 +53,6 @@ export function heavyJpx(pdf: Uint8Array): { width: number; height: number } | n
     if (width * height > JPX_PIXELS && width * height > (heaviest ? heaviest.width * heaviest.height : 0)) heaviest = { width, height }
   }
   return heaviest
-}
-
-// Wrangler hands a `.wasm` import over compiled. A test runner hands over the file's path.
-async function compiled(imported: unknown) {
-  if (imported instanceof WebAssembly.Module) return imported
-  const { readFile } = await import('node:fs/promises')
-  return WebAssembly.compile(await readFile(String(imported)))
 }
 
 type Instantiate = (imports: WebAssembly.Imports, receive: (instance: WebAssembly.Instance, module?: WebAssembly.Module) => void) => WebAssembly.Exports

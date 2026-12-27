@@ -47,6 +47,17 @@ MCP_TOKEN="$(cat "$TOKEN_FILE")" bun scripts/sync-irg-evidence.ts --remote https
 
 Remote imports require a moderator’s personal `MCP_TOKEN`. Supply `--agent` and `--model` for writes. Each imported sighting cites the original work, places the ORT entry in `via`, links the ORT evidence scans in `note` without mirroring copyrighted scans into `MEDIA`, and stays omitted if a contributor later removes it.
 
+## Community PUA table mapping
+
+Community character tables that rely on Private Use Area (PUA) code points can be matched against encoded Unicode characters before importing remaining rare characters:
+
+```sh
+bun scripts/map-pua-table.ts --table <table.tsv> --pua-font <pua.ttf> --ref-font <cjk.ttf> \
+  --out-table <mapped.tsv> --out-map <map.tsv> --out-unencoded <unencoded.json>
+```
+
+Each PUA code point is compared by normalized vector outline, rasterized glyph shape (from a companion PUA font or PNG crops via `--image-column`), and optional IDS descriptions (`--ids-column` against BabelStone’s IDS table). Confirmed matches rewrite the table to their assigned Unicode code points; ambiguous matches are flagged for review; unmatched entries are exported for submission.
+
 ## Evidence dates
 
 Report dates, original dates and dates in a citation chain keep the contributor's transcription. Chinese and Japanese era dates use the [HuTime Calendar Conversion API](https://ap.hutime.org/cal/). Each HuTime conversion records its query, precision and inclusive Western-calendar bounds. For example, 明萬曆34年 runs from 1606-02-07 through 1607-01-27. The chronology files it under 1606. Dates already in the Western calendar use the same 1582 Julian/Gregorian cutover. A year before the common era is read from 前168年, 西元前168年, 168 BCE, BC 168, 168 TCN, 기원전 168년 or -168, all the same year; a minus sign counts years as BCE does, with no year 0, and the record and source pages show the year beside it. A zero-padded signed year (-0168) stays unread, since it is how ISO 8601 writes one, and ISO 8601 counts it one year apart. The bounds and `first_year` in the exports and the API follow ISO 8601: 168 BCE is -0167 and -167. An ambiguous or unreadable expression stays available as entered. A dynasty name or the prefix 日本 can identify the intended calendar.
@@ -86,6 +97,8 @@ claude mcp add --scope user --transport http rare https://rare.glyphatlas.org/mc
 | `edit_sighting` | Changes one piece of evidence on a record |
 | `link_sightings` | Links a sighting to an older work or earlier witness (`quotes`, `edition`, or `derived`) |
 | `remove_sighting` | Removes an erroneous sighting from a record (reversible) |
+| `move_sighting` | Moves a sighting to another record |
+| `split_sighting` | Moves a sighting to a new record made for its form |
 | `merge_records` | Merges two duplicate records of the same form |
 | `unmerge_record` | Undoes a record merge |
 | `add_comment` | Posts a comment on a record or sighting |
@@ -93,6 +106,8 @@ claude mcp add --scope user --transport http rare https://rare.glyphatlas.org/mc
 | `restore_revision` | Restores an earlier revision or puts back removed evidence |
 
 A write passes the same checks and rate limits as the forms, and an edit is made against the revision `get_record` answered. A picture is given by its address and fetched by the site, up to ten from other sites in one call, and stands as its own thumbnail. The writes of one connection carry one anonymous name, kept by the `Mcp-Session-Id` the endpoint hands out; that id is no browser session and cannot be signed in. The tools are defined in `src/routes/mcp/_tools.server.ts`.
+
+What an agent sends is also read against its evidence, in `src/lib/server/entry-check.ts`. A box on blank paper, and the same picture with the same box twice on one record, are refused. A box that cuts through strokes or is much larger than the character, a description missing from its own quotation, and a reading with a letter its work uses nowhere else are saved, and the answer carries a warning. The answer also shows each place the call marked, cut from its picture with the box in red, for the agent to compare with the description. The forms on the site's pages do not run these checks. For an import written as SQL, run it on a local copy and read the new sightings with `bun scripts/check-entries.ts --copy copy.sqlite --after "$LAST_SIGHTING_ID"`.
 
 An agent can sign in, and then writes under a person's name. The site is the OAuth 2.1 authorization server for its own endpoint: a client finds it at `/.well-known/oauth-protected-resource`, registers itself at `/oauth/register`, and opens `/oauth/authorize` in the person's browser, where they sign in through Glyph Atlas and allow it. The token it then gets from `/oauth/token` lasts a year and can be handed back at `/oauth/revoke`. In Claude Code, `/mcp` → `rare` → Authenticate starts it. The flow is in `src/lib/server/agents.ts`.
 
@@ -185,7 +200,7 @@ Each entry indexes at most 400 distinct terms, drawn from its fields, its claims
 
 ## Character drawings
 
-The gallery draws each record's IDS with [han-compose](https://github.com/mkpoli/han-compose), from the composer export at `https://composer.glyphatlas.org/`. The export's files and the drawn paths stay in the `MEDIA` bucket under `composer/` and `glyphs/`. A missing drawing is composed in the background, and `/api/glyph?ids=…&v=…` answers one the page did not have. Only descriptions on visible records are drawn. A description the composer cannot draw answers 404 with `{"undrawable": true}`, kept at the edge for ten minutes and never stored; a failed read or write of storage answers 503 and is never cached. After each deploy the `Warm glyphs` workflow asks for the addresses no completed run has settled; `gh cache delete --all` makes the next run ask for every address again. A record's page draws one set of styles for each form its descriptions name; descriptions that normalize or spell the same form share the drawing.
+The gallery draws each record's IDS with [han-compose](https://github.com/mkpoli/han-compose), from the composer export at `https://composer.glyphatlas.org/`. The export's files and the drawn paths stay in the `MEDIA` bucket under `composer/` and `glyphs/`. A missing drawing is composed in the background, and `/api/glyph?ids=…&v=…` answers one the page did not have. Only descriptions on visible records are drawn. A description the composer cannot draw answers 404 with `{"undrawable": true}`, kept at the edge for ten minutes and never stored; a failed read or write of storage answers 503 and is never cached. Run by hand, the `Warm glyphs` workflow asks for the addresses no completed run has settled; `gh cache delete --all` makes the next run ask for every address again. A record's page draws one set of styles for each form its descriptions name; descriptions that normalize or spell the same form share the drawing.
 In the character form, the drawing shows one glyph style large and the other four small; click a small one to make it the large one. Open **Adjust layout** to move or resize the large style's parts. Each of the five styles saves its own placement.
 
 A description can carry a layout. The keys are component paths such as `1.0`, the first part of the second part, and the values are six-number SVG affine matrices. The character form adjusts the first description, and the gallery uses the saved layout for each drawing.
