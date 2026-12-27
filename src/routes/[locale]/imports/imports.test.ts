@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import { newClaim } from '$lib/claims'
 import { recordCode } from '$lib/code'
-import { counts, createEntry, editEntry, getEntry, list, mergeEntry, setHidden, unmergeEntry, type EntryFields, type SightingFields } from '$lib/server/entries'
+import { counts, createEntry, editEntry, exportPage, getEntry, list, mergeEntry, refresh, setHidden, unmergeEntry, type EntryFields, type SightingFields } from '$lib/server/entries'
 import {
   adjustImportCounts,
   findOrCreateImport,
@@ -319,4 +319,52 @@ test('hiding a reviewed or already-merged imported record keeps total and pendin
   expect(await getImport(db, batch.id)).toMatchObject({ total: 1, pending: 0 })
   await setHidden(db, { entry: second }, false, who, 'unhide merged')
   expect(await getImport(db, batch.id)).toMatchObject({ total: 1, pending: 0 })
+})
+
+// Runs `change` once, right after the first read whose SQL matches.
+function after(db: D1Database, matches: (sql: string) => boolean, change: () => Promise<unknown>) {
+  let done = false
+  return new Proxy(db, { get(target, key) {
+    if (key !== 'prepare') { const value = Reflect.get(target, key); return typeof value === 'function' ? value.bind(target) : value }
+    return (sql: string) => {
+      const statement = target.prepare(sql)
+      if (!matches(sql)) return statement
+      return { ...statement, bind: (...values: unknown[]) => {
+        const bound = statement.bind(...values)
+        return new Proxy(bound, { get(own, name) {
+          if (name !== 'first') { const value = Reflect.get(own, name); return typeof value === 'function' ? value.bind(own) : value }
+          return async () => { const row = await own.first(); if (!done) { done = true; await change() } return row }
+        } })
+      } }
+    }
+  } })
+}
+
+test('a record hidden while it is unmerged stays out of the counts of its import', async () => {
+  const { db, who, add } = await fixture()
+  const batch = await findOrCreateImport(db, 'Hidden meanwhile', who)
+  const first = await add('⿰山東', batch.id), second = await add('⿱木木', batch.id)
+  expect((await mergeEntry(db, second, first, who, 'dup')).ok).toBe(true)
+  const racing = after(db, sql => sql === 'SELECT * FROM entries WHERE id = ?', () => setHidden(db, { entry: second }, true, who, 'hidden meanwhile'))
+  expect(await unmergeEntry(racing, second, who)).toBe(false)
+  expect(await getImport(db, batch.id)).toMatchObject({ total: 1, pending: 1 })
+})
+
+test('a review during a refresh keeps the record out of the review filter', async () => {
+  const { db, reviewer, who, add } = await fixture()
+  const batch = await findOrCreateImport(db, 'Reviewed meanwhile', who)
+  const id = await add('⿰山東', batch.id)
+  const racing = after(db, sql => sql === 'SELECT * FROM entries WHERE id = ?', () => setEntryReviewed(db, id, true, { actor: reviewer.id, ip: null }))
+  await refresh(racing, id)
+  expect((await counts(db))['n:review']).toBeUndefined()
+  expect(await getImport(db, batch.id)).toMatchObject({ total: 1, pending: 0 })
+})
+
+test('the dataset leaves out the review of an import', async () => {
+  const { db, who, add } = await fixture()
+  const batch = await findOrCreateImport(db, 'Exported', who)
+  await add('⿰山東', batch.id)
+  const [entry] = (await exportPage(db, 0, 10)).entries
+  expect(entry.ids).toBe('⿰山東')
+  for (const key of ['import_id', 'reviewed_at', 'reviewed_by', 'review_rev']) expect(entry).not.toHaveProperty(key)
 })

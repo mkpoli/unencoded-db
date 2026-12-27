@@ -1971,10 +1971,12 @@ async function claimsBefore(db: D1Database, entry: number, revisionId: number) {
 // that stayed loses what it held only by them.
 export async function unmergeEntry(db: D1Database, id: number, who: Who) {
   for (let attempt = 0; ; attempt++) {
+    // The mark is read before the row, so a change to the row in between stops the batch.
+    const own = await revisionMark(db, id)
     const entry = await getEntryRow(db, id)
     if (!entry?.merged_into) return false
     const into = entry.merged_into
-    const marks = [await revisionMark(db, id), await revisionMark(db, into)]
+    const marks = [own, await revisionMark(db, into)]
     const target = await getEntryRow(db, into)
     // A hidden record keeps what it holds out of sight, the duplicates that joined it too.
     if (!target || target.merged_into || target.hidden_at || entry.hidden_at) return false
@@ -2254,10 +2256,18 @@ export const putBackSighting = (db: D1Database, entryId: number, id: number, who
 
 /** Brings one record's tags, counts and summary up to date from what it holds. */
 export async function refresh(db: D1Database, id: number) {
-  await withDateIndex(db, async guard => {
-    const entry = await getEntryRow(db, id)
-    if (entry) await db.batch([guard, ...await reindex(db, id, entry, await claimRows(db, id), await sightingRows(db, id)), recount(db, id), ...sourceCitationsRefreshStatements(db, id)])
-  })
+  for (let attempt = 0; ; attempt++) {
+    const mark = await revisionMark(db, id)
+    try {
+      await withDateIndex(db, async guard => {
+        const entry = await getEntryRow(db, id)
+        if (entry) await db.batch([guard, checkMark(db, id, mark, { actor: entry.created_by, ip: null }), ...await reindex(db, id, entry, await claimRows(db, id), await sightingRows(db, id)), recount(db, id), ...sourceCitationsRefreshStatements(db, id)])
+      })
+      return
+    } catch (error) {
+      if (attempt >= 4 || await revisionMark(db, id) === mark) throw error
+    }
+  }
 }
 
 // Evidence that moved while its form was open is reported where it is now.
@@ -3811,7 +3821,8 @@ const EXPORT_EVIDENCE = `CASE WHEN s.id IS NULL THEN NULL ELSE json_object(${EXP
 // together with the agent and model names when created by an agent.
 const EXPORT_AUTHOR = `(SELECT COALESCE(am.name, ap.name) FROM people ap LEFT JOIN people am ON am.id = ap.merged_into WHERE ap.id = e.created_by) AS created_by_name, (SELECT CASE WHEN ap.agent = 1 THEN ap.name END FROM people ap WHERE ap.id = e.created_by) AS created_by_agent, (SELECT CASE WHEN ap.agent = 1 THEN NULLIF(ap.agent_model, '') END FROM people ap WHERE ap.id = e.created_by) AS created_by_model`
 type ExportRow = Entry & { evidence_json: string | null; created_by_name: string | null; created_by_agent: string | null; created_by_model: string | null }
-export type ExportEntry = Entry & { claims: Claim[]; evidence: Sighting[]; created_by_name: string | null; created_by_agent: string | null; created_by_model: string | null }
+type ReviewState = 'import_id' | 'reviewed_at' | 'reviewed_by' | 'review_rev'
+export type ExportEntry = Omit<Entry, ReviewState> & { claims: Claim[]; evidence: Sighting[]; created_by_name: string | null; created_by_agent: string | null; created_by_model: string | null }
 export async function exportPage(db: D1Database, after: number, limit: number, sightingAfter: number | null = null) {
   const rows: ExportRow[] = []
   if (sightingAfter !== null) {
@@ -3824,7 +3835,8 @@ export async function exportPage(db: D1Database, after: number, limit: number, s
   }
   const page: ExportEntry[] = []
   let lastSighting: number | null = null
-  for (const { evidence_json, ...entry } of rows.slice(0, limit)) {
+  // The review of an import is work in progress on the site and stays out of the dataset.
+  for (const { evidence_json, import_id, reviewed_at, reviewed_by, review_rev, ...entry } of rows.slice(0, limit)) {
     let item = page.at(-1)
     if (!item || item.id !== entry.id) page.push(item = { ...entry, claims: [], evidence: [] })
     const sighting = evidence_json === null ? null : JSON.parse(evidence_json) as Sighting
