@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test, setSystemTime } from 'bun:test'
 import { hashHex } from './image'
-import { createPerson, personOf, sessionCookie, startSession } from './people'
+import { createPerson, joinAtlas, personOf, sessionCookie, startSession } from './people'
 import { openTestDb } from './testdb'
 
 const now = Date.parse('2026-11-07T00:00:00.000Z')
@@ -59,4 +59,24 @@ describe('browser sessions', () => {
     await startSession(db, person.id)
     expect(raw.query("SELECT count(*) AS n FROM sessions WHERE token_hash LIKE 'old-%'").get()).toEqual({ n: 0 })
   })
+})
+
+test('sign-ins without a display name get individual fallback names', async () => {
+  const { db, raw } = openTestDb()
+  const first = await joinAtlas(db, null, 'first', undefined)
+  const second = await joinAtlas(db, null, 'second', undefined)
+  expect(first).not.toBe(second)
+  for (const id of [first, second]) {
+    expect(raw.query('SELECT name FROM people WHERE id = ?').get(id)).toEqual({ name: 'anon-' + id.slice(0, 6) })
+  }
+})
+
+test('retired service IDs cannot be created or reassigned', async () => {
+  const { db, raw } = openTestDb()
+  const person = await createPerson(db)
+  for (const id of ['00000000a71a', '00000000a4c1', '000000001260']) {
+    expect(() => raw.query("INSERT INTO people(id, name, created_at) VALUES (?, 'job', '2026')").run(id)).toThrow('retired service identity')
+    expect(() => raw.query('UPDATE people SET id = ? WHERE id = ?').run(id, person.id)).toThrow('retired service identity')
+  }
+  expect(raw.query("SELECT name FROM sqlite_master WHERE name LIKE 'atlas_%'").all()).toEqual([])
 })

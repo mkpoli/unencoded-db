@@ -1,5 +1,8 @@
 import { expect, spyOn, test } from 'bun:test'
+import { encode as encodePng } from 'fast-png'
+import { strFromU8, unzipSync } from 'fflate'
 import { parse } from 'opentype.js'
+import { buildFontBundle } from '../../scripts/build-fonts'
 import { fontFiles } from './font-files'
 import { missingOutline, outline } from './pua-font'
 import { privateCode } from './private-code'
@@ -76,4 +79,43 @@ test('a failed glyph leaves the rest visible and only that glyph is requested on
   } finally {
     fetcher.mockRestore()
   }
+})
+
+test('buildFontBundle packages valid OTF, TTF, licences and mapping without browser fetches', async () => {
+  const size = 16
+  const rgba = new Uint8Array(size * size * 4).fill(255)
+  for (let y = 4; y < 12; y++) {
+    for (let x = 4; x < 12; x++) {
+      const i = (y * size + x) * 4
+      rgba[i] = rgba[i + 1] = rgba[i + 2] = 0
+    }
+  }
+  const png = encodePng({ width: size, height: size, data: rgba })
+  const fakeFetch = Object.assign(async (input: Parameters<typeof fetch>[0]) => {
+    const url = String(input)
+    if (url.endsWith('/manifest.json')) return Response.json({ licences: { test: 'OFL' } })
+    if (url.endsWith('/media/v2/cover.png')) return new Response(png as BodyInit, { headers: { 'content-type': 'image/png' } })
+    return new Response(null, { status: 404 })
+  }, { preconnect: fetch.preconnect })
+  const records = [
+    { id: 1, ids: null, layout: null, cover_key: 'cover.png', marked_sighting: 7 },
+    { id: 2, ids: null, layout: null, cover_key: null, marked_sighting: null },
+  ]
+  const zip = await buildFontBundle(records, {
+    origin: 'https://rare.glyphatlas.org',
+    styles: ['sans'],
+    date: new Date('2026-12-20T00:00:00.000Z'),
+    fetcher: fakeFetch,
+    log: () => {},
+  })
+  const entries = unzipSync(zip)
+  expect(entries['RareCharacterCompendiumPUASans-Regular.otf']).toBeDefined()
+  expect(entries['RareCharacterCompendiumPUASans-Regular.ttf']).toBeDefined()
+  expect(entries['licences/records.txt']).toBeDefined()
+  expect(entries['licences/sans.json']).toBeDefined()
+  const mapping = JSON.parse(strFromU8(entries['mapping.json'])) as { records: { record: string; sources: Record<string, string> }[] }
+  expect(mapping.records.map(r => r.sources.sans)).toEqual(['evidence', 'placeholder'])
+  const otf = parse(entries['RareCharacterCompendiumPUASans-Regular.otf'].slice().buffer)
+  expect(otf.charToGlyphIndex(String.fromCodePoint(privateCode(1)))).toBeGreaterThan(0)
+  expect(otf.charToGlyphIndex(String.fromCodePoint(privateCode(2)))).toBeGreaterThan(0)
 })

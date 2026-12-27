@@ -1,16 +1,26 @@
 import { isLocale } from './i18n'
 import { ORDER, PAGE, orderOf, pageSizeOf, seedOf, type Order } from './order'
-import { NEEDS } from './scripts'
+import { NEEDS, STATUSES } from './scripts'
+import { isPlannedBlock, isUnicodeBlock } from './unicode-blocks'
+import { cleanExcludeTags, parseYearBound } from './browse-prefs'
+
+export const TAGS_FILTER_MAX = 5
 
 export interface BrowseState {
   query?: string | null
   also?: readonly string[]
-  script?: string | null
+  exact?: boolean
   filter?: string | null
+  block?: string | null
   collection?: string | null
-  tag?: string | null
+  contains?: string | readonly string[] | null
+  tag?: string | readonly string[] | null
+  excludeTags?: readonly string[]
+  creator?: string | null
   radical?: string | null
   decade?: string | null
+  yearFrom?: number | string | null
+  yearTo?: number | string | null
   within?: readonly string[]
   without?: readonly string[]
   order?: Order | string | null
@@ -33,6 +43,21 @@ function uniqueNonEmpty(values?: readonly string[]): string[] {
   return result
 }
 
+function uniqueFacets(value?: string | readonly string[] | null): string[] {
+  if (!value) return []
+  const list = typeof value === 'string' ? [value] : value
+  const seen = new Set<string>()
+  const result: string[] = []
+  for (const raw of list) {
+    const item = raw.normalize('NFC').trim()
+    if (!item || seen.has(item)) continue
+    seen.add(item)
+    result.push(item)
+    if (result.length >= TAGS_FILTER_MAX) break
+  }
+  return result
+}
+
 /**
  * Builds canonical browse query parameters, omitting empty values, default sort/page/per,
  * stale `also` without `q`, stale `seed` outside `sort=random`, and `page` when `after` is set.
@@ -43,19 +68,41 @@ export function browseSearchParams(state: BrowseState): URLSearchParams {
   if (query) {
     params.set('q', query)
     for (const spelling of uniqueNonEmpty(state.also)) params.append('also', spelling)
+    if (state.exact) params.set('exact', '1')
   }
-  const script = state.script?.trim() ?? ''
-  if (script) params.set('script', script)
   const filter = state.filter?.trim() ?? ''
   if (filter) params.set('filter', filter)
+  const block = state.block?.trim() ?? ''
+  if (block && (isPlannedBlock(block) ? !filter : (STATUSES as readonly string[]).includes(filter) && isUnicodeBlock(block))) params.set('block', block)
   const collection = state.collection?.trim() ?? ''
-  const tag = state.tag?.trim() ?? ''
-  if (collection) params.set('collection', collection)
-  else if (tag) params.set('tag', tag)
+  let remainingFacets = TAGS_FILTER_MAX
+  if (collection) {
+    params.set('collection', collection)
+    remainingFacets--
+  }
+  for (const item of uniqueFacets(state.contains)) {
+    if (remainingFacets <= 0) break
+    params.append('contains', item)
+    remainingFacets--
+  }
+  for (const item of uniqueFacets(state.tag)) {
+    if (remainingFacets <= 0) break
+    params.append('tag', item)
+    remainingFacets--
+  }
+  for (const excluded of cleanExcludeTags(state.excludeTags)) params.append('not', excluded)
+  const creator = state.creator?.trim() ?? ''
+  if (creator) params.set('creator', creator)
   const radical = state.radical?.trim() ?? ''
   if (radical) params.set('radical', radical)
   const decade = state.decade?.trim() ?? ''
   if (decade) params.set('decade', decade)
+  const yearFrom = parseYearBound(state.yearFrom) ?? null
+  const yearTo = parseYearBound(state.yearTo) ?? null
+  if (yearFrom === null || yearTo === null || yearFrom <= yearTo) {
+    if (yearFrom !== null) params.set('from', String(yearFrom))
+    if (yearTo !== null) params.set('to', String(yearTo))
+  }
   for (const id of uniqueNonEmpty(state.within)) params.append('in', id)
   for (const id of uniqueNonEmpty(state.without)) params.append('out', id)
 
@@ -86,21 +133,35 @@ export function browseHref(base: string, state: BrowseState): string {
 
 /**
  * Canonicalizes a browse query string or URLSearchParams, stripping empty/default/unknown params
- * and normalizing legacy `genre` to `tag`.
+ * and normalizing legacy `genre` and `script` to `tag`.
  */
 export function cleanBrowseSearch(search: string | URLSearchParams): string {
   const input = typeof search === 'string' ? new URLSearchParams(search) : search
   const pageRaw = input.get('page')?.trim() ?? ''
   const page = /^[1-9]\d*$/.test(pageRaw) ? Number(pageRaw) : null
+  const legacyScript = input.get('script')?.trim() ?? ''
+  const rawTags = input.has('tag')
+    ? input.getAll('tag')
+    : input.has('genre')
+      ? input.getAll('genre')
+      : legacyScript && legacyScript !== 'other'
+        ? [legacyScript]
+        : []
   const params = browseSearchParams({
     query: input.get('q'),
     also: input.getAll('also'),
-    script: input.get('script'),
+    exact: input.get('exact') === '1',
     filter: input.get('filter'),
+    block: input.get('block'),
     collection: input.get('collection'),
-    tag: (input.get('tag') ?? input.get('genre'))?.normalize('NFC') ?? null,
+    contains: input.getAll('contains'),
+    tag: rawTags,
+    excludeTags: input.getAll('not'),
+    creator: input.get('creator')?.normalize('NFC') ?? null,
     radical: input.get('radical')?.normalize('NFC') ?? null,
     decade: input.get('decade'),
+    yearFrom: input.get('from'),
+    yearTo: input.get('to'),
     within: input.getAll('in'),
     without: input.getAll('out'),
     order: input.get('sort'),

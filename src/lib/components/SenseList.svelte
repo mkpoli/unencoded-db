@@ -1,13 +1,15 @@
 <script lang="ts">
-  // What a record says its character means, how it is read and which characters it is related to, read
+  // What a record says its character means, how it is read, who made it and which characters it is related to, read
   // from either side: a meaning shows the readings and related characters that hold under it, and a
   // related character shows the meanings and readings it holds under. A reading under no meaning is
   // listed by itself. Each claim is the target of `#claim-<key>`, and names the sightings it rests on.
-  import { claimsOf, claimsUnder, scopesOf, type Claim } from '$lib/claims'
+  import { claimsOf, claimsUnder, creatorKey, scopesOf, type Claim } from '$lib/claims'
   import { claimLabel, doculectName } from '$lib/claim-label'
+  import { browseHref } from '$lib/browse-params'
+  import { FOLD_AFTER, relationsByTarget } from '$lib/evidence-groups'
   import { codedRecord } from '$lib/code'
   import type { RelatedRecord } from '$lib/server/related-records'
-  import { t } from '$lib/t'
+  import { href, t } from '$lib/t'
   import CopyButton from './CopyButton.svelte'
   import RelationCharacter from './RelationCharacter.svelte'
 
@@ -19,6 +21,8 @@
   const meanings = $derived(claimsOf(claims, 'meaning'))
   const readings = $derived(claimsOf(claims, 'reading'))
   const relations = $derived(claimsOf(claims, 'relation'))
+  const targets = $derived(relationsByTarget(relations).map(([first]) => first.value))
+  const creators = $derived(claimsOf(claims, 'creator'))
   const general = $derived(readings.filter(reading => !meanings.some(meaning => reading.under.includes(meaning.key))))
   // A reading under several meanings is shown with each, and is the link's target where it is shown first.
   // A related character under a reading stands beside it, unless the meaning it is shown with lists it.
@@ -62,9 +66,29 @@
     <ul class="readings">{#each general as reading (reading.key)}{@render read(reading, true)}{/each}</ul>
   </section>
 {/if}
+{#if creators.length}
+  <section class="block">
+    <h3>{t('field.creator')}</h3>
+    <ul class="readings">{#each creators as creator (creator.key)}<li class="claim" id="claim-{creator.key}"><a class="text-link" href={browseHref(href(), { creator: creatorKey(creator.value) })}>{creator.value}</a>{@render basis(creator)}</li>{/each}</ul>
+  </section>
+{/if}
 {#if relations.length}
   <section class="block">
-    <h3>{t('field.relatedCharacters')}</h3>
+    {#if relations.length > FOLD_AFTER}
+      <details class="all-relations">
+        <summary>{t('field.relatedCharacters')} <span class="muted">{targets.length}</span>
+          <span class="targets">{#each targets as value}<RelationCharacter {value} compact />{' '}{/each}</span>
+        </summary>
+        {@render statements()}
+      </details>
+    {:else}
+      <h3>{t('field.relatedCharacters')}</h3>
+      {@render statements()}
+    {/if}
+  </section>
+{/if}
+
+{#snippet statements()}
     <ul class="relations">
       {#each relations as relation (relation.key)}
         {@const scopes = scopesOf(claims, relation)}
@@ -85,10 +109,13 @@
         </li>
       {/each}
     </ul>
-  </section>
-{/if}
+{/snippet}
 
 <style>
+  .all-relations summary { cursor:pointer; padding-inline-end:32px; font-size:14px; font-weight:600 }
+  .targets { display:block; margin-top:8px; font-size:21px; line-height:1.6; font-weight:400; overflow-wrap:anywhere }
+  .all-relations[open] .targets { display:none }
+  .all-relations ul { margin-top:8px }
   .block { display: flex; flex-direction: column; gap: 8px; min-width: 0 }
   h3 { font-size: 14px; font-weight: 600 }
   ol, ul { margin: 0; padding: 0; list-style: none }

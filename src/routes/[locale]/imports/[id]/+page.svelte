@@ -1,9 +1,8 @@
 <script lang="ts">
   import IdsGlyph from '$lib/components/IdsGlyph.svelte'
   import Seo from '$lib/components/Seo.svelte'
-  import { recordCode } from '$lib/code'
-  import { scriptName } from '$lib/scripts'
-  import { day, href, locale, media, t } from '$lib/t'
+  import { recordCode, recordPath } from '$lib/code'
+  import { day, href, media, t } from '$lib/t'
   let { data } = $props()
 </script>
 
@@ -36,7 +35,7 @@
     <ul class="records">
       {#each data.entries as record (record.id)}
         <li class="record">
-          <a class="plates" href={href(`/entry/${record.id}`)} aria-label={t('entry.record', { id: recordCode(record.id) })}>
+          <a class="plates" href={href(recordPath(record.id))} aria-label={t('entry.record', { id: recordCode(record.id) })}>
             <span class="plate">
               {#if record.ids}<IdsGlyph ids={record.ids} layout={record.layout} path={data.glyphs?.[record.id]} />
               {:else if record.cover_key}<img src={media(record.cover_key)} alt="" loading="lazy" decoding="async" />
@@ -48,11 +47,10 @@
           </a>
           <div class="info">
             <div class="row about">
-              <a class="code" href={href(`/entry/${record.id}`)}>{recordCode(record.id)}</a>
+              <a class="code" href={href(recordPath(record.id))}>{recordCode(record.id)}</a>
               {#if record.ids}<span class="ids">{record.ids}</span>{/if}
             </div>
             <div class="row badges">
-              <span class="badge">{scriptName(locale(), record.script, record.script_other)}</span>
               {#if record.status}<span class="badge {record.status}">{t(`browse.${record.status}`)}</span>{/if}
               {#if record.awaitingReview}
                 <span class="badge review">{t('review.awaiting')}</span>

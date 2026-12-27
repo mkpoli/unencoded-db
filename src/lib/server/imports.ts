@@ -32,8 +32,6 @@ export type ImportSummary = {
 }
 
 export type ImportEntry = Tile & {
-  script: string
-  script_other: string | null
   reviewed_at: string | null
 }
 
@@ -79,7 +77,7 @@ export const getImportStatement = (db: D1Database, id: number) =>
 export function importEntriesStatement(db: D1Database, id: number, { pendingOnly = true, after = null }: { pendingOnly?: boolean; after?: number | null } = {}) {
   const index = pendingOnly ? 'entries_import_pending' : 'entries_by_import'
   const pending = pendingOnly ? ' AND e.reviewed_at IS NULL' : ''
-  return db.prepare(`SELECT ${TILE_COLUMNS}, e.script, e.script_other
+  return db.prepare(`SELECT ${TILE_COLUMNS}
     FROM entries e INDEXED BY ${index}
     WHERE e.import_id = ? AND e.import_id IS NOT NULL${pending} AND e.merged_into IS NULL AND e.hidden_at IS NULL AND e.id < ?
     ORDER BY e.id DESC
@@ -96,13 +94,10 @@ export async function listImports(db: D1Database, after?: number | null) {
 export const getImport = (db: D1Database, id: number) => getImportStatement(db, id).first<ImportSummary>()
 
 export async function importEntries(db: D1Database, id: number, options: { pendingOnly?: boolean; after?: number | null } = {}) {
-  type Row = TileRow & { script: string; script_other: string | null }
-  const { results } = await importEntriesStatement(db, id, options).all<Row>()
+  const { results } = await importEntriesStatement(db, id, options).all<TileRow>()
   const page = results.slice(0, IMPORT_ENTRIES_PAGE)
-  const entries: ImportEntry[] = page.map(({ script, script_other, ...tile }) => ({
+  const entries: ImportEntry[] = page.map(tile => ({
     ...toTile(tile),
-    script,
-    script_other,
     reviewed_at: tile.reviewed_at,
   }))
   return { entries, next: results.length > IMPORT_ENTRIES_PAGE ? entries.at(-1)!.id : null }

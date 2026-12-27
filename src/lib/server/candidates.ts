@@ -1,8 +1,12 @@
 // Records that may describe the same character as a description being typed, found through the part rows of
 // `entry_tags`: a `p:<part>` row for each distinct part of each description a record states. The client tiers
 // what comes back.
+import { assimilationEquivalents } from 'han-compose/assimilation-forms'
+import { idsAtLevel, isDescription } from 'ids-input'
 import { groupMates } from '$lib/similar'
 import { radicalEquivalent } from '$lib/radicals'
+import { abstractPart, assimilationStructures } from '$lib/structure'
+import { ftsOrTerms } from '$lib/fts'
 import { partsOf, sameIds } from './entries'
 
 export const CANDIDATES_MAX = 40
@@ -17,16 +21,28 @@ export const PER_MADE = 8
 export type Candidate = { id: number; ids: string | null; layout: string | null; cover_key: string | null; descriptions: string[]; exact: boolean; named?: boolean }
 
 /**
- * The part rows to read: each distinct part of the query as written, then the parts its expansion has (the
- * caller knows the tables for that), then the parts IWDS lists as one with those, up to `SPELLINGS_MAX`.
+ * The part and abstract-structure rows to read: each distinct part of the query as written, its abstract
+ * whole structure (`p:` and `p:s:`), folded base parts (`p:` when changed), IWDS mates, cross-script
+ * assimilation structures/parts, and remaining abstract part rows (`p:s:`), up to `SPELLINGS_MAX`.
  */
 export function spellings(ids: string, expansion: readonly string[] = []) {
   const own = [...new Set([...partsOf(ids), ...expansion.map(radicalEquivalent)])]
-  return [...new Set([...own, ...own.flatMap(groupMates)])].slice(0, SPELLINGS_MAX).map(part => `p:${part}`)
+  const assimilatedWhole = assimilationStructures(ids).map(key => `p:${key}`)
+  const assimilatedParts = own.flatMap(part => assimilationEquivalents(part).map(mate => `p:${radicalEquivalent(mate)}`))
+  const structure = idsAtLevel(ids, 'structure')
+  const whole = isDescription(structure) ? [`p:${structure}`, `p:s:${structure}`] : []
+  const foldedBases = own.flatMap(part => { const base = abstractPart(part); return base !== part ? [`p:${base}`] : [] })
+  const mates = own.flatMap(groupMates).map(part => `p:${part}`)
+  const abstractParts = own.map(part => `p:s:${abstractPart(part)}`)
+  return [...new Set([...own.map(part => `p:${part}`), ...whole, ...foldedBases, ...mates, ...assimilatedWhole, ...assimilatedParts, ...abstractParts])].slice(0, SPELLINGS_MAX)
 }
 
 export const spellingStatement = (db: D1Database, tag: string) =>
   db.prepare('SELECT entry_id FROM entry_tags WHERE tag = ? ORDER BY entry_id DESC LIMIT ?').bind(tag, PER_SPELLING)
+
+/** The newest records whose own text or evidence has this full-text term, comments left out. */
+export const namingStatement = (db: D1Database, term: string) =>
+  db.prepare('SELECT rowid AS entry_id FROM entry_fts WHERE entry_fts MATCH ? ORDER BY rowid DESC LIMIT ?').bind(`{description claims sources mentions} : ${term}`, PER_MADE)
 
 /** The descriptions of these records, in the order they state them. */
 export const descriptionsStatement = (db: D1Database, ids: readonly number[]) =>
@@ -39,11 +55,11 @@ export const loadStatement = (db: D1Database, ids: readonly number[]) =>
 export async function candidates(db: D1Database, ids: string, expansion: readonly string[] = [], exclude: number | null = null, made: readonly string[] = []): Promise<Candidate[]> {
   const exact = (await sameIds(db, ids, SAME_MAX + 1)).filter(record => record.id !== exclude).slice(0, SAME_MAX)
   const tags = spellings(ids, expansion)
-  // A record that names a character the parts make, as a related character, a code or a word, is read by that word.
-  const words = [...new Set(made)].slice(0, MADE_MAX).map(char => `w:${char}`)
+  // A record that names a character the parts make, as a related character, a code or a word, is read by its text.
+  const words = [...new Set(made)].slice(0, MADE_MAX).flatMap(char => ftsOrTerms([char]) ?? [])
   const hits = new Map<number, number>(), naming = new Set<number>()
   if (tags.length || words.length) {
-    const read = await db.batch([...tags.map(tag => spellingStatement(db, tag)), ...words.map(word => db.prepare('SELECT entry_id FROM entry_tags WHERE tag = ? ORDER BY entry_id DESC LIMIT ?').bind(word, PER_MADE))]) as { results: { entry_id: number }[] }[]
+    const read = await db.batch([...tags.map(tag => spellingStatement(db, tag)), ...words.map(word => namingStatement(db, word))]) as { results: { entry_id: number }[] }[]
     for (const { results } of read.slice(0, tags.length)) for (const { entry_id } of results) hits.set(entry_id, (hits.get(entry_id) ?? 0) + 1)
     for (const { results } of read.slice(tags.length)) for (const { entry_id } of results) naming.add(entry_id)
     if (exclude !== null) { hits.delete(exclude); naming.delete(exclude) }

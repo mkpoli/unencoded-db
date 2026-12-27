@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test'
+import { recordCode } from '$lib/code'
 import { LOCALES } from '$lib/i18n'
 import { SITE_ORIGIN } from '$lib/seo'
 import { ENTRIES_PER_SITEMAP } from '$lib/server/sitemap'
@@ -9,8 +10,8 @@ import { GET as child } from './sitemap-[part].xml/+server'
 test('entry sitemaps list all locales for live records and skip shards with only hidden or merged records', async () => {
   const { db, raw } = openTestDb()
   raw.exec("INSERT INTO people(id, name, created_at) VALUES ('p', 'Person', '2026')")
-  const insert = raw.prepare(`INSERT INTO entries(id, script, created_by, created_at, updated_at, hidden_at, merged_into)
-    VALUES (?, 'han', 'p', '2026', '2026', ?, ?)`)
+  const insert = raw.prepare(`INSERT INTO entries(id, created_by, created_at, updated_at, hidden_at, merged_into)
+    VALUES (?, 'p', '2026', '2026', ?, ?)`)
   const firstOfSecond = ENTRIES_PER_SITEMAP + 1
   insert.run(1, null, null)
   insert.run(2, 'hidden', null)
@@ -26,7 +27,7 @@ test('entry sitemaps list all locales for live records and skip shards with only
 
   const shard = (part: string) => child({ platform, params: { part } } as Parameters<typeof child>[0])
   for (const [part, id] of [['1', 1], ['2', firstOfSecond]] as const) {
-    expect(locations(await (await shard(part)).text())).toEqual(LOCALES.map(locale => `${SITE_ORIGIN}/${locale}/entry/${id}`))
+    expect(locations(await (await shard(part)).text())).toEqual(LOCALES.map(locale => `${SITE_ORIGIN}/${locale}/${recordCode(id)}`))
   }
   await expect(shard('3')).rejects.toMatchObject({ status: 404 })
 })
@@ -47,17 +48,17 @@ test('source sitemaps list sources that visible records cite', async () => {
 test('record sitemaps say when each record last changed', async () => {
   const { db, raw } = openTestDb()
   raw.exec(`INSERT INTO people(id, name, created_at) VALUES ('p', 'Person', '2026');
-    INSERT INTO entries(id, script, created_by, created_at, updated_at) VALUES
-      (1, 'han', 'p', '2026', '2026-11-16T14:13:22.122Z'), (2, 'han', 'p', '2026', 'not a time')`)
+    INSERT INTO entries(id, created_by, created_at, updated_at) VALUES
+      (1, 'p', '2026', '2026-11-16T14:13:22.122Z'), (2, 'p', '2026', 'not a time')`)
   const xml = await (await child({ platform: { env: { DB: db } }, params: { part: '1' } } as Parameters<typeof child>[0])).text()
-  expect(xml).toContain(`<url><loc>${SITE_ORIGIN}/en/entry/1</loc><lastmod>2026-11-16T14:13:22.122Z</lastmod><xhtml:link`)
-  expect(xml).toContain(`<url><loc>${SITE_ORIGIN}/en/entry/2</loc><xhtml:link`)
+  expect(xml).toContain(`<url><loc>${SITE_ORIGIN}/en/R+0001</loc><lastmod>2026-11-16T14:13:22.122Z</lastmod><xhtml:link`)
+  expect(xml).toContain(`<url><loc>${SITE_ORIGIN}/en/R+0002</loc><xhtml:link`)
 })
 
 test('record sitemaps list the pictures of visible sightings, through the export index', async () => {
   const { db, raw } = openTestDb()
   raw.exec(`INSERT INTO people(id, name, created_at) VALUES ('p', 'Person', '2026');
-    INSERT INTO entries(id, script, created_by, created_at, updated_at) VALUES (1, 'han', 'p', '2026', '2026');
+    INSERT INTO entries(id, created_by, created_at, updated_at) VALUES (1, 'p', '2026', '2026');
     INSERT INTO sightings(id, entry_id, first_entry, place, created_by, created_at, updated_at, hidden_at) VALUES
       (1, 1, 1, 'Book', 'p', '2026', '2026', null), (2, 1, 1, 'Hidden', 'p', '2026', '2026', 'hidden');
     INSERT INTO sighting_media(sighting_id, position, image_key, image_type, image_w, image_h, thumb_key) VALUES
@@ -82,13 +83,30 @@ test('record sitemaps list the pictures of visible sightings, through the export
 
 test('page sitemaps name every language and the English default for each page', async () => {
   const { db, raw } = openTestDb()
-  raw.exec("INSERT INTO people(id, name, created_at) VALUES ('p', 'Person', '2026'); INSERT INTO entries(id, script, created_by, created_at, updated_at) VALUES (1, 'han', 'p', '2026', '2026')")
+  raw.exec("INSERT INTO people(id, name, created_at) VALUES ('p', 'Person', '2026'); INSERT INTO entries(id, created_by, created_at, updated_at) VALUES (1, 'p', '2026', '2026')")
   const entry = await (await child({ platform: { env: { DB: db } }, params: { part: '1' } } as Parameters<typeof child>[0])).text()
-  const ja = entry.split('<url>').find(block => block.includes(`<loc>${SITE_ORIGIN}/ja/entry/1</loc>`))!
+  const ja = entry.split('<url>').find(block => block.includes(`<loc>${SITE_ORIGIN}/ja/R+0001</loc>`))!
   expect([...ja.matchAll(/<xhtml:link rel="alternate" hreflang="([^"]+)" href="([^"]+)"\/>/g)].map(match => [match[1], match[2]])).toEqual([
-    ...LOCALES.map(locale => [locale, `${SITE_ORIGIN}/${locale}/entry/1`]), ['x-default', `${SITE_ORIGIN}/en/entry/1`],
+    ...LOCALES.map(locale => [locale, `${SITE_ORIGIN}/${locale}/R+0001`]), ['x-default', `${SITE_ORIGIN}/en/R+0001`],
   ])
   expect(entry).toContain('xmlns:xhtml="http://www.w3.org/1999/xhtml"')
   const site = await (await child({ platform: { env: { DB: db } }, params: { part: 'site' } } as Parameters<typeof child>[0])).text()
   expect(site).toContain(`hreflang="x-default" href="${SITE_ORIGIN}/"`)
+  expect(site).toContain(`<loc>${SITE_ORIGIN}/en/radicals</loc>`)
+  expect(site).not.toContain(`<loc>${SITE_ORIGIN}/en/parts</loc>`)
+})
+
+test('sitemap includes parts and digitized copies shards when populated', async () => {
+  const { db, raw } = openTestDb()
+  raw.exec(`INSERT INTO people(id, name, created_at) VALUES ('p', 'Person', '2026');
+    INSERT INTO entries(id, created_by, created_at, updated_at) VALUES (1, 'p', '2026', '2026');
+    INSERT INTO entry_part_roles(part, entry_id, role, func) VALUES ('木', 1, 'semantic', '');
+    INSERT INTO sources(id, hash, url, records) VALUES (1, 'page', 'https://ip194097.ntcu.edu.tw/memory/TGB/thak.asp?id=848&page=7', 1);`)
+  const platform = { env: { DB: db } }
+  const locations = (xml: string) => [...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map(match => match[1])
+  const sitemapIndex = await index({ platform } as Parameters<typeof index>[0])
+  expect(locations(await sitemapIndex.text())).toEqual(['site', 'copies', '1', 'parts', 'sources-1'].map(part => `${SITE_ORIGIN}/sitemap-${part}.xml`))
+  const shard = (part: string) => child({ platform, params: { part } } as Parameters<typeof child>[0])
+  expect(locations(await (await shard('parts')).text())).toEqual(LOCALES.map(locale => `${SITE_ORIGIN}/${locale}/part/%E6%9C%A8`))
+  expect(locations(await (await shard('copies')).text())).toEqual(LOCALES.map(locale => `${SITE_ORIGIN}/${locale}/sources/copy/ntcu-848`))
 })

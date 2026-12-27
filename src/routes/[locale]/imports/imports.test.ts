@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
-import { newClaim, type Claim } from '$lib/claims'
+import { newClaim } from '$lib/claims'
+import { recordCode } from '$lib/code'
 import { counts, createEntry, editEntry, getEntry, list, mergeEntry, setHidden, unmergeEntry, type EntryFields, type SightingFields } from '$lib/server/entries'
 import {
   adjustImportCounts,
@@ -16,17 +17,17 @@ import {
 import { createPerson } from '$lib/server/people'
 import { openTestDb } from '$lib/server/testdb'
 import { load as browseLoad } from '../+page.server'
-import { actions as entryActions, load as entryLoad } from '../entry/[id]/+page.server'
+import { actions as entryActions, load as entryLoad } from '../[code=recordCode]/+page.server'
 import { load as indexLoad } from './+page.server'
 import { actions as importActions, load as importLoad } from './[id]/+page.server'
 
-const fields = (ids: string, script = 'han'): EntryFields => ({
-  script, script_other: null, description: null, radical: null, strokes: null,
-  claims: [newClaim('ids', ids)],
+const fields = (ids: string, tags: string[] = []): EntryFields => ({
+  description: null, radical: null, strokes: null,
+  claims: [newClaim('ids', ids), ...tags.map(tag => newClaim('tag', tag))],
 })
 const seen: SightingFields = {
   place: 'Imported list', url: 'https://example.test/list', title: null, author: null, publisher: null,
-  report_date: null, container: null, source_kind: null, vias: [], original_date: null, page: null,
+  report_date: null, container: null, source_kind: null, publication_kind: null, volume: null, number: null, vias: [], closeness: null, original_date: null, page: null,
   contexts: null, style: null, types: null, note: null, quotes: null,
 }
 
@@ -35,8 +36,8 @@ async function fixture() {
   const person = await createPerson(db)
   const reviewer = await createPerson(db)
   const who = { actor: person.id, ip: null }
-  const add = (ids: string, importId: number | null = null, script = 'han') =>
-    createEntry(db, fields(ids, script), seen, [], who, [], importId)
+  const add = (ids: string, importId: number | null = null, tags: string[] = []) =>
+    createEntry(db, fields(ids, tags), seen, [], who, [], importId)
   const openIndex = (query = '') =>
     indexLoad({ url: new URL(`https://example.test/en/imports${query}`), params: { locale: 'en' }, locals: {}, platform: { env: { DB: db } } } as never) as Promise<{ imports: { id: number; name: string; total: number; pending: number }[]; next: number | null }>
   const openImport = (id: number | string, query = '') =>
@@ -50,7 +51,7 @@ test('bulk imported records are marked awaiting review, listed by import, and fi
   const { db, who, add, openIndex, openImport, openBrowse } = await fixture()
   const batch = await findOrCreateImport(db, '2026-11-26 Unencoded List', who)
   const first = await add('⿰山東', batch.id)
-  const second = await add('⿱木木', batch.id, 'nom')
+  const second = await add('⿱木木', batch.id, ['signboard'])
   const regular = await add('⿰木木', null)
 
   const index = await openIndex()
@@ -66,14 +67,14 @@ test('bulk imported records are marked awaiting review, listed by import, and fi
   expect(reviewBrowse.tiles.map(tile => [tile.id, tile.awaitingReview])).toEqual([[second, true], [first, true]])
   expect(reviewBrowse.counts['n:review']).toBe(2)
 
-  const nomReview = await list(db, { script: 'nom', filter: 'review' })
-  expect(nomReview?.tiles.map(tile => tile.id)).toEqual([second])
+  const signs = await list(db, { facet: 't:signboard', filter: 'review' })
+  expect(signs?.tiles.map(tile => tile.id)).toEqual([second])
 
   const allBrowse = await openBrowse('')
   expect(allBrowse.tiles.find(tile => tile.id === regular)?.awaitingReview).toBe(false)
   expect(allBrowse.tiles.find(tile => tile.id === first)?.awaitingReview).toBe(true)
 
-  const loaded = await entryLoad({ params: { locale: 'en', id: String(first) }, url: new URL(`https://example.test/en/entry/${first}`), locals: { person: null }, platform: { env: { DB: db } } } as never) as any
+  const loaded = await entryLoad({ params: { locale: 'en', code: recordCode(first) }, url: new URL(`https://example.test/en/${recordCode(first)}`), locals: { person: null }, platform: { env: { DB: db } } } as never) as any
   expect(loaded.entry).toMatchObject({ id: first, import_id: batch.id, import_name: '2026-11-26 Unencoded List', reviewed_at: null })
 })
 
@@ -87,14 +88,14 @@ test('marking a record as reviewed clears the mark and pending count while keepi
   const entryForm = new FormData()
   entryForm.set('reviewed', '1')
   await expect(entryActions.review({
-    request: new Request(`https://example.test/en/entry/${first}?/review`, { method: 'POST', body: entryForm }),
-    params: { locale: 'en', id: String(first) },
-    url: new URL(`https://example.test/en/entry/${first}?/review`),
+    request: new Request(`https://example.test/en/${recordCode(first)}?/review`, { method: 'POST', body: entryForm }),
+    params: { locale: 'en', code: recordCode(first) },
+    url: new URL(`https://example.test/en/${recordCode(first)}?/review`),
     locals: { person: reviewer },
     platform: { env: { DB: db } },
     cookies: { set() {} },
     getClientAddress: () => '127.0.0.1',
-  } as never)).rejects.toMatchObject({ status: 303, location: `/en/entry/${first}` })
+  } as never)).rejects.toMatchObject({ status: 303, location: `/en/${recordCode(first)}` })
 
   // The record keeps its import name permanently, and reviewed_at is set.
   const record = (await getEntry(db, first))!.entry
