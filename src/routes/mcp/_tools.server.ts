@@ -11,8 +11,8 @@ import { creatorKey, newClaimKey, primaryIdsOf, type Claim, type ClaimKind } fro
 import { composeValue, FORMATIONS, FORMATION_MAX, FUNCTION_MAX, HYBRID_TAG, PART_MAX, PARTS_MAX, ROLES, ROLE_MAX, SCRIPT_MAX } from '$lib/composition'
 import { parseRecordCode, recordCode } from '$lib/code'
 import { DOCULECTS } from '$lib/doculects'
-import { cleanTag, COLLECTIONS, DEFAULT_SCRIPT_TAG, TAG_IMPLIES_MAX, TAG_LENGTH_MAX, TAG_TYPES, type Tag } from '$lib/tags'
-import { translate } from '$lib/i18n'
+import { cleanNote, cleanTag, COLLECTIONS, DEFAULT_SCRIPT_TAG, TAG_IMPLIES_MAX, TAG_LENGTH_MAX, TAG_NOTE_MAX, TAG_TYPES, type Tag } from '$lib/tags'
+import { isLocale, LOCALES, translate } from '$lib/i18n'
 import { cleanIds, composeKeepingShapes, IDS_LENGTH_MAX, primaryIds } from '$lib/ids'
 import { ADD_SIGHTINGS_MAX, BOXES_MAX, MEDIA_MAX, PICTURES_BODY_MAX } from '$lib/limits'
 import { REGISTRIES } from '$lib/registries'
@@ -21,7 +21,7 @@ import { dateOrderWarnings } from '$lib/cites'
 import { CITE_KINDS, CITES_MAX, CLOSENESS, CONTEXTS, datingOriginal, parseContexts, parseSightingTypes, PUBLICATION_KINDS, SIGHTING_TYPES, SOURCE_KINDS, STYLES, VIAS_MAX, type CiteKind } from '$lib/scripts'
 import { candidates } from '$lib/server/candidates'
 import { addComment, cleanComment, commentsOf, setCommentHidden } from '$lib/server/comments'
-import { createTag, implyTag, moveTag, renameTag, tagList, taxonomy, unimplyTag } from '$lib/server/tags'
+import { createTag, implyTag, moveTag, noteTag, renameTag, tagList, taxonomy, unimplyTag } from '$lib/server/tags'
 import { exactTagMatches, extractHashTags } from '$lib/tag-search'
 import { addSighting, CITATION_FIELDS, citesEvidence, CiteValidationError, createEntry, describedBy, editEntry, editSighting, editSource, ENTRY_HISTORY_PAGE, getEntry, getEntryRow, getSighting, getVisibleSource, heldPictures, history, linkedSightings, linkSightings, list, mediaVisible, mergeEntry, mergedInto, moveSighting, namedVias, openReports, preserveHiddenCites, putBackEntry, putBackSighting, rawCitesOfSighting, readBoxes, readCitationFields, readEntryFields, readSightingFields, redactRevision, removeEntry, removeSighting, resolveReport, restoreSighting, sameIds, SEARCH_LENGTH_MAX, SEARCH_TEXT_TERMS_MAX, setHidden, SHARED_SYNC_MAX, SIGHTING_FIELDS, SightingLimitError, SIGHTINGS_MAX, splitSighting, standsAlone, syncLinkedSightings, unmergeEntry, validateBatchCites, validateCiteTargets, viaKey, viaRows, type Cite, type SightingFields, type StoredImage, type ViaPicture } from '$lib/server/entries'
 import { chargeWrites, env, guardWrite, ipHash } from '$lib/server/guard'
@@ -1178,6 +1178,7 @@ async function createTagTo(event: RequestEvent, input: Json) {
     }
     implies = input.implies.map(item => item.trim()).filter(Boolean)
   }
+  const notes = tagNotes(input.notes)
   const { DB } = env(event)
   const { tags, groups } = await taxonomy(DB)
   if (!cleanTag(name, tags)) {
@@ -1191,13 +1192,8 @@ async function createTagTo(event: RequestEvent, input: Json) {
     }
   }
   const person = await agentWriter(event, DB, agentSaid(input))
-  const result = await createTag(
-    DB,
-    tags,
-    { name, type: type || undefined, group, implies },
-    { actor: person.id, ip: await ipHash(event) },
-    groups,
-  )
+  const who = { actor: person.id, ip: await ipHash(event) }
+  const result = await createTag(DB, tags, { name, type: type || undefined, group, implies }, who, groups)
   if (!result.ok) {
     const reason: Record<typeof result.code, string> = {
       invalid: `Invalid tag name or type. Tag names are 1 to ${TAG_LENGTH_MAX} characters with no spaces, commas, or pipes.`,
@@ -1208,6 +1204,10 @@ async function createTagTo(event: RequestEvent, input: Json) {
     }
     throw new Refusal(reason[result.code])
   }
+  if (result.created) for (const [locale, text] of notes) {
+    const res = await noteTag(DB, await tagList(DB), { name: result.value, locale, text }, who)
+    if (!res.ok) throw new Refusal(`The tag was created, but its ${locale} note was not saved. Set it with edit_tag.`)
+  }
   const current = result.created
     ? (await tagList(DB)).find(tag => tag.name === result.value)
     : tags.find(tag => tag.name === result.value)
@@ -1217,9 +1217,22 @@ async function createTagTo(event: RequestEvent, input: Json) {
     type: current?.type ?? (group !== null ? groups.find(item => item.id === group)?.type : type || 'general'),
     group: current ? current.group : group,
     implies: current?.implies ?? implies,
+    notes: current?.notes ?? {},
     created: result.created,
     url: `${event.url.origin}/tags`,
   }
+}
+
+// What a tag means, by language: each text as stored, checked before anything is written.
+function tagNotes(raw: unknown): [string, string][] {
+  if (raw === undefined || raw === null) return []
+  if (typeof raw !== 'object' || Array.isArray(raw)) throw new Refusal(`notes maps a language to a text: ${LOCALES.join(', ')}.`)
+  return Object.entries(raw).map(([locale, value]) => {
+    if (!isLocale(locale)) throw new Refusal(`notes has no language ${locale}. Languages: ${LOCALES.join(', ')}.`)
+    const note = typeof value === 'string' ? cleanNote(value) : null
+    if (note === null) throw new Refusal(`notes.${locale} must be a text of at most ${TAG_NOTE_MAX} characters.`)
+    return [locale, note]
+  })
 }
 
 async function editTagTo(event: RequestEvent, input: Json) {
@@ -1233,8 +1246,9 @@ async function editTagTo(event: RequestEvent, input: Json) {
   const hasImplies = input.implies !== undefined
   const hasAddImplies = input.add_implies !== undefined
   const hasRemoveImplies = input.remove_implies !== undefined
-  if (!hasLabel && !hasType && !hasGroup && !hasImplies && !hasAddImplies && !hasRemoveImplies) {
-    throw new Refusal('Provide at least one field to update: label, type, group, implies, add_implies, or remove_implies.')
+  const notes = tagNotes(input.notes)
+  if (!hasLabel && !hasType && !hasGroup && !hasImplies && !hasAddImplies && !hasRemoveImplies && !notes.length) {
+    throw new Refusal('Provide at least one field to update: label, notes, type, group, implies, add_implies, or remove_implies.')
   }
   if (hasImplies && (hasAddImplies || hasRemoveImplies)) {
     throw new Refusal('Pass either implies (full replacement) or add_implies/remove_implies, not both.')
@@ -1326,6 +1340,12 @@ async function editTagTo(event: RequestEvent, input: Json) {
     tags = await tagList(DB)
   }
 
+  for (const [locale, text] of notes) {
+    const res = await noteTag(DB, tags, { name, locale, text }, who)
+    if (!res.ok) throw new Refusal(describeError(res.code))
+    tags = await tagList(DB)
+  }
+
   const finalTag = tags.find(tag => tag.name === name)
   return {
     name,
@@ -1333,6 +1353,7 @@ async function editTagTo(event: RequestEvent, input: Json) {
     type: finalTag?.type ?? existing.type,
     group: finalTag ? finalTag.group : existing.group,
     implies: finalTag?.implies ?? existing.implies,
+    notes: finalTag?.notes ?? existing.notes,
     url: `${event.url.origin}/tags`,
   }
 }
@@ -1693,6 +1714,11 @@ const AGENT = {
     model: { type: 'string', maxLength: AGENT_NAME_MAX, description: 'The model, with its version, such as Fable 5.2 or GPT-6-Astra.' },
   },
 }
+const TAG_NOTES = {
+  type: 'object', additionalProperties: false,
+  description: 'What the tag means and when it applies, by language, such as {"zh-Hant": "…"}. A language left out keeps its note; an empty text removes it.',
+  properties: Object.fromEntries(LOCALES.map(locale => [locale, { type: 'string', maxLength: TAG_NOTE_MAX }])),
+}
 const REV = { type: 'integer', minimum: 1, description: 'The rev get_record answered. An edit made after another one is refused.' }
 const SUMMARY = { type: 'string', maxLength: 500, description: 'What the edit changes and why, shown in the history.' }
 
@@ -1946,22 +1972,24 @@ const TOOLS: Tool[] = [
   },
   {
     name: 'create_tag', title: 'Create a tag', annotations: ADDS, run: createTagTo,
-    description: 'Add a tag to the taxonomy with an optional type, group and implied tags. Call list_tags first to check existing tags and group ids. If a matching tag already exists (by name, label, alias or localized name), returns it with created: false.',
+    description: 'Add a tag to the taxonomy with an optional type, group, implied tags and a note on what it means. Call list_tags first to check existing tags and group ids. If a matching tag already exists (by name, label, alias or localized name), returns it with created: false.',
     inputSchema: { type: 'object', required: ['name', 'agent'], properties: {
       agent: AGENT,
       name: { type: 'string', maxLength: TAG_LENGTH_MAX, description: `Tag name (1 to ${TAG_LENGTH_MAX} characters, no spaces, commas or pipes).` },
       type: { type: 'string', enum: TAG_TYPES, description: 'Tag type (default: general). When group is given, the group decides the type.' },
       group: { type: 'integer', minimum: 1, description: 'Optional group id from list_tags; determines the tag type.' },
       implies: { type: 'array', maxItems: TAG_IMPLIES_MAX, items: { type: 'string' }, description: 'Canonical names of existing tags that this tag automatically implies.' },
+      notes: TAG_NOTES,
     } },
   },
   {
     name: 'edit_tag', title: 'Edit a tag', annotations: EDITS, run: editTagTo,
-    description: 'Edit an existing taxonomy tag: rename its display label, change its type or group, or update its implied/parent tags (a tag that implies another tag of the same type sits under it in the tree). Call list_tags first to inspect canonical names and group ids.',
+    description: 'Edit an existing taxonomy tag: rename its display label, say what it means, change its type or group, or update its implied/parent tags (a tag that implies another tag of the same type sits under it in the tree). Call list_tags first to inspect canonical names and group ids.',
     inputSchema: { type: 'object', required: ['name', 'agent'], properties: {
       agent: AGENT,
       name: { type: 'string', maxLength: TAG_LENGTH_MAX, description: 'Canonical name of the existing tag to edit.' },
       label: { type: 'string', maxLength: TAG_LENGTH_MAX, description: 'Optional new display label.' },
+      notes: TAG_NOTES,
       type: { type: 'string', enum: TAG_TYPES, description: 'Optional new tag type.' },
       group: { type: ['integer', 'null'], minimum: 1, description: 'Optional group id from list_tags (or null to clear group).' },
       implies: { type: 'array', maxItems: TAG_IMPLIES_MAX, items: { type: 'string' }, description: 'Replace the full list of implied/parent canonical tag names (mutually exclusive with add_implies/remove_implies).' },

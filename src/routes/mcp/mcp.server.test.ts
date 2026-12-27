@@ -899,6 +899,36 @@ test('edit_tag renames, moves, and updates implies/parent tags via MCP', async (
   expect(await call('edit_tag', { name: '建國後俗字', group: 999999, agent })).toMatchObject({ failed: true })
 })
 
+test('create_tag and edit_tag say what a tag means, by language', async () => {
+  const { call, raw } = fixture()
+  const agent = { harness: 'FishBot', model: 'TestModel' }
+  const listed = async (name: string) => (await call('list_tags', {})).value.tags.find((tag: { name: string }) => tag.name === name)
+
+  const created = await call('create_tag', { name: '證據薄弱', type: 'meta', notes: { 'zh-Hant': ' 尚未見到書頁。 ' }, agent })
+  expect(created.value).toMatchObject({ created: true, notes: { 'zh-Hant': '尚未見到書頁。' } })
+
+  // A language given is set, one left out stays, and an empty text removes the note.
+  const both = await call('edit_tag', { name: '證據薄弱', notes: { en: 'No page seen yet.' }, agent })
+  expect(both.value.notes).toEqual({ 'zh-Hant': '尚未見到書頁。', en: 'No page seen yet.' })
+  await call('edit_tag', { name: '證據薄弱', label: '證據不足', notes: { en: '' }, agent })
+  expect(await listed('證據薄弱')).toMatchObject({ label: '證據不足', notes: { 'zh-Hant': '尚未見到書頁。' } })
+  expect((await listed('證據薄弱')).notes.en).toBeUndefined()
+  expect((raw.query("SELECT count(*) AS n FROM tag_changes WHERE name = '證據薄弱' AND kind = 'note'").get() as { n: number }).n).toBe(3)
+
+  // A tag that is already there keeps its notes.
+  const again = await call('create_tag', { name: '證據薄弱', notes: { 'zh-Hant': '別的說明' }, agent })
+  expect(again.value).toMatchObject({ created: false, notes: { 'zh-Hant': '尚未見到書頁。' } })
+
+  // A bad note is refused before anything is written.
+  for (const notes of [{ fr: 'x' }, { en: 1 }, { en: 'x'.repeat(501) }, ['x'], 'x']) {
+    expect(await call('edit_tag', { name: '證據薄弱', label: '改名', notes, agent })).toMatchObject({ failed: true })
+  }
+  expect(await call('edit_tag', { name: '證據薄弱', notes: {}, agent })).toMatchObject({ failed: true })
+  expect(await call('create_tag', { name: '新標籤', notes: { fr: 'x' }, agent })).toMatchObject({ failed: true })
+  expect(await listed('新標籤')).toBeUndefined()
+  expect((await listed('證據薄弱')).label).toBe('證據不足')
+})
+
 test('remove_sighting, merge_records, unmerge_record, get_history, and restore_revision work via MCP', async () => {
   const { call } = fixture()
   await call('add_record', { ids: ['⿰山東'], description: 'First', sightings: [{ place: 'p. 1', url: 'https://example.test/1' }] })
