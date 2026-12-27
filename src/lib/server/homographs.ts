@@ -57,15 +57,17 @@ export function parseHomographCursor(text: string): HomographCursor | null {
 
 const isBefore = (a: HomographCursor, b: HomographCursor) => a.entry < b.entry || (a.entry === b.entry && a.id < b.id)
 
+// The limit applies before hidden and merged records are left out, so they cannot lengthen the scan.
 export const homographRelationsStatement = (db: D1Database, limit = HOMOGRAPH_RELATIONS) =>
   db.prepare(`SELECT c.id, c.entry_id, c.value
-    FROM claims c INDEXED BY claims_homograph
+    FROM (
+      SELECT id, entry_id, value FROM claims INDEXED BY claims_homograph
+      WHERE kind = 'relation' AND json_extract(data, '$.relationship') = 'homograph'
+      ORDER BY entry_id DESC, id DESC
+      LIMIT ?
+    ) c
     CROSS JOIN entries e ON e.id = c.entry_id
-    WHERE c.kind = 'relation'
-      AND json_extract(c.data, '$.relationship') = 'homograph'
-      AND e.merged_into IS NULL AND e.hidden_at IS NULL
-    ORDER BY c.entry_id DESC, c.id DESC
-    LIMIT ?`)
+    WHERE e.merged_into IS NULL AND e.hidden_at IS NULL`)
     .bind(limit)
 
 export const liveRecordsStatement = (db: D1Database, ids: readonly number[]) =>
@@ -167,7 +169,8 @@ const addTo = <K>(map: Map<K, Set<number>>, key: K, id: number) => { map.set(key
 
 /** Connected components of records and shared homograph targets, newest relation first. */
 async function homographComponents(db: D1Database): Promise<PendingGroup[]> {
-  const { results: relations } = await homographRelationsStatement(db).all<RelationRow>()
+  const { results } = await homographRelationsStatement(db).all<RelationRow>()
+  const relations = results.sort((a, b) => b.entry_id - a.entry_id || b.id - a.id)
   const links = relations.flatMap(relation => {
     const target = classifyTarget(relation.value)
     return target ? [{ relation, target }] : []

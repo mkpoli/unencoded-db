@@ -275,7 +275,7 @@ test('every SQL statement uses an index with zero TEMP B-TREE and zero unindexed
     const plan = details.join('\n')
     expect(plan).not.toMatch(/TEMP B-TREE/)
     for (const detail of details) {
-      expect(detail).not.toMatch(/^SCAN (?!j VIRTUAL|json_each VIRTUAL|n$|p$|parts$|.*USING)/)
+      expect(detail).not.toMatch(/^SCAN (?!j VIRTUAL|json_each VIRTUAL|n$|c$|.*USING)/)
     }
     expect(plan).toMatch(/claims_homograph|claims_by_value|claims_by_entry|entries_merged|sightings_visible_export|PRIMARY KEY/)
   }
@@ -337,3 +337,12 @@ test('a group is whole and listed once however many relations lie between its me
   expect(members).toContainEqual([singles[0], again])
   expect(new Set(members.flat()).size).toBe(members.flat().length)
 }, 30000)
+
+test('hidden records count toward the relation limit', async () => {
+  const { db, who } = await fixture()
+  await createEntry(db, fields([homograph('厼')]), seen(), [], who)
+  const hidden = await createEntry(db, fields([homograph('厼')]), seen(), [], who)
+  await setHidden(db, { entry: hidden }, true, who, null)
+  expect((await homographRelationsStatement(db, 1).all()).results).toEqual([])
+  expect((await homographRelationsStatement(db, 2).all()).results).toHaveLength(1)
+})
