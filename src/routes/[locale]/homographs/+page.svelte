@@ -50,8 +50,10 @@
                     <div class="form-head">
                       {#if group.encoded.length}
                         {#each group.encoded as item (item.char)}
-                          <span class="form-char">{item.char}</span>
-                          <span class="form-code mono">{item.codePoint}</span>
+                          <span class="form-encoded">
+                            <span class="form-char">{item.char}</span>
+                            <span class="form-code mono">{item.codePoint}</span>
+                          </span>
                         {/each}
                         {#if group.formIds}<span class="form-ids muted">{group.formIds}</span>{/if}
                       {:else if group.formIds}
@@ -246,6 +248,7 @@
   tbody + tbody tr.first td { border-top: 2px solid var(--line-strong) }
 
   .form-head { display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center }
+  .form-encoded { display: inherit; flex-direction: inherit; align-items: center; gap: inherit }
   .form-char { font-size: 34px; line-height: 1.15; color: var(--ink) }
   .form-code { font-size: 11.5px; color: var(--muted) }
   .form-ids { font-size: 12px; overflow-wrap: anywhere }
@@ -311,7 +314,7 @@
       border-bottom: 1px solid var(--line);
       background: var(--surface-sunken);
     }
-    .form-head { flex-direction: row; justify-content: flex-start; gap: 10px; text-align: start }
+    .form-head { flex-flow: row wrap; justify-content: flex-start; gap: 10px; text-align: start }
     .form-char { font-size: 26px }
     .form-plate { inline-size: 40px; block-size: 40px }
     tbody tr { padding: 10px 14px; border-top: 1px solid var(--line) }
