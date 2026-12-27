@@ -17,6 +17,11 @@ test('a layout joins the address under the adjusted version', () => {
   expect(address).toContain(`&v=${encodeURIComponent(composerDrawing('sans', true))}`)
 })
 
+test('parts mode requests layered markup under its own version', () => {
+  const address = glyphAddress('⿰山東', null, 'sans', true)
+  expect(address).toBe(`/api/glyph?ids=${encodeURIComponent('⿰山東')}&v=${encodeURIComponent(composerDrawing('sans', true, true))}&parts=1`)
+})
+
 test('no description, no address', () => {
   expect(glyphAddress('', null, 'sans')).toBe('')
 })

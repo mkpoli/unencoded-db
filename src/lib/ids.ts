@@ -1,7 +1,11 @@
 import { compatibilitySequences } from 'ids-input'
+/** `text` in NFC with each CJK compatibility ideograph written as its standardized sequence first, so the
+ *  shape it stands for survives: 艹 U+FA5E, the grass head split as 十十, stays 艹 U+FE01, where NFC alone
+ *  would make it the joined 艹 U+8279. */
+export const composeKeepingShapes = (text: string) => compatibilitySequences(text).normalize('NFC')
+
 // A description sequence as a person types it: the operators and the parts, with spaces taken out.
-// Encode compatibility glyphs as their standardized sequences before normalizing the field.
-export const cleanIds = (text: string) => compatibilitySequences(text).normalize('NFC').replace(/\s+/gu, '')
+export const cleanIds = (text: string) => composeKeepingShapes(text).replace(/\s+/gu, '')
 
 export const IDS_MAX = 20
 export const IDS_LENGTH_MAX = 200

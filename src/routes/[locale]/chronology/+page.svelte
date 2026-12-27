@@ -64,7 +64,7 @@
             <tr class="entry" class:first={row.showYear}>
               <td class="year">{#if row.showYear}{yearName(entry.year)}{/if}</td>
               <td class="what">
-                <a class="record" href={href(`/entry/${entry.tile.id}`)}>
+                <a class="record" href={href(`/${recordCode(entry.tile.id)}`)}>
                   <span class="glyph">{#if entry.tile.ids}<IdsGlyph ids={entry.tile.ids} layout={entry.tile.layout} path={data.glyphs[entry.tile.id]} />{:else if entry.tile.cover_key}<img src={media(entry.tile.cover_key)} alt="" loading="lazy" decoding="async" />{/if}</span>
                   <span class="text">
                     <span class="name">{#if entry.tile.ids}<span class="ids">{entry.tile.ids}</span>{/if}<span class="code">{recordCode(entry.tile.id)}</span></span>
@@ -111,7 +111,7 @@
   .via { margin-top:4px; margin-inline-start:52px }
   .record { display:flex; align-items:center; gap:12px; min-width:0; padding:2px 0 }
   .record:hover .ids, .record:hover .source { text-decoration:underline; text-decoration-color:var(--line-strong) }
-  .glyph { flex:none; display:grid; place-items:center; width:40px; height:40px; overflow:hidden; border-radius:4px; background:var(--surface-tile); color:var(--ink) }
+  .glyph { flex:none; display:grid; grid-template:100% / 100%; place-items:center; width:40px; height:40px; overflow:hidden; border-radius:4px; background:var(--surface-tile); color:var(--ink) }
   .glyph :global(.sequence) { font-size:9px; padding:1px }
   .glyph img { width:100%; height:100%; object-fit:contain }
   .text { display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 12px; min-width:0 }

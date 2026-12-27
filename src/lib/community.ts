@@ -9,5 +9,10 @@ export const CHATS = [
   { name: 'IRC', mark: 'irc', href: 'https://web.libera.chat/#glyphatlas-compendium' },
 ] as const
 
-/** The Glyph Atlas contact page in the reader's language; it offers the same locales as this site. */
-export const contactPage = (locale: string) => `https://glyphatlas.org/${locale}/contact`
+export const COMMUNITY_NAME = '集字淵藪｜Glyphotheca'
+
+const CONTACT_LOCALES = new Set(['en', 'ja', 'zh-Hans', 'zh-Hant', 'ko', 'vi'])
+
+/** The Glyph Atlas contact page in the reader's language, falling back to English. */
+export const contactPage = (locale: string) =>
+  `https://glyphatlas.org/${CONTACT_LOCALES.has(locale) ? locale : 'en'}/contact`

@@ -5,6 +5,30 @@
 @font-face { font-family: "Kureedo Specimen"; src: url("/fonts/specimen-kureedo.woff2") format("woff2"); font-display: swap; unicode-range: U+6C38 }
 @font-face { font-family: "TW-Kai Specimen"; src: url("/fonts/specimen-tw-kai.woff2") format("woff2"); font-display: swap; unicode-range: U+6C38 }
 
+@property --stemma-fade-start {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --stemma-fade-end {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --ranking-fade-start {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --ranking-fade-end {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
 /* The palette and the shapes of Glyph Atlas, whose collection this site adds to. Evidence images are shown as
    they are in either scheme. */
 :root {
@@ -20,14 +44,20 @@
   --paper: light-dark(#fafafa, #121215);
   --surface: light-dark(#fff, #1b1b1f);
   --surface-sunken: light-dark(#f1f1f3, #232329);
+  --surface-subtle: light-dark(#f7f7f8, #202025);
   --surface-tile: light-dark(#f4f4f5, #232329);
   --surface-selected: light-dark(#eaeaec, #323239);
+  --surface-badge: light-dark(#f0f0f3, #292930);
   --ink: light-dark(#19191c, #e6e6ea);
   --muted: light-dark(#67676f, #a3a3ac);
   --line: light-dark(#e3e3e7, #2e2e35);
   --line-strong: light-dark(#a6a6ae, #646470);
   --accent: light-dark(#6356e5, #9c92ff);
+  --accent-solid: light-dark(#6356e5, #6356e5);
+  --accent-solid-hover: light-dark(#5144ce, #5144ce);
+  --on-color: light-dark(#fff, #fff);
   --accent-light: light-dark(#eeebff, rgb(156 146 255 / 12%));
+  --accent-hover: light-dark(#f6f4ff, rgb(156 146 255 / 8%));
   --focus-ring: #b1a7ff;
   --wrong: light-dark(#be3d49, #ff929f);
   --wrong-light: light-dark(#fff2f3, rgb(255 146 159 / 10%));
@@ -37,11 +67,16 @@
   --good-light: light-dark(#eef4f0, rgb(130 205 163 / 10%));
   --action-surface: light-dark(#19191c, #38383f);
   --on-action: #fff;
+  --shadow: light-dark(#0002, rgb(0 0 0 / 45%));
+  --shadow-soft: light-dark(#0001, rgb(0 0 0 / 30%));
   --backdrop: light-dark(#17171b66, rgb(0 0 0 / 65%));
   --mark: #e0241b;
   --tag-general-ink: var(--muted);
   --tag-general-bg: var(--surface-sunken);
   --tag-general-line: var(--line);
+  --tag-script-ink: light-dark(#0f5c63, #66d2db);
+  --tag-script-bg: light-dark(#e6f6f7, #112d31);
+  --tag-script-line: light-dark(#9ad3d8, #245b62);
   --tag-region-ink: light-dark(#8b4300, #ffb067);
   --tag-region-bg: light-dark(#fff2e2, #382411);
   --tag-region-line: light-dark(#edc594, #6c4723);
@@ -57,6 +92,25 @@
   --tag-meta-ink: light-dark(#872748, #f48eae);
   --tag-meta-bg: light-dark(#fdebf1, #381825);
   --tag-meta-line: light-dark(#eab5c6, #6b2f45);
+  /* Component role colors: Okabe-Ito-inspired blue/orange pair for semantic vs phonetic. */
+  --role-semantic-ink: light-dark(#1554a6, #78b7ff);
+  --role-semantic-bg: light-dark(#e8f2ff, #16283e);
+  --role-semantic-line: light-dark(#9fc4f0, #2c517c);
+  --role-phonetic-ink: light-dark(#b4480c, #ffa05c);
+  --role-phonetic-bg: light-dark(#fff0e3, #3a2210);
+  --role-phonetic-line: light-dark(#edb98f, #73441f);
+  --role-symbol-ink: light-dark(#6734a3, #c79bff);
+  --role-symbol-bg: light-dark(#f3ecff, #271b3b);
+  --role-symbol-line: light-dark(#cbb4f0, #513878);
+  --role-initial-ink: light-dark(#0e636b, #5fd0da);
+  --role-initial-bg: light-dark(#e6f6f7, #112d31);
+  --role-initial-line: light-dark(#9ad3d8, #245b62);
+  --role-final-ink: light-dark(#19663d, #73d39a);
+  --role-final-bg: light-dark(#e9f8ee, #142f20);
+  --role-final-line: light-dark(#a4dbb8, #285b3f);
+  --role-custom-ink: light-dark(#99284f, #f48eae);
+  --role-custom-bg: light-dark(#fdebf1, #381825);
+  --role-custom-line: light-dark(#eab5c6, #6b2f45);
   --page-gutter: clamp(1rem, 5vi - .65rem, 3.5rem);
   --target-size: 24px;
   --tile-size: 145px;
@@ -65,7 +119,7 @@
 :lang(zh-Hant) { --cjk: "Noto Sans CJK TC", "Noto Sans TC", "Source Han Sans TC", "PingFang TC", "Microsoft JhengHei"; --cjk-serif: "Noto Serif CJK TC", "Noto Serif TC", "Source Han Serif TC", "Songti TC", "PMingLiU", serif }
 :lang(ko) { --cjk: "Noto Sans CJK KR", "Noto Sans KR", "Source Han Sans K", "Apple SD Gothic Neo", "Malgun Gothic"; --cjk-serif: "Noto Serif CJK KR", "Noto Serif KR", "Source Han Serif K", "Nanum Myeongjo", "Batang", serif }
 :lang(ja) { --cjk: "Noto Sans CJK JP", "Noto Sans JP", "Hiragino Sans", "Yu Gothic", "Meiryo"; --cjk-serif: "Noto Serif CJK JP", "Noto Serif JP", "Hiragino Mincho ProN", "Yu Mincho", serif }
-:root, [lang] { font-family: Inter, "Helvetica Neue", Arial, "Noto Sans", "IDS Numbered", "IDS Strokes", "IDS Parts", "IDS Operators", var(--cjk), "Noto Serif Tangut", "IDS Tangut", "IDS Jurchen", "IDS Shuishu", sans-serif }
+:root, [lang] { font-family: Inter, "Helvetica Neue", Arial, "Noto Sans", "IDS Numbered", "IDS Strokes", "IDS Parts", "IDS Operators", var(--cjk), "Noto Serif Tangut", "IDS Tangut", "IDS Jurchen", "IDS Shuishu", var(--fallback-font, "IDS Fallback"), sans-serif }
 :root[data-tile-size="48"] { --tile-size: 48px }
 :root[data-tile-size="64"] { --tile-size: 64px }
 :root[data-tile-size="80"] { --tile-size: 80px }
@@ -145,6 +199,7 @@ textarea.input { min-height: 96px; resize: vertical; line-height: 1.55 }
 }
 .tag-chip.implied { border-style: dashed }
 .tag-chip[data-tag-type=general] { --tag-ink: var(--tag-general-ink); --tag-bg: var(--tag-general-bg); --tag-line: var(--tag-general-line) }
+.tag-chip[data-tag-type=script] { --tag-ink: var(--tag-script-ink); --tag-bg: var(--tag-script-bg); --tag-line: var(--tag-script-line) }
 .tag-chip[data-tag-type=region] { --tag-ink: var(--tag-region-ink); --tag-bg: var(--tag-region-bg); --tag-line: var(--tag-region-line) }
 .tag-chip[data-tag-type=language] { --tag-ink: var(--tag-language-ink); --tag-bg: var(--tag-language-bg); --tag-line: var(--tag-language-line) }
 .tag-chip[data-tag-type=form] { --tag-ink: var(--tag-form-ink); --tag-bg: var(--tag-form-bg); --tag-line: var(--tag-form-line) }
@@ -153,6 +208,12 @@ textarea.input { min-height: 96px; resize: vertical; line-height: 1.55 }
 .badge.unifiable { background: var(--accent-light); color: var(--accent) }
 .badge.homograph, .badge.variant { background: var(--uncertain-badge); color: var(--uncertain-ink) }
 .badge.encoded { background: var(--good-light); color: var(--good) }
+.kbd { display: inline-flex; align-items: center; justify-content: center; min-width: 18px; padding: 1px 5px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface-subtle); color: var(--muted); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 9px; line-height: 1.3; white-space: nowrap }
+.settings { list-style: none; margin: 0; padding: 0 }
+.settings-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 0; border-top: 1px solid var(--line) }
+.settings-row:first-child { border-top: 0 }
+.settings-label { flex: 1; min-width: 0 }
+.settings-control { display: flex; align-items: center; gap: 8px; flex-shrink: 0 }
 .page { inline-size: 100%; max-inline-size: 1280px; margin-inline: auto; padding: clamp(1.125rem, 3vi, 1.75rem) var(--page-gutter) 72px }
 .page.narrow { max-inline-size: 800px }
 .stack { display: flex; flex-direction: column; gap: 18px; min-width: 0 }
@@ -165,3 +226,11 @@ dialog:modal { overscroll-behavior: contain }
 dialog::backdrop { background: var(--backdrop); overflow: hidden; overscroll-behavior: contain }
 @media (max-width: 43.75rem) { .grid-2 { grid-template-columns: minmax(0, 1fr) } }
 @media (pointer: coarse) { :root { --target-size: 44px } }
+@container submit-bar scroll-state(stuck: block-end) {
+  .bar.sticky[data-submit-bar] {
+    border-top-color: var(--line-strong);
+    border-end-start-radius: 0;
+    border-end-end-radius: 0;
+    box-shadow: 0 -6px 18px var(--shadow-soft);
+  }
+}

@@ -1,28 +1,68 @@
-// The Model Context Protocol endpoint: an agent connects here to search the records and to add characters
-// and sightings. It speaks the Streamable HTTP transport without a stream, so each POST is one JSON-RPC
-// message answered with one JSON body (https://modelcontextprotocol.io/specification/2025-11-25/basic/transports).
+// The Model Context Protocol endpoint: an agent connects here to search the records, add characters and
+// sightings, and edit them. It speaks the Streamable HTTP transport without a stream, so each POST is one
+// JSON-RPC message answered with one JSON body (https://modelcontextprotocol.io/specification/2025-11-25/basic/transports).
 //
-// The site takes anonymous writes and names each writer by a token: a browser keeps it in a cookie, and an
-// agent keeps the `Mcp-Session-Id` it is handed on `initialize`. The id decides only whose name a write
-// carries. The first write of a connection makes that anonymous person. An agent that signed in
-// (`$lib/server/agents`) sends a bearer token in its place, and writes as the person who allowed it.
+// Read-only tools work without sign-in. Write tools require an OAuth bearer token (`$lib/server/agents`)
+// so every agent edit is attributed to the person who authorized it; unauthenticated write calls receive
+// HTTP 401 with `WWW-Authenticate: Bearer resource_metadata="..."` to trigger client OAuth sign-in.
 import { json } from '@sveltejs/kit'
+import { LOCALE_COOKIE, negotiate } from '$lib/i18n'
 import { resourceMetadata } from '$lib/server/agents'
+import { BUSY_SECONDS, busyReply, isBusy, retryBusy } from '$lib/server/busy'
 import { tagList } from '$lib/server/tags'
 import { env } from '$lib/server/guard'
 import { AGENT_SESSION, newSessionToken } from '$lib/server/people'
-import { callTool, INSTRUCTIONS, toolList } from './_tools.server'
+import { MCP_PROTOCOL_VERSIONS, MCP_SERVER } from './_meta.server'
+import { callTool, INSTRUCTIONS, isModerator, isWriteTool, toolList } from './_tools.server'
 import type { RequestHandler } from './$types'
 
 // Newest first. A client that asks for another revision is answered with the newest.
-const VERSIONS = ['2025-11-25', '2025-06-18']
-const SERVER = { name: 'rare-character-compendium', title: '珍字集覽 Rare Character Compendium', version: '1.0.0' }
+const VERSIONS: readonly string[] = MCP_PROTOCOL_VERSIONS
+const SERVER = MCP_SERVER
 
 const PARSE_ERROR = -32700, INVALID_REQUEST = -32600, METHOD_NOT_FOUND = -32601, INVALID_PARAMS = -32602, INTERNAL_ERROR = -32603
 type Id = string | number | null
 const failure = (id: Id, code: number, message: string, status = 200) => json({ jsonrpc: '2.0', id, error: { code, message } }, { status })
 const reply = (id: Id, result: unknown, headers?: HeadersInit) => json({ jsonrpc: '2.0', id, result }, { headers })
 const plain = (value: unknown): value is Record<string, unknown> => Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+
+// True when a browser asks for HTML and not an SSE stream.
+const QVALUE = /^q=(0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/i
+function wantsHtml(accept: string | null) {
+  if (!accept) return false
+  let html = false
+  for (const part of accept.split(',')) {
+    const [rawType, ...params] = part.split(';')
+    const type = rawType.trim().toLowerCase()
+    if (type !== 'text/html' && type !== 'text/event-stream') continue
+    const qParam = params.map(param => param.trim()).find(param => /^q=/i.test(param))
+    let q = 1
+    if (qParam) {
+      const match = QVALUE.exec(qParam)
+      if (!match) continue
+      q = Number(match[1])
+    }
+    if (q <= 0) continue
+    if (type === 'text/event-stream') return false
+    html = true
+  }
+  return html
+}
+
+export const GET: RequestHandler = ({ request, cookies }) => {
+  if (wantsHtml(request.headers.get('accept'))) {
+    const locale = negotiate(cookies.get(LOCALE_COOKIE), request.headers.get('accept-language'))
+    return new Response(null, {
+      status: 302,
+      headers: {
+        location: `/${locale}/mcp`,
+        vary: 'Accept, Accept-Language, Cookie',
+        'cache-control': 'private, no-store',
+      },
+    })
+  }
+  return new Response(null, { status: 405, headers: { allow: 'POST', vary: 'Accept' } })
+}
 
 export const POST: RequestHandler = async (event) => {
   const { headers } = event.request
@@ -59,12 +99,33 @@ export const POST: RequestHandler = async (event) => {
       }, { [AGENT_SESSION]: newSessionToken() })
     }
     case 'ping': return reply(id, {})
-    case 'tools/list': return reply(id, { tools: toolList((await tagList(env(event).DB)).map(tag => tag.name)) })
-    case 'tools/call': {
+    case 'tools/list': {
       try {
-        const result = await callTool(event, params.name, params.arguments)
+        const tags = await retryBusy(() => tagList(env(event).DB))
+        return reply(id, { tools: toolList(tags.map(tag => tag.name), isModerator(event)) })
+      } catch (cause) {
+        if (!isBusy(cause)) throw cause
+        console.warn('mcp busy: tools/list')
+        return busyReply(id)
+      }
+    }
+    case 'tools/call': {
+      if (isWriteTool(params.name) && (!headers.has('authorization') || !event.locals.person)) {
+        return json({ jsonrpc: '2.0', id, error: { code: INVALID_REQUEST, message: 'Authentication required for write tools' } }, {
+          status: 401,
+          headers: { 'www-authenticate': `Bearer resource_metadata="${resourceMetadata(event)}"` },
+        })
+      }
+      try {
+        const call = () => callTool(event, params.name, params.arguments)
+        const result = isWriteTool(params.name) ? await call() : await retryBusy(call)
         return result ? reply(id, result) : failure(id, INVALID_PARAMS, `Unknown tool: ${String(params.name)}`)
       } catch (cause) {
+        if (isBusy(cause)) {
+          console.warn('mcp busy:', params.name)
+          const next = isWriteTool(params.name) ? `The change may already be saved: in ${BUSY_SECONDS} seconds, look for it before sending it again.` : `Try again in ${BUSY_SECONDS} seconds.`
+          return reply(id, { content: [{ type: 'text', text: `The database is busy. ${next}` }], isError: true })
+        }
         console.error('mcp tool failed', params.name, cause)
         return failure(id, INTERNAL_ERROR, 'Internal error')
       }

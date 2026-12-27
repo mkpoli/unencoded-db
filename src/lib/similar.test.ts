@@ -93,3 +93,17 @@ test('a placeholder in the query keeps it from the same and probable tiers', () 
   }
   expect(tier('⿰木〇', '⿰木〇')?.tier).toBe('same')
 })
+
+test('equivalent stroke-level remainder splits are similar', () => {
+  expect(tierOf('⿱亠⿰丿小', real.all.get('亦')!, real)).toEqual({ tier: 'similar', score: 0.92 })
+})
+
+test('positional, variation-selector, overlay, and BMP-tail equivalents sharing abstract structure are probable', () => {
+  expect(tier('⿱竹允', '⿱𥫗允')).toEqual({ tier: 'probable', score: 1 })
+  expect(tier('⿰龺一', '⿰𠦝一')).toEqual({ tier: 'probable', score: 1 })
+  expect(tier('⿰水⿱艸木', '⿰氵⿱艹\uFE00木')).toEqual({ tier: 'probable', score: 1 })
+  expect(tier('⿰𠀀\u{E0100}木', '⿰𠀀木')).toEqual({ tier: 'probable', score: 1 })
+  // Holds under real BabelStone expansion (where 艸 expands but 艹︀ does not) and across overlay order.
+  expect(tierOf('⿰水⿱艸木', '⿰氵⿱艹\uFE00木', real)).toEqual({ tier: 'probable', score: 1 })
+  expect(tierOf('⿻木內', '⿻内木', real)).toEqual({ tier: 'probable', score: 1 })
+})

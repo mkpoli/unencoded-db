@@ -29,7 +29,7 @@ export const GET: RequestHandler = async event => {
   if (event.locals.person?.banned) error(403, 'banned')
   const old = event.cookies.get(sessionName(event))
   const replacement = event.locals.person && !event.locals.person.atlas ? newSessionToken() : undefined
-  const id = await joinAtlas(db, event.locals.person, claims.sub, cleanName(claims.name) ?? 'Glyph Atlas', old, replacement)
+  const id = await joinAtlas(db, event.locals.person, claims.sub, cleanName(claims.name) ?? undefined, old, replacement)
   const token = replacement ?? (event.locals.person?.atlas
     ? await rotateSession(db, old!, event.locals.person.id, id)
     : await startSession(db, id))
