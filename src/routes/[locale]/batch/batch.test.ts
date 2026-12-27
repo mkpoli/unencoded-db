@@ -252,7 +252,7 @@ test('reports partial commit when an existing target disappears after an earlier
     saved: [{ id: 2, code: 'R+0002' }],
     failed: [{ row: 2, error: 'batchRecord' }],
   })
-  expect(result.data.values.rows).toEqual([{ ids: '', record: 'R+0001', note: 'existing row' }])
+  expect(result.data.values.rows).toEqual([{ ids: '', record: 'R+0001', note: 'existing row', related: '', relationship: 'uncertain' }])
 })
 
 test('saves related characters with their relationships, derived status, and canonical record codes', async () => {
