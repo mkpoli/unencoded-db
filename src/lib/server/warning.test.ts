@@ -1,13 +1,14 @@
 import { expect, test } from 'bun:test'
-import { createEntry, putBackEntry, removeEntry } from './entries'
-import { createPerson, joinPerson } from './people'
+import { addSighting, createEntry, getEntryRow, openReports, putBackEntry, removeEntry } from './entries'
+import { createPerson, joinPerson, type Person } from './people'
+import { lacksSource, restore } from './restore'
 import { openTestDb } from './testdb'
 import { forgetRefusals, heed, openWarning, recordRefusal, warn, warningsPage } from './warning'
 
 async function world() {
   const { db, raw } = openTestDb()
   const maker = await createPerson(db), moderator = await createPerson(db)
-  const entry = (ids: string) => createEntry(db, { description: null, radical: null, strokes: null, glyph: null, claims: [{ key: ids, kind: 'ids', value: ids, data: null, sightings: [], under: [] }] } as never,
+  const entry = (...all: string[]) => createEntry(db, { description: null, radical: null, strokes: null, glyph: null, claims: all.map(ids => ({ key: ids, kind: 'ids', value: ids, data: null, sightings: [], under: [] })) } as never,
     { place: 'A book', url: 'https://example.test/book', vias: [] } as never, [], { actor: maker.id, ip: null })
   const retire = async (id: number, reason: 'none' | 'meaningless' = 'none', by = moderator.id) => {
     const { rev } = (await db.prepare('SELECT rev FROM entries WHERE id = ?').bind(id).first<{ rev: number }>())!
@@ -139,7 +140,43 @@ test('confirming one warning shows the next', async () => {
   const { db, maker, moderator, entry } = await world()
   for (const ids of ['⿰一一', '⿰一二', '⿰一三']) await recordRefusal(db, maker, [ids])
   await warn(db, maker.id, moderator, 'By hand', [await entry('⿰人人')])
-  const next = await heed(db, maker, String((await openWarning(db, maker))!.id))
-  expect(next).toMatchObject({ note: 'By hand' })
+  const first = (await openWarning(db, maker))!
+  expect(first).toMatchObject({ note: 'By hand' })
+  const next = await heed(db, maker, String(first.id))
+  expect(next!.records).toHaveLength(3)
   expect(await heed(db, maker, String(next!.id))).toBeNull()
+})
+
+test('a source added to a retired number clears it, and brings the number back or proposes to', async () => {
+  const { db, maker, moderator, entry, retire } = await world()
+  const ids = [await entry('⿰一一'), await entry('⿰一二'), await entry('⿰一三')]
+  for (const id of ids) await retire(id)
+  const source = { place: 'B', url: 'https://example.test/b', vias: [] } as never
+  const add = async (id: number, person: Person) => {
+    const row = (await getEntryRow(db, id))!
+    expect(await lacksSource(db, row)).toBe(true)
+    await new Promise(done => setTimeout(done, 5))
+    expect(await addSighting(db, id, source, [], { actor: person.id, ip: null }, { toRetired: true })).toBeTruthy()
+    return restore(db, row, person, { actor: person.id, ip: null })
+  }
+  expect(await addSighting(db, ids[0], source, [], { actor: maker.id, ip: null })).toBeNull()
+  expect(await add(ids[0], maker)).toBe('proposed')
+  expect((await getEntryRow(db, ids[0]))!.hidden_at).toBeTruthy()
+  expect(await openWarning(db, maker)).toBeNull()
+  expect((await openReports(db)).reports).toMatchObject([{ entry_id: ids[0], put_back: 1 }])
+  expect(await putBackEntry(db, ids[0], { actor: moderator.id, ip: null })).toBe('done')
+  expect((await openReports(db)).reports).toHaveLength(0)
+  expect(await add(ids[1], { ...moderator, moderator: true })).toBe('back')
+  expect((await getEntryRow(db, ids[1]))!.hidden_at).toBeNull()
+})
+
+test('every description of a record counts as the one character', async () => {
+  const { db, maker, entry, retire } = await world()
+  await retire(await entry('⿰一一', '⿱一一'))
+  for (const ids of ['⿱一一', '⿰一二']) await recordRefusal(db, maker, [ids])
+  expect(await openWarning(db, maker)).toBeNull()
+  await recordRefusal(db, maker, ['⿰一三'])
+  expect(await heed(db, maker, null, [['⿱一一']])).toBeNull()
+  await entry('⿱一一')
+  expect(await openWarning(db, maker)).toBeNull()
 })

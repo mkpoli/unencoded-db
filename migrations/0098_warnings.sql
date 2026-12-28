@@ -21,3 +21,9 @@ CREATE TABLE refusals (
 ) WITHOUT ROWID;
 CREATE INDEX entries_retired_by_creator ON entries(created_by, hidden_at) WHERE removed_by IS NOT NULL AND hidden_at IS NOT NULL;
 CREATE INDEX warnings_open ON warnings(person, id) WHERE confirmed_at IS NULL AND cleared_at IS NULL;
+
+-- A report that a retired number has a source now and may return.
+ALTER TABLE reports ADD COLUMN put_back INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX reports_put_back ON reports(entry_id) WHERE put_back = 1 AND resolved_at IS NULL;
+CREATE INDEX warnings_confirmed ON warnings(person, confirmed_at) WHERE confirmed_at IS NOT NULL;
+CREATE INDEX refusals_by_time ON refusals(person, at);

@@ -197,7 +197,7 @@ test('browse search field supports #tag filters and plain-text tag label/alias m
 test('submission needs a picture or a link', async () => {
   const { db } = openTestDb()
   const form = new FormData()
-  const event = { request: { formData: async () => form }, url: new URL('https://example.test/en'), locals: {}, platform: { env: { DB: db, MEDIA: {} } }, getClientAddress: () => '127.0.0.1' } as any
+  const event = { request: { formData: async () => form }, url: new URL('https://example.test/en'), cookies: { set() {} }, locals: {}, platform: { env: { DB: db, MEDIA: {} } }, getClientAddress: () => '127.0.0.1' } as any
   expect((await createActions.default(event) as any).data.error).toBe('evidence')
   form.set('place', 'A book')
   expect((await createActions.default(event) as any).data.error).toBe('evidence')

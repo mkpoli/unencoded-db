@@ -418,8 +418,10 @@
         {:else}<RetireGate label={t('history.unmerge')} changes={data.standing.changes} signedIn={data.standing.signedIn} />{/if}{/if}
       {:else if data.mayPutBack}<form method="POST" action="?/putBack"><button class="button" type="submit">{t('entry.putBack')}</button></form>
       {:else}<RetireGate label={t('entry.putBack')} changes={data.standing.changes} signedIn={data.standing.signedIn} />{/if}
+      {#if data.lacksSource}<a class="button" href={href(`/${recordCode(entry.id)}/sighting/new`)}>{t('retired.addSource')}</a>{/if}
       <a class="text-link" href={href('/retired')}>{t('retired.title')}</a>
     </div>
+    {#if data.proposedBack}<p class="muted">{t('retired.proposed')}</p>{/if}
   </section>
 </div>
 {:else}

@@ -19,9 +19,10 @@
   <ol class="reports">
     {#each data.reports as report (report.id)}
       <li>
-        <div><a class="text-link" href={href(`/${recordCode(report.entry_id)}`)}>{report.ids || t('entry.record', { id: recordCode(report.entry_id) })}</a>{#if report.sighting_id}{' · '}{t('entry.sightings')} #{report.sighting_id}{/if}{#if report.removal}{' '}<span class="badge">{t('entry.proposeRemove')} · {t(`retired.reason.${report.removal}`)}</span>{/if}{#if report.merge_with}{' '}<span class="badge">{t('duplicate.propose')} → {recordCode(report.merge_with)}</span>{/if}</div>
+        <div><a class="text-link" href={href(`/${recordCode(report.entry_id)}`)}>{report.ids || t('entry.record', { id: recordCode(report.entry_id) })}</a>{#if report.sighting_id}{' · '}{t('entry.sightings')} #{report.sighting_id}{/if}{#if report.removal}{' '}<span class="badge">{t('entry.proposeRemove')} · {t(`retired.reason.${report.removal}`)}</span>{/if}{#if report.put_back}{' '}<span class="badge">{t('retired.proposeBack')}</span>{/if}{#if report.merge_with}{' '}<span class="badge">{t('duplicate.propose')} → {recordCode(report.merge_with)}</span>{/if}</div>
         <div class="muted small">{report.by_name} · <time datetime={report.at}>{when(report.at)}</time></div>
-        <p class="reason">{report.reason}</p>
+        {#if report.reason}<p class="reason">{report.reason}</p>{/if}
+        {#if report.put_back && report.hidden_at}<a class="button" href={href(`/${recordCode(report.entry_id)}`)}>{t('entry.putBack')}</a>{/if}
         {#if report.removal && !report.hidden_at && !report.merged_into}<a class="button" href={href(`/${recordCode(report.entry_id)}/remove`)}>{t('entry.removeLink')}</a>{/if}
         {#if report.merge_with && !report.hidden_at && !report.merged_into}<a class="button" href={href(`/${recordCode(report.entry_id)}/duplicate?of=${report.merge_with}`)}>{t('duplicate.compare')}</a>{/if}
         <form method="POST" action={report.target_hidden_at ? '?/unhide' : '?/hide'}>

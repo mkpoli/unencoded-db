@@ -12,12 +12,14 @@ import { resolveShapeCodes, type ResolvedShapeCode } from '$lib/server/shape-cod
 import { filedUnder, radicalPath } from '$lib/radicals'
 import { env, guardWrite, ipHash } from '$lib/server/guard'
 import { notifyIndexNow } from '$lib/server/indexnow'
+import { proposedBack } from '$lib/server/restore'
 import { writer } from '$lib/server/people'
 import { relatedRecords } from '$lib/server/related-records'
 import { mayPutBack, retirementOf, retiring } from '$lib/server/retire'
 import { archivesOfSources } from '$lib/server/source-archives'
 import { irgSourcesFor } from '$lib/server/unihan'
 import { positiveId, recordIdParam } from '../../_submission.server'
+import { isSourceless } from '$lib/warning'
 import type { Actions, PageServerLoad } from './$types'
 
 export const load: PageServerLoad = async (event) => {
@@ -35,6 +37,9 @@ export const load: PageServerLoad = async (event) => {
       removal,
       standing,
       mayPutBack: mayPutBack(standing),
+      // Whether a source brings the number back, and whether one was added and waits for a moderator.
+      lacksSource: removal.kind === 'removed' && Boolean(removal.reason && isSourceless(removal.reason)),
+      proposedBack: await proposedBack(db, id),
       dates: new Map<string, never>(),
       archives: new Map<number, never>(),
       idsAdd: null,
@@ -84,7 +89,7 @@ export const load: PageServerLoad = async (event) => {
     retiring(db, event.locals.person),
   ])
   const derivedShapeCodes = resolveShapeCodes(valuesOf(found.claims, 'ids'), shapeCodeClaimsOf(found.claims))
-  return { removed: false, removal: null, standing, mayPutBack: false, dates, archives, idsAdd, related, about, comments, irgSources, derivedShapeCodes, entry: found.entry, claims: found.claims, sightings, filed, ...(await taxonomy(env(event).DB)), earliest: earliest && { year: earliest.text, kind: earliest.kind, sighting: earliest.sighting.id } }
+  return { removed: false, removal: null, standing, mayPutBack: false, lacksSource: false, proposedBack: false, dates, archives, idsAdd, related, about, comments, irgSources, derivedShapeCodes, entry: found.entry, claims: found.claims, sightings, filed, ...(await taxonomy(env(event).DB)), earliest: earliest && { year: earliest.text, kind: earliest.kind, sighting: earliest.sighting.id } }
 }
 
 async function commentVisibility(event: RequestEvent, hidden: boolean) {

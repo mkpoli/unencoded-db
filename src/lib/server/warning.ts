@@ -9,31 +9,49 @@ type Stored = { id: number; at: string; by: string | null; note: string | null; 
 const read = (row: Stored): Warning => ({ id: row.id, at: row.at, note: row.note, records: JSON.parse(row.records) as WarnedRecord[] })
 const OPEN = 'confirmed_at IS NULL AND cleared_at IS NULL'
 
+// A character that lacks a source, with every description its record gives.
+type Lacking = WarnedRecord & { every: string[] }
+type Row = { id: number | null; ids: string | null; every: string | null }
+const ALL = "(SELECT json_group_array(value) FROM claims WHERE entry_id = e.id AND kind = 'ids')"
+function lacking({ id, ids, every }: Row): Lacking {
+  if (id === null) return { ids: ids ?? '', every: [ids ?? ''] }
+  const all = JSON.parse(every ?? '[]') as string[]
+  return { id, ids, every: all.length ? all : [ids || `#${id}`] }
+}
+
 // What still lacks a source of what a warning names. Numbers put back and characters recorded since are settled. A
 // number a moderator hid outright is no longer named.
-async function standing(db: D1Database, person: string, records: readonly WarnedRecord[]): Promise<WarnedRecord[]> {
-  const { results } = await db.prepare(`SELECT e.id, e.ids FROM json_each(?2) j JOIN entries e ON e.id = j.value WHERE ${RETIRED}
-    UNION ALL SELECT NULL, ids FROM refusals WHERE person = ${ACCOUNT} AND ids IN (SELECT value FROM json_each(?3))`)
-    .bind(person, JSON.stringify(records.flatMap(item => item.id ?? [])), JSON.stringify(records.flatMap(item => item.id ? [] : item.ids ?? ''))).all<{ id: number | null; ids: string | null }>()
+async function standing(db: D1Database, person: string, records: readonly WarnedRecord[]): Promise<Lacking[]> {
+  const { results } = await db.prepare(`SELECT e.id, e.ids, ${ALL} AS every FROM json_each(?2) j JOIN entries e ON e.id = j.value WHERE ${RETIRED}
+    UNION ALL SELECT NULL, ids, NULL FROM refusals WHERE person = ${ACCOUNT} AND ids IN (SELECT value FROM json_each(?3))`)
+    .bind(person, JSON.stringify(records.flatMap(item => item.id ?? [])), JSON.stringify(records.flatMap(item => item.id ? [] : item.ids ?? ''))).all<Row>()
   return records.flatMap(item => {
     const row = results.find(row => item.id ? row.id === item.id : row.id === null && row.ids === item.ids)
-    return row ? [row.id ? { id: row.id, ids: row.ids } : { ids: row.ids ?? '' }] : []
+    return row ? [lacking(row)] : []
   })
 }
-// How many characters these are: two records of one character count once.
-const characters = (records: readonly WarnedRecord[]) => new Set(records.map(item => item.ids || (item.id ? `#${item.id}` : ''))).size
-// Whether the catalogue holds another record in use with this description.
-const RECORDED = (ids: string, id: string) => `EXISTS (SELECT 1 FROM claims c JOIN entries n ON n.id = c.entry_id WHERE c.kind = 'ids' AND c.value = ${ids} AND n.id <> ${id} AND n.hidden_at IS NULL AND n.merged_into IS NULL)`
+// How many characters these are: records and refusals that share a description are one.
+function characters(records: readonly Lacking[]) {
+  const seen = new Set<string>()
+  let n = 0
+  for (const { every } of records) {
+    if (!every.some(item => seen.has(item))) n++
+    for (const item of every) seen.add(item)
+  }
+  return n
+}
 
-// A record that somebody else retired for want of a source, and that is still retired and not recorded anew.
-const RETIRED = `e.removed_by IS NOT NULL AND e.hidden_at IS NOT NULL AND e.removed_by NOT IN (SELECT id FROM people WHERE id = ${ACCOUNT} OR merged_into = ${ACCOUNT}) AND NOT ${RECORDED('e.ids', 'e.id')}
+// A record that somebody else retired for want of a source, and that is still retired, not recorded anew and
+// without a source added since.
+const RETIRED = `e.removed_by IS NOT NULL AND e.hidden_at IS NOT NULL AND e.removed_by NOT IN (SELECT id FROM people WHERE id = ${ACCOUNT} OR merged_into = ${ACCOUNT}) AND NOT EXISTS (SELECT 1 FROM claims own JOIN claims c ON c.kind = 'ids' AND c.value = own.value JOIN entries n ON n.id = c.entry_id WHERE own.entry_id = e.id AND own.kind = 'ids' AND n.id <> e.id AND n.hidden_at IS NULL AND n.merged_into IS NULL)
+  AND NOT EXISTS (SELECT 1 FROM sightings WHERE entry_id = e.id AND hidden_at IS NULL AND created_at > e.hidden_at)
   AND (SELECT json_extract(snapshot, '$.reason') FROM revisions WHERE entry_id = e.id AND sighting_id IS NULL AND kind = 'hide' ORDER BY id DESC LIMIT 1) IN (${SOURCELESS.map(reason => `'${reason}'`).join(',')})`
 
-// The warnings a person has yet to confirm, the oldest first, each with what still lacks a source, and the ids of those
+// The warnings a person has yet to confirm, those of moderators first, then the oldest, each with what still lacks a source, and the ids of those
 // the site gave that have settled.
 const OPEN_READ = 10
 async function openOnes(db: D1Database, person: string) {
-  const { results } = await db.prepare(`SELECT id, at, by, note, records FROM warnings WHERE person = ${ACCOUNT} AND ${OPEN} ORDER BY id LIMIT ${OPEN_READ}`).bind(person).all<Stored>()
+  const { results } = await db.prepare(`SELECT id, at, by, note, records FROM warnings WHERE person = ${ACCOUNT} AND ${OPEN} ORDER BY by IS NULL, id LIMIT ${OPEN_READ}`).bind(person).all<Stored>()
   const open: Warning[] = [], settled: number[] = []
   for (const row of results) {
     const warning = read(row), left = await standing(db, person, warning.records)
@@ -46,8 +64,10 @@ async function openOnes(db: D1Database, person: string) {
 
 /** The warning a person has yet to confirm. An agent has those of the account it acts for. One the site gave goes by
  * itself once enough of what it names has a source. */
-export const openWarning = async (db: D1Database, person: Pick<Person, 'id'> | null | undefined): Promise<Warning | null> =>
-  person ? (await openOnes(db, person.id)).open[0] ?? null : null
+export async function openWarning(db: D1Database, person: Pick<Person, 'id'> | null | undefined): Promise<Warning | null> {
+  const open = person ? (await openOnes(db, person.id)).open[0] : null
+  return open ? { ...open, records: open.records.map(({ id, ids }) => id ? { id, ids } : { ids: ids ?? '' }) } : null
+}
 
 // Marks the warnings that have settled, so that they are not in the way of a later one.
 async function settle(db: D1Database, person: string) {
@@ -59,9 +79,9 @@ async function settle(db: D1Database, person: string) {
 // What has gathered since a time: records of theirs and of their agents that somebody else retired for want of a source
 // and that are still retired, and new ones the site refused.
 const LAPSES = `WITH mine AS (SELECT id FROM people WHERE id = ${ACCOUNT} UNION SELECT id FROM people WHERE merged_into = ${ACCOUNT})
-  SELECT e.id, e.ids, e.hidden_at AS at FROM mine JOIN entries e INDEXED BY entries_retired_by_creator ON e.created_by = mine.id AND e.hidden_at > ?2 WHERE ${RETIRED}
-  UNION ALL SELECT NULL, f.ids, f.at FROM refusals f WHERE f.person = ${ACCOUNT} AND f.at > ?2
-  ORDER BY 3 DESC LIMIT ${NAMED}`
+  SELECT e.id, e.ids, ${ALL} AS every, e.hidden_at AS at FROM mine JOIN entries e INDEXED BY entries_retired_by_creator ON e.created_by = mine.id AND e.hidden_at > ?2 WHERE ${RETIRED}
+  UNION ALL SELECT NULL, f.ids, NULL, f.at FROM refusals f WHERE f.person = ${ACCOUNT} AND f.at > ?2
+  ORDER BY 4 DESC LIMIT ${NAMED}`
 
 /** Warns a person once enough characters have gathered in the last days and since they last confirmed a warning. One
  * warning stands open at a time. */
@@ -70,11 +90,11 @@ export async function gather(db: D1Database, person: string) {
   const now = Date.now()
   const last = await db.prepare(`SELECT MAX(confirmed_at) AS at FROM warnings WHERE person = ${ACCOUNT}`).bind(person).first<{ at: string | null }>()
   const from = new Date(now - WARN_DAYS * 86_400_000).toISOString(), since = last?.at && last.at > from ? last.at : from
-  const { results } = await db.prepare(LAPSES).bind(person, since).all<{ id: number | null; ids: string | null }>()
-  // A character retired and then refused is one character, named by its number.
-  const retired = results.filter(row => row.id !== null), known = new Set(retired.map(row => row.ids))
-  const records: WarnedRecord[] = [...retired.map(row => ({ id: row.id! })), ...results.filter(row => row.id === null && !known.has(row.ids)).map(row => ({ ids: row.ids ?? '' }))]
-  if (characters(results.map(row => row.id === null ? { ids: row.ids ?? '' } : { id: row.id, ids: row.ids })) < WARN_AT) return
+  const lapses = (await db.prepare(LAPSES).bind(person, since).all<Row>()).results.map(lacking)
+  if (characters(lapses) < WARN_AT) return
+  // A character retired and then refused is named by its number.
+  const known = new Set(lapses.flatMap(item => item.id ? item.every : []))
+  const records = lapses.flatMap(({ id, ids }): WarnedRecord[] => id ? [{ id }] : known.has(ids!) ? [] : [{ ids: ids! }])
   await db.prepare(`INSERT INTO warnings(person, at, records) SELECT ${ACCOUNT}, ?2, ?3 WHERE NOT EXISTS (SELECT 1 FROM warnings WHERE person = ${ACCOUNT} AND (${OPEN} OR confirmed_at > ?4))`)
     .bind(person, new Date(now).toISOString(), JSON.stringify(records), since).run()
 }
@@ -102,11 +122,12 @@ export async function forgetRefusals(db: D1Database, person: Pick<Person, 'id'>,
 /** The warning that keeps a person from adding, or null. `confirmed` is the id of the one they confirm in this request.
  * Characters it names may be added with their source without confirming it: `adding` has the descriptions of each. */
 export async function heed(db: D1Database, person: Pick<Person, 'id'> | null | undefined, confirmed: unknown, adding: readonly Described[] = []): Promise<Warning | null> {
-  const open = await openWarning(db, person)
-  if (!open || !person) return null
-  const named = new Set(open.records.map(record => record.ids))
+  if (!person) return null
+  const open = (await openOnes(db, person.id)).open[0]
+  if (!open) return null
+  const named = new Set(open.records.flatMap(record => (record as Partial<Lacking>).every ?? record.ids ?? []))
   if (adding.length && adding.every(ids => ids.length ? trimmed(ids).some(item => named.has(item)) : named.has(''))) return null
-  if (String(confirmed ?? '') !== String(open.id)) return open
+  if (String(confirmed ?? '') !== String(open.id)) return openWarning(db, person)
   await db.prepare(`UPDATE warnings SET confirmed_at = ?2 WHERE id = ?3 AND person = ${ACCOUNT} AND confirmed_at IS NULL`).bind(person.id, new Date().toISOString(), open.id).run()
   // Another one may be waiting behind it.
   return openWarning(db, person)
