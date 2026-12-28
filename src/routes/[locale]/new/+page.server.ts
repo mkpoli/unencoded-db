@@ -79,7 +79,7 @@ export const actions: Actions = {
     const ids = valuesOf(claims, 'ids')
     // Refused for want of a source: kept, since a third one within days brings a warning.
     const unsourcedAt = async (error: string, sighting: number) => {
-      if (isUnsourced(error)) await recordRefusal(DB, await writer(event, DB), ids)
+      if (isUnsourced(error)) await recordRefusal(DB, await writer(event, DB), ids, await ipHash(event))
       return reject(400, error, sighting, await openWarning(DB, event.locals.person))
     }
     if (claimError) return reject(400, claimError)

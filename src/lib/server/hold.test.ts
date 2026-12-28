@@ -4,7 +4,7 @@ import { guardWrite } from './guard'
 import { endHold, hold, holdOf, holdsPage } from './hold'
 import { createPerson, joinPerson, type Person } from './people'
 import { openTestDb } from './testdb'
-import { warn } from './warning'
+import { recordRefusal, warn } from './warning'
 
 const DAY = 86_400_000
 async function world() {
@@ -93,4 +93,12 @@ test('behind the address of a paused person without an account, only new visitor
   expect(await ask(await createPerson(db), undefined, '', salt)).toBe('signin')
   expect(await ask(early, undefined, '', salt)).toBeNull()
   expect(await ask(other, undefined, '', salt)).toBeNull()
+})
+
+test('the address of a person of whom only refused records are known holds too', async () => {
+  const { db, maker, pause, ask } = await world()
+  const { ipHash } = await import('./guard'), salt = { IP_SALT: 'salt' }
+  await recordRefusal(db, maker, ['⿰一一'], await ipHash({ platform: { env: salt }, getClientAddress: () => '192.0.2.7' } as unknown as RequestEvent))
+  await pause()
+  expect(await ask(null, undefined, '', salt)).toBe('signin')
 })

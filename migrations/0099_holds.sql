@@ -20,3 +20,5 @@ CREATE INDEX holds_by_address ON holds(ip_hash) WHERE ip_hash IS NOT NULL AND en
 -- Who may stop a person without an end and lift that: a moderator with this mark. It is set in the database alone.
 ALTER TABLE people ADD COLUMN admin INTEGER NOT NULL DEFAULT 0;
 UPDATE people SET admin = 1 WHERE id = 'c670d358-b763-4225-a934-423a16d1baf4';
+-- Where a refused record came from, for a person without an account of whom nothing else was saved.
+ALTER TABLE refusals ADD COLUMN ip_hash TEXT;

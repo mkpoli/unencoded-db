@@ -728,7 +728,7 @@ async function addRecord(event: RequestEvent, input: Json) {
   const { DB, MEDIA } = env(event)
   const ids = valuesOf(entry.claims, 'ids')
   const unsourcedAt = async (message: string, counts = true) => {
-    if (counts) await recordRefusal(DB, event.locals.person ?? await agentWriter(event, DB, agentSaid(input)), ids)
+    if (counts) await recordRefusal(DB, event.locals.person ?? await agentWriter(event, DB, agentSaid(input)), ids, await ipHash(event))
     const open = await openWarning(DB, event.locals.person)
     throw new Refusal(open ? `${message} ${warningText(event, open)}` : message)
   }

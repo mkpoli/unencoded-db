@@ -469,7 +469,7 @@
   "rules.pause.title": "Pause",
   "rules.pause.1": "If records without a source keep coming after a warning, a moderator can pause a person's adding and editing: {first} days the first time, {later} days after that.",
   "rules.pause.2": "The person sees the reason, the records it is about and how to answer. Reading, reporting and commenting stay open.",
-  "rules.pause.3": "Only the head of the site can stop someone without an end, and only the head of the site can lift that.",
+  "rules.pause.3": "Moderators can neither give nor lift a stop without an end.",
   "rules.pause.4": "New visitors who share the network address of a paused person without an account are asked to sign in before they add or edit.",
   "rules.who.title": "Who may do what",
   "rules.who.anyone": "Anyone",

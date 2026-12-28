@@ -63,18 +63,19 @@ export function moderationAction(event: RequestEvent) {
 }
 
 // Moderation writes remain available during a freeze, subject to authorization and limits.
-export async function guardWrite(event: RequestEvent, limit: WriteLimit, moderation = false) {
+// `holds` is false for the check before a page is resolved, so that the refusal of a held person shows in the page itself.
+export async function guardWrite(event: RequestEvent, limit: WriteLimit, moderation = false, holds = true) {
   const bindings = env(event)
   if (moderation && (!event.locals.person?.moderator || event.locals.person.banned)) error(403)
   if (bindings.WRITES_PAUSED === '1' && !moderation) error(503, 'paused')
   if (event.locals.person?.banned) error(403, 'banned')
-  if (checked.get(event)?.has(limit)) return
+  if (checked.get(event)?.has(limit)) return holds && !moderation && changesRecords(event) ? guardHold(event) : undefined
   const limiter = bindings[limit]
   if (limiter && !(await limiter.limit({ key: address(event) })).success) error(429, 'slow')
-  if (!moderation && changesRecords(event)) await guardHold(event)
   const limits = checked.get(event) ?? new Set<WriteLimit>()
   limits.add(limit)
   checked.set(event, limits)
+  if (holds && !moderation && changesRecords(event)) await guardHold(event)
 }
 
 // What a person who is held may still do: answer, report, thank, and look after their own page. The agent endpoint

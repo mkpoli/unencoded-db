@@ -27,7 +27,7 @@ export type HoldRefusal = 'missing' | 'moderator' | 'warning' | 'held'
 /** Holds a person. A pause follows a warning, lasts 7 days the first time and 30 after that. */
 export async function hold(db: D1Database, id: string, by: Person, kind: HoldKind, note: string, records: readonly number[]): Promise<HoldRefusal | 'done'> {
   const person = await db.prepare(`SELECT p.role, p.atlas_sub, (SELECT COUNT(*) FROM holds WHERE person = p.id AND kind = 'pause' AND ended_at IS NULL) AS pauses, EXISTS (SELECT 1 FROM warnings WHERE person = p.id) AS warned,
-    (SELECT r.ip_hash FROM revisions r WHERE r.actor = p.id ORDER BY r.id DESC LIMIT 1) AS ip_hash FROM people p WHERE p.id = ? AND p.merged_into IS NULL`)
+    COALESCE((SELECT r.ip_hash FROM revisions r WHERE r.actor = p.id ORDER BY r.id DESC LIMIT 1), (SELECT f.ip_hash FROM refusals f WHERE f.person = p.id ORDER BY f.at DESC LIMIT 1)) AS ip_hash FROM people p WHERE p.id = ? AND p.merged_into IS NULL`)
     .bind(id).first<{ role: string; atlas_sub: string | null; pauses: number; warned: number; ip_hash: string | null }>()
   if (!person) return 'missing'
   if (person.role === 'moderator') return 'moderator'
