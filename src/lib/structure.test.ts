@@ -29,6 +29,7 @@ test('a structure typed to search with is read into the keys a record must hold'
   for (const word of ['UD', 'or', 'OUP', 'XXI', 'MIT', 'LD50', 'LUXOR', 'Luxor']) expect(structurePattern(word)).toBeNull()
   // Parts are read as a description is filed: a letter in a variant name, or ㄍ, is kept as typed.
   for (const ids of ['⿰ㄍ五', '⿰令UD刂', '⿰亅{24}']) expect(structureKeys(ids)).toEqual(expect.arrayContaining(structurePattern(ids)!))
+  expect(structurePattern('⿰云⿱田⿺儿厶')).toEqual(structurePattern('⿰云⿷⿱田儿厶'))
   expect(structurePattern('水')).toBeNull()
   expect(structurePattern('⿰氵五木')).toBeNull()
   expect(structurePattern('⿰？'.repeat(PATTERN_KEYS_MAX) + '⿰？一一')).toBeNull()
