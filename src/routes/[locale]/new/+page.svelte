@@ -230,7 +230,8 @@
     await tick()
     const found = errorField(error, sighting)
     for (const mark of found?.marks ?? []) mark.setAttribute('aria-invalid', 'true')
-    if (found) await reveal(found.target)
+    // This note says what to change, so it stays in view above the marked fields.
+    if (found && error !== 'compositionLink') await reveal(found.target)
     else notice?.focus()
   }
 
