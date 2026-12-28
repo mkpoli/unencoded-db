@@ -1,6 +1,8 @@
 import { error } from '@sveltejs/kit'
 import { parseSightingRef } from '$lib/cites'
+import { isCompositionLink } from '$lib/composition-link'
 import { detectBatchCycles } from '$lib/entry-links'
+import type { RetireReason } from '$lib/retire'
 import { quotations, QUOTATIONS_MAX } from '../quotations'
 import { sampledSightings } from './source-sightings'
 import { sourceCitationsRefreshStatements } from './source-graph'
@@ -155,6 +157,12 @@ export function heldPictures(vias: readonly Via[], current: readonly Via[], stat
 }
 // Whether a sighting names a web address, as its source or in its chain, or pictures a source it was found in.
 export const citesEvidence = (fields: Pick<SightingFields, 'url' | 'vias'>) => Boolean(fields.url) || fields.vias.some(via => via.url || via.pictures?.length)
+// Whether a sighting of a new record says where the character is used: a link other than the composition page of
+// an IDS site, a picture of a source it was found in, or the quoted words of a named person.
+export const namesSource = (fields: Pick<SightingFields, 'url' | 'author' | 'quotes' | 'vias'>) =>
+  [fields, ...fields.vias].some(({ url }) => url && !isCompositionLink(url))
+  || Boolean(fields.author && fields.quotes)
+  || fields.vias.some(via => via.pictures?.length || (via.author && via.quote))
 // The rows of vias a form sends, in the order of the page.
 export function viaRows(form: FormData): Via[] {
   const columns = VIA_INPUTS.map(name => form.getAll(name))
@@ -1869,12 +1877,18 @@ export async function revertEntry(db: D1Database, id: number, revisionId: number
 // A redacted revision keeps its row, author and time, and no longer says what the record held. The
 // state a record or a sighting holds now is not a past one, and stays.
 export async function redactRevision(db: D1Database, entry: number, revisionId: number, who: Who, summary: string | null) {
-  const row = await db.prepare(`SELECT r.rev, r.sighting_id, CASE WHEN r.sighting_id IS NULL THEN e.rev ELSE s.rev END AS current FROM revisions r JOIN entries e ON e.id = r.entry_id LEFT JOIN sightings s ON s.id = r.sighting_id WHERE r.id = ? AND r.entry_id = ? AND r.redacted_at IS NULL AND (r.kind IN ('create','edit','revert','merge','unmerge','sighting','sighting_edit') OR (r.kind = 'hide' AND r.summary IS NOT NULL))`).bind(revisionId, entry).first<{ rev: number; sighting_id: number | null; current: number | null }>()
+  const row = await db.prepare(`SELECT r.rev, r.kind, r.sighting_id, CASE WHEN r.sighting_id IS NULL THEN e.rev ELSE s.rev END AS current FROM revisions r JOIN entries e ON e.id = r.entry_id LEFT JOIN sightings s ON s.id = r.sighting_id WHERE r.id = ? AND r.entry_id = ? AND r.redacted_at IS NULL AND (r.kind IN ('create','edit','revert','merge','unmerge','sighting','sighting_edit') OR (r.kind = 'hide' AND r.summary IS NOT NULL))`).bind(revisionId, entry).first<{ rev: number; kind: string; sighting_id: number | null; current: number | null }>()
   if (!row || row.current === row.rev) return false
+  // A merge is told in both journals with the same words, one row right after the other: the other copy loses them
+  // too. The row of the record that stayed keeps its state, which is redacted by itself.
+  const twin = row.kind !== 'merge' ? null : await db.prepare(`SELECT t.id, t.redacted_at, t.id < r.id AS source FROM revisions r JOIN revisions t ON t.kind = 'merge' AND t.sighting_id IS NULL
+      AND ((t.id < r.id AND t.entry_id = json_extract(r.snapshot, '$.from') AND json_extract(t.snapshot, '$.into') = r.entry_id) OR (t.id > r.id AND t.entry_id = json_extract(r.snapshot, '$.into') AND json_extract(t.snapshot, '$.from') = r.entry_id))
+    WHERE r.id = ? ORDER BY abs(t.id - r.id) LIMIT 1`).bind(revisionId).first<{ id: number; redacted_at: string | null; source: number }>()
   await db.batch([
     // A redacted merge still says which record it joined and what it gave, by key, so it can be undone, and a
     // redacted move which evidence went where.
     db.prepare(`UPDATE revisions SET snapshot = CASE WHEN kind = 'hide' THEN snapshot WHEN kind IN ('create','edit') AND json_extract(snapshot, '$.moved') IS NOT NULL THEN json_object('moved', json_extract(snapshot, '$.moved')) WHEN kind IN ('merge','unmerge') THEN json_object('from', json_extract(snapshot, '$.from'), 'into', json_extract(snapshot, '$.into'), 'added', json(json_extract(snapshot, '$.added')), 'scoped', json(json_extract(snapshot, '$.scoped')), 'filled', json(json_extract(snapshot, '$.filled')), 'dropped', json(json_extract(snapshot, '$.dropped'))) ELSE '{}' END, summary = NULL, redacted_at = ?, redacted_by = ? WHERE id = ?`).bind(now(), who.actor, revisionId),
+    ...(!twin || twin.redacted_at ? [] : [twin.source ? db.prepare('UPDATE revisions SET summary = NULL, redacted_at = ?, redacted_by = ? WHERE id = ?').bind(now(), who.actor, twin.id) : db.prepare('UPDATE revisions SET summary = NULL WHERE id = ?').bind(twin.id)]),
     db.prepare('DELETE FROM date_readings WHERE transcription NOT IN (SELECT value FROM evidence_dates WHERE value IS NOT NULL)'),
     revision(db, who, { entry, sighting: row.sighting_id, kind: 'redact', rev: row.rev, snapshot: JSON.stringify({ revision: revisionId }), summary }),
   ])
@@ -1950,14 +1964,20 @@ async function claimsBefore(db: D1Database, entry: number, revisionId: number) {
   return []
 }
 
+/** The journal row of the removal or merge that last took a number out of use. */
+export const retiredAt = async (db: D1Database, id: number) =>
+  (await db.prepare("SELECT MAX(id) AS id FROM revisions WHERE entry_id = ? AND sighting_id IS NULL AND kind IN ('hide', 'merge')").bind(id).first<{ id: number | null }>())!.id
+
 // Parting a duplicate from the record it joined: the sightings it brought go back with it, and the record
 // that stayed loses what it held only by them.
-export async function unmergeEntry(db: D1Database, id: number, who: Who) {
+// `expected` is the merge whoever allowed the change read, from `retiredAt`: one made since is another.
+export async function unmergeEntry(db: D1Database, id: number, who: Who, expected?: number | null) {
   for (let attempt = 0; ; attempt++) {
     const entry = await getEntryRow(db, id)
     if (!entry?.merged_into) return false
     const into = entry.merged_into
     const marks = [await revisionMark(db, id), await revisionMark(db, into)]
+    if (expected !== undefined && await retiredAt(db, id) !== expected) return false
     const target = await getEntryRow(db, into)
     // A hidden record keeps what it holds out of sight, the duplicates that joined it too.
     if (!target || target.merged_into || target.hidden_at || entry.hidden_at) return false
@@ -2125,19 +2145,20 @@ async function relocate(db: D1Database, from: number, id: number, baseRev: numbe
   }
 }
 
-type Visibility = { hidden: boolean; removed?: boolean }
+type Visibility = { hidden: boolean; removed?: boolean; reason?: RetireReason }
 export type RemoveResult = 'done' | 'missing' | 'merged' | 'conflict' | 'only'
+export type RetireResult = 'done' | 'missing' | 'merged' | 'conflict' | 'reason'
 
 // Hides a record or a sighting, or shows it again. `refuse` reads what the change would be made to, and
 // its answer ends the change instead.
-async function setVisible<R>(db: D1Database, target: { entry: number; sighting?: number | null }, { hidden, removed = false }: Visibility, who: Who, summary: string | null,
-  refuse: (entry: Entry | null, sighting: Sighting | null, sightings: Sighting[], mark: number) => R | null): Promise<R | 'done'> {
+async function setVisible<R>(db: D1Database, target: { entry: number; sighting?: number | null }, { hidden, removed = false, reason }: Visibility, who: Who, summary: string | null,
+  refuse: (entry: Entry | null, sighting: Sighting | null, sightings: Sighting[], mark: number) => R | null | Promise<R | null>): Promise<R | 'done'> {
   for (let attempt = 0; ; attempt++) {
     const mark = await revisionMark(db, target.entry)
     const entry = await getEntryRow(db, target.entry)
     const sightings = await sightingRows(db, target.entry, false, !hidden && target.sighting == null)
     const sighting = target.sighting != null ? sightings.find(s => s.id === target.sighting) ?? null : null
-    const refused = refuse(entry, sighting, sightings, mark)
+    const refused = await refuse(entry, sighting, sightings, mark)
     if (refused !== null || !entry) return refused ?? 'done'
     const at = hidden ? now() : null
     let nextSightings: SightingState[] = sighting ? sightings.map(s => s.id === sighting.id ? { ...s, hidden_at: at } : s) : sightings
@@ -2177,7 +2198,7 @@ async function setVisible<R>(db: D1Database, target: { entry: number; sighting?:
         // What the record's page shows changed, so its time of change moves too.
         db.prepare('UPDATE entries SET updated_at = ? WHERE id = ?').bind(now(), target.entry),
         checkChanged(db, target.entry, who),
-        revision(db, who, { entry: target.entry, sighting: target.sighting, kind: hidden ? 'hide' : 'unhide', rev: 0, snapshot: removed ? '{"removed":true}' : '{}', summary }),
+        revision(db, who, { entry: target.entry, sighting: target.sighting, kind: hidden ? 'hide' : 'unhide', rev: 0, snapshot: JSON.stringify(removed ? { removed: true, reason } : {}), summary }),
         ...index,
         recount(db, target.entry),
         ...sourceCitationsRefreshStatements(db, target.entry),
@@ -2200,19 +2221,23 @@ export async function setHidden(db: D1Database, target: { entry: number; sightin
   }) !== 'missing'
 }
 
-// Takes a record out of the catalogue, keeping its permanent code, pictures (out of public reach), and history.
-export const removeEntry = (db: D1Database, id: number, baseRev: number, who: Who, summary: string | null, expectedMark?: number): Promise<RemoveResult> =>
-  setVisible(db, { entry: id }, { hidden: true, removed: true }, who, summary, (entry, _sighting, _sightings, mark) => {
+// Retires a record's number: the record leaves the catalogue and keeps its permanent code, pictures (out of
+// public reach) and history. Its reason stands on the page of the number, and `other` needs words. Callers ask `retiring` first.
+export const removeEntry = (db: D1Database, id: number, baseRev: number, who: Who, reason: RetireReason, note: string | null, expectedMark?: number): Promise<RetireResult> =>
+  setVisible(db, { entry: id }, { hidden: true, removed: true, reason }, who, note, (entry, _sighting, _sightings, mark) => {
+    if (reason === 'other' && !note?.trim()) return 'reason' as const
     if (!entry || entry.hidden_at) return 'missing' as const
     if (entry.merged_into) return 'merged' as const
     return entry.rev === baseRev && (expectedMark === undefined || mark === expectedMark) ? null : 'conflict' as const
   })
 
-/** Puts a contributor-removed record back into the catalogue. One a moderator hid stays hidden. */
-export const putBackEntry = (db: D1Database, id: number, who: Who): Promise<RemoveResult> =>
-  setVisible(db, { entry: id }, { hidden: false, removed: true }, who, null, entry => {
+/** Puts a contributor-removed record back into the catalogue. One a moderator hid stays hidden. `expected` is
+ * the removal whoever allowed the change read, from `retiredAt`: one made since is another. */
+export const putBackEntry = (db: D1Database, id: number, who: Who, expected?: number | null): Promise<RemoveResult> =>
+  setVisible(db, { entry: id }, { hidden: false, removed: true }, who, null, async entry => {
     if (!entry || !entry.hidden_at || !entry.removed_by) return 'missing' as const
-    return entry.merged_into ? 'merged' as const : null
+    if (entry.merged_into) return 'merged' as const
+    return expected === undefined || await retiredAt(db, id) === expected ? null : 'conflict' as const
   })
 
 // Takes a sighting off its record. A record keeps at least one, so its last is moved or edited instead.
@@ -2240,8 +2265,9 @@ export async function refresh(db: D1Database, id: number) {
 }
 
 // Evidence that moved while its form was open is reported where it is now.
-export async function report(db: D1Database, target: { entry: number; sighting?: number | null }, reason: string, reporter: string) {
-  await db.prepare('INSERT INTO reports(entry_id, sighting_id, reason, reporter, at) VALUES(COALESCE((SELECT entry_id FROM sightings WHERE id = ?2), ?1), ?2, ?3, ?4, ?5)').bind(target.entry, target.sighting ?? null, reason, reporter, now()).run()
+// `removal` is the reason a report gives for retiring the record's number, `mergeWith` the record it repeats.
+export async function report(db: D1Database, target: { entry: number; sighting?: number | null }, reason: string, reporter: string, { removal = null, mergeWith = null }: { removal?: RetireReason | null; mergeWith?: number | null } = {}) {
+  await db.prepare('INSERT INTO reports(entry_id, sighting_id, reason, reporter, at, removal, merge_with) VALUES(COALESCE((SELECT entry_id FROM sightings WHERE id = ?2), ?1), ?2, ?3, ?4, ?5, ?6, ?7)').bind(target.entry, target.sighting ?? null, reason, reporter, now(), removal, mergeWith).run()
 }
 
 export async function resolveReport(db: D1Database, id: number, by: string) {
@@ -3731,7 +3757,7 @@ export async function historyFeed(db: D1Database, scope: FeedScope, cursor: Feed
 export const REPORT_PAGE = 100
 
 export async function openReports(db: D1Database, after = 0) {
-  const { results } = await db.prepare(`SELECT x.id, x.entry_id, x.sighting_id, x.reason, x.at, ${WHO_COLUMNS}, e.cover_key, e.ids, e.hidden_at, CASE WHEN x.sighting_id IS NULL THEN CASE WHEN e.removed_by IS NULL THEN e.hidden_at END WHEN s.removed_by IS NULL THEN s.hidden_at END AS target_hidden_at FROM reports x ${WHO('x.reporter')} JOIN entries e ON e.id = x.entry_id LEFT JOIN sightings s ON s.id = x.sighting_id AND s.entry_id = x.entry_id WHERE x.resolved_at IS NULL AND x.id > ? ORDER BY x.id LIMIT ?`).bind(after, REPORT_PAGE + 1).all<{ id: number; entry_id: number; sighting_id: number | null; reason: string; at: string; by_id: string; by_name: string; by_agent: string | null; by_model: string | null; cover_key: string | null; ids: string | null; hidden_at: string | null; target_hidden_at: string | null }>()
+  const { results } = await db.prepare(`SELECT x.id, x.entry_id, x.sighting_id, x.reason, x.at, x.removal, x.merge_with, ${WHO_COLUMNS}, e.cover_key, e.ids, e.hidden_at, e.merged_into, CASE WHEN x.sighting_id IS NULL THEN CASE WHEN e.removed_by IS NULL THEN e.hidden_at END WHEN s.removed_by IS NULL THEN s.hidden_at END AS target_hidden_at FROM reports x ${WHO('x.reporter')} JOIN entries e ON e.id = x.entry_id LEFT JOIN sightings s ON s.id = x.sighting_id AND s.entry_id = x.entry_id WHERE x.resolved_at IS NULL AND x.id > ? ORDER BY x.id LIMIT ?`).bind(after, REPORT_PAGE + 1).all<{ id: number; entry_id: number; sighting_id: number | null; reason: string; at: string; removal: RetireReason | null; merge_with: number | null; by_id: string; by_name: string; by_agent: string | null; by_model: string | null; cover_key: string | null; ids: string | null; hidden_at: string | null; merged_into: number | null; target_hidden_at: string | null }>()
   return { reports: results.slice(0, REPORT_PAGE), next: results.length > REPORT_PAGE ? results[REPORT_PAGE - 1].id : null }
 }
 

@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { DateReading } from '$lib/dates'
+  import RetireGate from './RetireGate.svelte'
   import AgentBadge from './AgentBadge.svelte'
   import RevisionDiff from './RevisionDiff.svelte'
   import RevisionFields from './RevisionFields.svelte'
@@ -27,8 +28,8 @@
     lines: { id: number; entry_id: number; sighting_id: number | null; kind: string; summary: string | null; at: string; ids: string | null; removed: number }[]
   }
 
-  let { rows: given = [], items = null, newer = null, paged = false, tags, dates, currentRev = null, duplicates = [], showEntry = false, showActor = true, restore = false, redact = false, thank = false, thanked = [], viewer = null, empty, next = null, query = '' }: {
-    dates: Map<string, DateReading | null>; rows?: Row[]; items?: (Row | Run)[] | null; newer?: number | null; paged?: boolean; tags: Pick<Tag, 'name' | 'label' | 'type'>[]; currentRev?: number | null; duplicates?: number[]; showEntry?: boolean; showActor?: boolean; restore?: boolean; redact?: boolean; thank?: boolean; thanked?: number[]; viewer?: string | null; empty: string; next?: number | null; query?: string
+  let { rows: given = [], items = null, newer = null, paged = false, tags, dates, currentRev = null, duplicates = [], locked = null, showEntry = false, showActor = true, restore = false, redact = false, thank = false, thanked = [], viewer = null, empty, next = null, query = '' }: {
+    dates: Map<string, DateReading | null>; rows?: Row[]; items?: (Row | Run)[] | null; newer?: number | null; paged?: boolean; tags: Pick<Tag, 'name' | 'label' | 'type'>[]; currentRev?: number | null; duplicates?: number[]; locked?: { ids: number[]; standing: { changes: number; signedIn: boolean } } | null; showEntry?: boolean; showActor?: boolean; restore?: boolean; redact?: boolean; thank?: boolean; thanked?: number[]; viewer?: string | null; empty: string; next?: number | null; query?: string
   } = $props()
   const list = $derived<(Row | Run)[]>(items ?? given)
   const rows = $derived(list.filter((item): item is Row => !('run' in item)))
@@ -43,7 +44,7 @@
   const stop = (event: MouseEvent) => event.stopPropagation()
 
   // The newest merge of each duplicate that is still joined to the record is the one that can be undone.
-  const undoable = $derived(new Map(duplicates.flatMap(id => {
+  const undoable = $derived(new Map([...duplicates, ...locked?.ids ?? []].flatMap(id => {
     const row = rows.find(row => row.kind === 'merge' && row.merge && 'from' in row.merge && row.merge.from === id)
     return row ? [[row.id, id] as const] : []
   })))
@@ -117,10 +118,12 @@
 {/snippet}
 
 {#snippet undo(from: number)}
+  {#if locked?.ids.includes(from)}<div class="revision-action"><RetireGate label={t('history.unmerge')} changes={locked.standing.changes} signedIn={locked.standing.signedIn} /></div>{:else}
   <form class="revision-action" method="POST" action="?/unmerge">
     <input type="hidden" name="from" value={from} />
     <button class="button" type="submit">{t('history.unmerge')}</button>
   </form>
+  {/if}
 {/snippet}
 
 {#snippet pager()}

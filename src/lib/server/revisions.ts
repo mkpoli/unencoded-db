@@ -110,7 +110,7 @@ const SIGHTING_KINDS = ['sighting', 'sighting_edit']
 export type SnapshotRow = { sighting_id: number | null; kind: string; snapshot: string; redacted_at?: string | null }
 
 // Whether a hide or an unhide is a reader's: evidence taken off its record or put back on it.
-const removal = ({ kind, snapshot }: SnapshotRow) => (kind === 'hide' || kind === 'unhide') && snapshot === '{"removed":true}'
+const removal = ({ kind, snapshot }: SnapshotRow) => (kind === 'hide' || kind === 'unhide') && snapshot.startsWith('{"removed":true')
 
 // A past version as the history shows it: the text, and none of the pictures it held.
 function shownSnapshot(raw: string) {

@@ -2,7 +2,7 @@ import { fail, redirect } from '@sveltejs/kit'
 import { valuesOf } from '$lib/claims'
 import { recordCode } from '$lib/code'
 import { BATCH_ROWS_MAX } from '$lib/limits'
-import { addSighting, citesEvidence, createEntry, getEntryRow, readBoxes, readEntryFields, readSightingFields, SightingLimitError, SIGHTINGS_MAX, validateCiteTargets, type StoredImage } from '$lib/server/entries'
+import { addSighting, citesEvidence, createEntry, getEntryRow, namesSource, readBoxes, readEntryFields, readSightingFields, SightingLimitError, SIGHTINGS_MAX, validateCiteTargets, type StoredImage } from '$lib/server/entries'
 import { chargeWrites, env, guardWrite, ipHash } from '$lib/server/guard'
 import { archiveCited } from '$lib/server/archive'
 import { MAX_IMAGE, MAX_THUMB, prepareImage, storeImage } from '$lib/server/image'
@@ -143,6 +143,7 @@ export const actions: Actions = {
       }
 
       if (!hasSharedPicture && !row.picture && !citesEvidence(cited)) return reject(400, 'evidence', values, row.index + 1)
+      if (!targetId && !hasSharedPicture && !row.picture && !namesSource(cited)) return reject(400, 'compositionLink', values, row.index + 1)
 
       let sharedBox: string | null = null
       let sharedThumb: Prepared | null = null

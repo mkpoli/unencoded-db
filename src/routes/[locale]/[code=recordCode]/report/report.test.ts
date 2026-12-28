@@ -19,8 +19,8 @@ async function fixture() {
 test('reports visible entries and sightings with a writer', async () => {
   const { raw, event } = await fixture()
   const form = new FormData(); form.set('reason', '  private details  ')
-  expect(await actions.default(event(form))).toEqual({ sent: true })
-  expect(await actions.default(event(form, '?sighting=1&next=https://evil.test'))).toEqual({ sent: true })
+  expect(await actions.default(event(form))).toEqual({ sent: true, removal: null, mergeWith: null })
+  expect(await actions.default(event(form, '?sighting=1&next=https://evil.test'))).toEqual({ sent: true, removal: null, mergeWith: null })
   const rows = raw.query('SELECT entry_id, sighting_id, reason, reporter FROM reports ORDER BY id').all() as any[]
   expect(rows.map(({ entry_id, sighting_id, reason }) => ({ entry_id, sighting_id, reason }))).toEqual([
     { entry_id: 1, sighting_id: null, reason: 'private details' },

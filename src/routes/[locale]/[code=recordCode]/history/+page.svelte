@@ -1,12 +1,13 @@
 <script lang="ts">
   import HistoryList from '$lib/components/HistoryList.svelte'
+  import RetireGate from '$lib/components/RetireGate.svelte'
   import Seo from '$lib/components/Seo.svelte'
   import { href, t } from '$lib/t'
   import { recordCode } from '$lib/code'
   let { data, form } = $props()
 </script>
 
-<Seo title={t('history.title', { id: recordCode(data.id) })} image={href(`/${recordCode(data.id)}/card.png?view=history&v=${encodeURIComponent(data.updated_at)}`)} />
+<Seo noindex={data.removedEntry || data.merged} title={t('history.title', { id: recordCode(data.id) })} image={href(`/${recordCode(data.id)}/card.png?view=history&v=${encodeURIComponent(data.updated_at)}`)} />
 <div class="page narrow stack">
   <a class="text-link back" href={href(`/${recordCode(data.id)}`)}>← {t('history.back')}</a>
   <h1>{t('history.title', { id: recordCode(data.id) })}</h1>
@@ -15,9 +16,11 @@
     <section class="removed" aria-labelledby="removed-entry">
       <h2 id="removed-entry">{t('entry.removed')}</h2>
       <div class="removed-actions">
-        <form method="POST" action="?/putBack">
-          <button class="button small" type="submit">{t('entry.putBack')}</button>
-        </form>
+        {#if data.mayPutBack}
+          <form method="POST" action="?/putBack">
+            <button class="button small" type="submit">{t('entry.putBack')}</button>
+          </form>
+        {:else if data.standing}<RetireGate label={t('entry.putBack')} changes={data.standing.changes} signedIn={data.standing.signedIn} />{/if}
         <a class="text-link small" href={href(`/${recordCode(data.id)}/report`)}>{t('entry.report')}</a>
       </div>
     </section>
@@ -39,7 +42,7 @@
       </ul>
     </section>
   {/if}
-  <HistoryList dates={data.dates} rows={data.rows} tags={data.tags} currentRev={data.rev} duplicates={data.removedEntry ? [] : data.duplicates} restore={!data.removedEntry} thanked={form && 'thanked' in form && form.thanked ? [...data.thanked, form.thanked] : data.thanked} viewer={data.person?.id ?? null} thank={!data.removedEntry} redact={Boolean(data.person?.moderator)} empty={t('history.empty')} next={data.next} />
+  <HistoryList dates={data.dates} rows={data.rows} tags={data.tags} currentRev={data.rev} duplicates={data.duplicates} locked={data.locked} restore={!data.removedEntry && !data.merged} thanked={form && 'thanked' in form && form.thanked ? [...data.thanked, form.thanked] : data.thanked} viewer={data.person?.id ?? null} thank={!data.removedEntry && !data.merged} redact={Boolean(data.person?.moderator)} empty={t('history.empty')} next={data.next} />
 </div>
 
 <style>
