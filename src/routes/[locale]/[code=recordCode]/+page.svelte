@@ -424,7 +424,7 @@
     {#if data.proposedBack}<p class="muted">{t('retired.proposed')}</p>{/if}
     {#each data.added as sighting (sighting.id)}
       <div class="added">
-        {#each sighting.pictures as picture (picture.image)}<a href="/api/proposed-picture/{picture.image}" target="_blank" rel="noopener"><img src="/api/proposed-picture/{picture.thumb}" alt={sighting.cited[0].text || t('entry.sightings')} /></a>{/each}
+        {#each sighting.pictures as picture, index (index)}<a href="/api/proposed-picture/{picture.image}" target="_blank" rel="noopener"><img src="/api/proposed-picture/{picture.thumb}" alt={sighting.cited[0].text || t('entry.sightings')} /></a>{/each}
         {#each sighting.cited as cited, index (index)}<p>{cited.text}{#if cited.url}{' '}<a class="text-link" href={cited.url} target="_blank" rel="noopener nofollow">{cited.url}</a>{/if}</p>{/each}
       </div>
     {/each}
