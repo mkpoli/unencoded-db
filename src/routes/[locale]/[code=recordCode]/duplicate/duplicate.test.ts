@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { recordCode } from '$lib/code'
-import { getEntry, openReports } from '$lib/server/entries'
+import { getEntry, openReports, removeEntry } from '$lib/server/entries'
 import { createPerson } from '$lib/server/people'
 import { retirementOf } from '$lib/server/retire'
 import { openTestDb } from '$lib/server/testdb'
@@ -137,4 +137,30 @@ test('merging takes more than 100 saved changes, and undoing it that or having m
   expect(await historyLoad(event(undefined, '', '2', 'history'))).toMatchObject({ merged: true, rows: [{ kind: 'merge' }, { kind: 'create' }] })
   await expect(historyActions.unmerge(event(undo(), '', '1', 'history'))).rejects.toMatchObject({ status: 303 })
   expect(await retirementOf(db, 2)).toBeNull()
+})
+
+test('restoring an old version undoes neither a merge nor a removal', async () => {
+  const { db, raw, event, who } = await fixture()
+  const restore = (id: number, revision: number, person: unknown) => {
+    const form = new FormData(); form.set('revision', String(revision)); form.set('rev', String((raw.query('SELECT rev FROM entries WHERE id = ?').get(id) as { rev: number }).rev))
+    return historyActions.restore(event(form, '', String(id), 'history', person))
+  }
+  const first = (id: number) => (raw.query("SELECT id FROM revisions WHERE entry_id = ? AND kind = 'create'").get(id) as { id: number }).id
+  const state = () => raw.query('SELECT id, merged_into, hidden_at IS NOT NULL AS hidden FROM entries ORDER BY id').all()
+  const held = () => raw.query('SELECT id, entry_id FROM sightings ORDER BY id').all()
+  const made = await createPerson(db, 'newer')
+  const newer = { id: made.id, name: made.name, atlas: true, moderator: false, banned: false }
+  await expect(actions.merge(event(of('1'), '', '2'))).rejects.toMatchObject({ status: 303 })
+  expect(await removeEntry(db, 3, 1, { actor: who.id, ip: null }, 'none', null)).toBe('done')
+  const [before, evidence] = [state(), held()]
+  expect(before).toEqual([{ id: 1, merged_into: null, hidden: 0 }, { id: 2, merged_into: 1, hidden: 0 }, { id: 3, merged_into: null, hidden: 1 }])
+  for (const person of [newer, null]) {
+    // The record that stays goes back to its own old text and keeps the evidence and the merge.
+    await expect(restore(1, first(1), person)).rejects.toMatchObject({ status: 303 })
+    // A retired number restores nothing, nor does another record take its version.
+    for (const id of [2, 3]) await expect(restore(id, first(id), person)).rejects.toMatchObject({ status: 404 })
+    await expect(restore(1, first(2), person)).rejects.toMatchObject({ status: 404 })
+    expect(state()).toEqual(before)
+    expect(held()).toEqual(evidence)
+  }
 })
