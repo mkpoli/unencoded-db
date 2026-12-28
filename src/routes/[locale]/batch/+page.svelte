@@ -5,6 +5,7 @@
   import BatchSharedMark from '$lib/components/BatchSharedMark.svelte'
   import PicturePicker from '$lib/components/PicturePicker.svelte'
   import SightingFields from '$lib/components/SightingFields.svelte'
+  import WarningNotice from '$lib/components/WarningNotice.svelte'
   import SubmitBar from '$lib/components/SubmitBar.svelte'
   import TagFields from '$lib/components/TagFields.svelte'
   import { drawPdfPage, isPdf } from '$lib/pdf'
@@ -137,6 +138,7 @@
   }
 
   const partial = $derived(form && 'partial' in form ? form.partial : null)
+  const warning = $derived((form && 'warning' in form ? form.warning : null) ?? data.warning)
   const message = $derived(
     heavy
       ? t('error.tooLarge')
@@ -163,6 +165,7 @@
     </div>
   {/if}
   <form class="stack" method="POST" enctype="multipart/form-data" onsubmit={weigh}>
+    {#if warning}<WarningNotice {warning} />{/if}
     {#if seed}<input type="hidden" name="seed" value={seed.id} />{/if}
     <section class="panel stack">
       <div class="field">

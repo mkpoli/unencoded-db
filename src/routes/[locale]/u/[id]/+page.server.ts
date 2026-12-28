@@ -4,6 +4,9 @@ import { env, guardWrite } from '$lib/server/guard'
 import { agentsOf, cleanAgentName, joinPerson, PERSON_ID } from '$lib/server/people'
 import { tagList } from '$lib/server/tags'
 import { feedCursor, feedPage } from '$lib/server/revisions'
+import { warn, warningsPage } from '$lib/server/warning'
+import { WARNING_NOTE_MAX } from '$lib/warning'
+import { recordNamed } from '../../../_submission.server'
 import type { Actions, PageServerLoad } from './$types'
 
 export const load: PageServerLoad = async (event) => {
@@ -15,10 +18,12 @@ export const load: PageServerLoad = async (event) => {
   const person = await personRecord(db, id)
   if (!person) error(404)
   if (person.merged_into) redirect(302, `/${event.params.locale}/u/${person.merged_into}`)
-  const [page, tags, agents] = await Promise.all([feedPage(db, personScope(id), cursor), tagList(db), agentsOf(db, id)])
+  const [page, tags, agents, warned] = await Promise.all([feedPage(db, personScope(id), cursor), tagList(db), agentsOf(db, id), moderating(event) ? warningsPage(db, { person: id }) : null])
   return {
     person: { id: person.id, name: person.name, created_at: person.created_at },
     agents,
+    // For moderators: the warnings this person has had, and the form that sends one.
+    warnings: warned?.warnings ?? null,
     // Only a person who never signed in can join another.
     mergeable: moderating(event) && !person.atlas_sub && !person.banned_at,
     ...page,
@@ -39,6 +44,20 @@ function named(value: FormDataEntryValue | null) {
 }
 
 export const actions: Actions = {
+  // A moderator warns the person of this page, naming the records it is about.
+  warn: async event => {
+    await guardWrite(event, 'EDITS', true)
+    const form = await event.request.formData()
+    const typed = String(form.get('records') ?? ''), note = String(form.get('note') ?? '').trim().slice(0, WARNING_NOTE_MAX)
+    const names = typed.split(/[\s,，、]+/u).filter(Boolean), records = names.map(recordNamed)
+    const db = env(event).DB
+    const person = await personRecord(db, event.params.id)
+    if (!person || person.merged_into) error(404)
+    const known = new Set((await db.prepare('SELECT id FROM entries WHERE id IN (SELECT value FROM json_each(?))').bind(JSON.stringify(records.filter(id => id !== null))).all<{ id: number }>()).results.map(row => row.id))
+    if (!names.length || names.length > 100 || records.some(id => id === null || !known.has(id))) return fail(400, { warn: 'records' as const, records: typed, note })
+    await warn(db, person.id, event.locals.person!, note || null, [...new Set(records as number[])])
+    redirect(303, `/${event.params.locale}/u/${person.id}`)
+  },
   // A moderator names who this person is, and is shown that person before joining them.
   merge: async event => {
     await guardWrite(event, 'EDITS', true)

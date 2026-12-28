@@ -15,6 +15,8 @@ import { authorKeys, nameKey, nameLabel, sourceKeys, sourceNameKey } from '../na
 import { CITES_MAX, closenessOf, closenessRank, CONTEXTS, datesOriginal, datingOriginal, isCiteKind, NEEDS, publicationKind, sourceKind, parseContexts, parseSightingTypes, SELF_MADE_TAG, SIGHTING_TYPES, STATUSES, storeChosen, STYLES, VIAS_MAX, type CiteKind, type Context, type Need, type SightingType, type Status } from '$lib/scripts'
 import { cleanIds, codePoints, encodedCharacter, idsSpellingVariants } from '$lib/ids'
 import { idsAtLevel, isDescription } from 'ids-input'
+import { isSourceless } from '$lib/warning'
+import { gather } from './warning'
 import { referenceComplete } from '$lib/readiness'
 import { statusClaim, statusOf } from '$lib/status'
 import { isPlannedBlock, isUnicodeBlock, PLANNED, sortUnicodeBlockSlices, statusUnicodeBlocks, type UnicodeBlockId, type UnicodeBlockSlice } from '$lib/unicode-blocks'
@@ -2297,13 +2299,17 @@ export async function setHidden(db: D1Database, target: { entry: number; sightin
 
 // Retires a record's number: the record leaves the catalogue and keeps its permanent code, pictures (out of
 // public reach) and history. Its reason stands on the page of the number, and `other` needs words. Callers ask `retiring` first.
-export const removeEntry = (db: D1Database, id: number, baseRev: number, who: Who, reason: RetireReason, note: string | null, expectedMark?: number): Promise<RetireResult> =>
-  setVisible(db, { entry: id }, { hidden: true, removed: true, reason }, who, note, (entry, _sighting, _sightings, mark) => {
+export async function removeEntry(db: D1Database, id: number, baseRev: number, who: Who, reason: RetireReason, note: string | null, expectedMark?: number): Promise<RetireResult> {
+  const result = await setVisible(db, { entry: id }, { hidden: true, removed: true, reason }, who, note, (entry, _sighting, _sightings, mark) => {
     if (reason === 'other' && !note?.trim()) return 'reason' as const
     if (!entry || entry.hidden_at) return 'missing' as const
     if (entry.merged_into) return 'merged' as const
     return entry.rev === baseRev && (expectedMark === undefined || mark === expectedMark) ? null : 'conflict' as const
   })
+  const creator = result === 'done' && isSourceless(reason) ? (await getEntryRow(db, id))?.created_by : null
+  if (creator) await gather(db, creator)
+  return result
+}
 
 /** Puts a contributor-removed record back into the catalogue. One a moderator hid stays hidden. `expected` is
  * the removal whoever allowed the change read, from `retiredAt`: one made since is another. */

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import WarningList from '$lib/components/WarningList.svelte'
   import Seo from '$lib/components/Seo.svelte'
   import { href, t, when } from '$lib/t'
   import { recordCode } from '$lib/code'
@@ -35,6 +36,11 @@
     {/each}
   </ol>
   {#if data.nextReports}<a class="text-link" href={more('reportsAfter', data.nextReports)}>{t('browse.more')}</a>{/if}
+  <section>
+    <h2>{t('warning.list')}</h2>
+    <WarningList warnings={data.warnings} named />
+    {#if data.nextWarnings}<a class="text-link" href={more('warningsBefore', data.nextWarnings)}>{t('browse.more')}</a>{/if}
+  </section>
   <section>
     <h2>{t('moderate.hiddenEntries')}</h2>
     <ol class="reports">

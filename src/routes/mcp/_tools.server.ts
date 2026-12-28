@@ -7,7 +7,7 @@ import { readDates, sightingDates } from '$lib/server/date-readings'
 import { Buffer } from 'node:buffer'
 import { isHttpError, type RequestEvent } from '@sveltejs/kit'
 import { idsLevels, isDescription } from 'ids-input'
-import { creatorKey, newClaimKey, primaryIdsOf, type Claim, type ClaimKind } from '$lib/claims'
+import { creatorKey, newClaimKey, primaryIdsOf, type Claim, type ClaimKind, valuesOf } from '$lib/claims'
 import { composeValue, FORMATIONS, FORMATION_MAX, FUNCTION_MAX, HYBRID_TAG, PART_MAX, PARTS_MAX, ROLES, ROLE_MAX, SCRIPT_MAX } from '$lib/composition'
 import { parseRecordCode, recordCode } from '$lib/code'
 import { DOCULECTS } from '$lib/doculects'
@@ -23,6 +23,8 @@ import { candidates } from '$lib/server/candidates'
 import { addComment, cleanComment, commentsOf, setCommentHidden } from '$lib/server/comments'
 import { createTag, implyTag, moveTag, noteTag, renameTag, tagList, taxonomy, unimplyTag } from '$lib/server/tags'
 import { exactTagMatches, extractHashTags } from '$lib/tag-search'
+import { forgetRefusals, heed, openWarning, recordRefusal } from '$lib/server/warning'
+import { isUnsourced, type Warning } from '$lib/warning'
 import { addSighting, CITATION_FIELDS, citesEvidence, citesThisSite, CiteValidationError, createEntry, describedBy, editEntry, editSighting, editSource, ENTRY_HISTORY_PAGE, getEntry, getEntryRow, getSighting, sightingError, tagsUnproven, getVisibleSource, heldPictures, history, linkedSightings, linkSightings, list, mediaVisible, mergeEntry, mergedInto, moveSighting, namedVias, openReports, preserveHiddenCites, putBackEntry, putBackSighting, rawCitesOfSighting, readBoxes, readCitationFields, readEntryFields, readSightingFields, redactRevision, removeEntry, removeSighting, resolveReport, restoreSighting, sameIds, SEARCH_LENGTH_MAX, SEARCH_TEXT_TERMS_MAX, setHidden, SHARED_SYNC_MAX, SIGHTING_FIELDS, SightingLimitError, SIGHTINGS_MAX, splitSighting, standsAlone, syncLinkedSightings, unmergeEntry, validateBatchCites, validateCiteTargets, viaKey, viaRows, type Cite, type SightingFields, type StoredImage, type ViaPicture, retiredAt, evidenceError } from '$lib/server/entries'
 import { chargeWrites, env, guardWrite, ipHash } from '$lib/server/guard'
 import { archiveCited } from '$lib/server/archive'
@@ -700,6 +702,12 @@ async function resolveFromSighting(db: D1Database, input: Json): Promise<{ merge
   return { merged, seedMedia, seedViaPictures }
 }
 
+/** The warning that keeps an agent from adding, in words: what it is about, what is missing and how to go on. */
+function warningText(event: RequestEvent, warning: Warning) {
+  const named = warning.records.map(item => item.id ? recordCode(item.id) : item.ids || 'a character without a description').join(', ')
+  return `Before the next record: these lack a source that shows the character in use: ${named}.${warning.note ? ` A moderator writes: ${warning.note}` : ''} The rules: ${event.url.origin}/rules. Tell the person you work for. Add a refused character again with its source, or, once they have read the rules, send confirm_warning: ${warning.id}.`
+}
+
 async function addRecord(event: RequestEvent, input: Json) {
   await guard(event, 'ADDS')
   const inputs = items(input.sightings).map(record)
@@ -709,6 +717,12 @@ async function addRecord(event: RequestEvent, input: Json) {
   const { fields: entry, error } = readEntryFields(entryForm(withScript(input, tags), tags.map(tag => tag.name), value => places(value, inputs.length, 'evidence')), tags)
   if (error) throw new Refusal(said(error))
   const { DB, MEDIA } = env(event)
+  const ids = valuesOf(entry.claims, 'ids')[0]
+  const unsourcedAt = async (message: string, counts = true) => {
+    if (counts) await recordRefusal(DB, event.locals.person ?? await agentWriter(event, DB, agentSaid(input)), ids)
+    const open = await openWarning(DB, event.locals.person)
+    throw new Refusal(open ? `${message} ${warningText(event, open)}` : message)
+  }
   const stated = []
   for (const [index, sighting] of inputs.entries()) {
     const { merged, seedMedia, seedViaPictures } = await resolveFromSighting(DB, sighting)
@@ -719,12 +733,14 @@ async function addRecord(event: RequestEvent, input: Json) {
     const shown = Boolean(seedMedia?.length || items(merged.pictures).length)
     const pictured = shown || vias.some(row => row?.length) || Boolean(keepSeedVias)
     if (!pictured && !citesEvidence(preview)) {
-      throw new Refusal(`Sighting ${index + 1}: ${said('evidence')}`)
+      return unsourcedAt(`Sighting ${index + 1}: ${said('evidence')}`)
     }
     stated.push({ form, vias, pictures: merged.pictures, cites: preview.cites, preview, pictured, shown, seedMedia, seedViaPictures, keepSeedVias, seedVias: merged.vias })
   }
   const unsourced = evidenceError(stated.map(item => item.preview), stated.map(item => item.pictured), entry.claims, stated.map(item => item.shown))
-  if (unsourced) throw new Refusal(said(unsourced.error))
+  if (unsourced) return unsourcedAt(said(unsourced.error), isUnsourced(unsourced.error))
+  const warning = await heed(DB, event.locals.person, input.confirm_warning, [ids])
+  if (warning) throw new Refusal(warningText(event, warning))
   const badBatchCite = validateBatchCites(stated.map(item => ({ cites: item.cites })))
   if (badBatchCite) throw new Refusal(`Sighting ${badBatchCite.sighting}: ${said(badBatchCite.error)}`)
   for (const [index, item] of stated.entries()) {
@@ -749,6 +765,7 @@ async function addRecord(event: RequestEvent, input: Json) {
   }
   const person = await agentWriter(event, DB, agentSaid(input))
   const id = await createEntry(DB, entry, drafts[0].fields, drafts[0].media, { actor: person.id, ip: await ipHash(event) }, drafts.slice(1))
+  await forgetRefusals(DB, person, [ids])
   notifyIndexNow(event, { entries: [id] })
   archiveCited(event, person.id, drafts.map(draft => draft.fields))
   const warnings = [
@@ -1871,6 +1888,7 @@ const TOOLS: Tool[] = [
     description: `Add a record for a form no record shows yet, with the sightings it starts from. A form that cannot be described is added without ids and with a picture. ${SIGHTING_RULE} A link to the start or composition page of an IDS site (zi.tools, ids.mkpo.li) counts only beside the quoted words of a named author; a page of this site never counts. Answers the new record's id, code and page.`,
     inputSchema: { type: 'object', required: ['sightings', 'agent'], properties: {
       agent: AGENT,
+      confirm_warning: { type: 'integer', minimum: 1, description: 'The number of the warning a refusal names, once the person you work for has read the rules.' },
       ...recordFields({ type: 'array', items: { type: 'integer', minimum: 1 }, description: 'The sightings that support this, by their place in `sightings`, from 1.' }),
       sightings: { type: 'array', minItems: 1, maxItems: ADD_SIGHTINGS_MAX, items: { type: 'object', properties: { ...SIGHTING, from_sighting: { type: 'integer', minimum: 1, description: 'Copy citation, document fields, vias and stored pictures from an existing visible sighting id. Any explicitly given fields override the seed.' }, marks: { type: 'array', maxItems: BOXES_MAX, items: { type: 'array', minItems: 4, maxItems: 4, items: { type: 'integer', minimum: 0 } }, description: 'Boxes [x, y, width, height] on the first picture inherited from from_sighting, in pixels.' } } } },
     } },

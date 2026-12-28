@@ -1,4 +1,5 @@
 <script lang="ts">
+  import WarningNotice from '$lib/components/WarningNotice.svelte'
   import Seo from '$lib/components/Seo.svelte'
   import EvidenceRule from '$lib/components/EvidenceRule.svelte'
   import PictureList from '$lib/components/PictureList.svelte'
@@ -119,6 +120,8 @@
     await tick()
     notice?.scrollIntoView({ block: 'center' })
   }
+  // The warning to confirm: the one that came back with the form, or the one open when the page was read.
+  const warning = $derived(form?.warning ?? data.warning)
   const message = $derived(heavy ? t('error.tooLarge') : form?.error ? `${form.sighting ? `${t('add.sighting', { n: form.sighting })} · ` : ''}${t(`error.${form.error}`, { max: ADD_SIGHTINGS_MAX, most: MEDIA_MAX })}` : null)
 
   // A field the browser rejects, or one the server names, is marked and brought into view. The server
@@ -266,6 +269,7 @@
   {/if}
   {#if message}<p class="notice bad" role="alert" tabindex="-1" bind:this={notice}>{message}</p>{/if}
   <form class="form" method="POST" enctype="multipart/form-data" bind:this={formEl} onsubmit={weigh} oninvalidcapture={invalid} oninput={clearInvalid} onchange={clearInvalid}>
+    {#if warning}<WarningNotice {warning} />{/if}
     {#if data.seed}<input type="hidden" name="seed" value={data.seed.id} />{/if}
     <section class="panel character">
       <CharacterFields values={descriptions} {layout} glyph={values?.glyph ?? null} bind:primary seed={data.seed ? { id: data.seed.id, entry: data.seed.entry } : null} onfill={facts => filled = facts}>

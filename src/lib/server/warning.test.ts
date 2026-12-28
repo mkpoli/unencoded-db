@@ -1,0 +1,83 @@
+import { expect, test } from 'bun:test'
+import { createEntry, putBackEntry, removeEntry } from './entries'
+import { createPerson, joinPerson } from './people'
+import { openTestDb } from './testdb'
+import { forgetRefusals, heed, openWarning, recordRefusal, warn, warningsPage } from './warning'
+
+async function world() {
+  const { db, raw } = openTestDb()
+  const maker = await createPerson(db), moderator = await createPerson(db)
+  const entry = (ids: string) => createEntry(db, { description: null, radical: null, strokes: null, glyph: null, claims: [{ key: ids, kind: 'ids', value: ids, data: null, sightings: [], under: [] }] } as never,
+    { place: 'A book', url: 'https://example.test/book', vias: [] } as never, [], { actor: maker.id, ip: null })
+  const retire = async (id: number, reason: 'none' | 'meaningless' = 'none', by = moderator.id) => {
+    const { rev } = (await db.prepare('SELECT rev FROM entries WHERE id = ?').bind(id).first<{ rev: number }>())!
+    expect(await removeEntry(db, id, rev, { actor: by, ip: null }, reason, null)).toBe('done')
+  }
+  return { db, raw, maker, moderator, entry, retire }
+}
+
+test('three characters refused for want of a source bring one warning; the same one again counts once', async () => {
+  const { db, maker } = await world()
+  for (const ids of ['⿰一一', '⿰一一', '⿰一二']) await recordRefusal(db, maker, ids)
+  expect(await openWarning(db, maker)).toBeNull()
+  await recordRefusal(db, maker, '⿰一三')
+  const open = (await openWarning(db, maker))!
+  expect(open.records.map(record => record.ids).sort()).toEqual(['⿰一一', '⿰一二', '⿰一三'].sort())
+  await recordRefusal(db, maker, '⿰一人')
+  expect((await warningsPage(db)).warnings).toHaveLength(1)
+})
+
+test('a named character saved with its source passes and clears the warning', async () => {
+  const { db, maker } = await world()
+  for (const ids of ['⿰一一', '⿰一二', '⿰一三']) await recordRefusal(db, maker, ids)
+  expect(await heed(db, maker, null, ['⿰人人'])).not.toBeNull()
+  expect(await heed(db, maker, null, ['⿰一二'])).toBeNull()
+  await forgetRefusals(db, maker, ['⿰一二'])
+  expect(await openWarning(db, maker)).toBeNull()
+  expect((await warningsPage(db)).warnings[0].cleared_at).toBeTruthy()
+  await recordRefusal(db, maker, '⿰人人')
+  expect((await openWarning(db, maker))!.records).toHaveLength(3)
+})
+
+test('a warning is confirmed once, by its own number, and what it named does not count again', async () => {
+  const { db, maker } = await world()
+  for (const ids of ['⿰一一', '⿰一二', '⿰一三']) await recordRefusal(db, maker, ids)
+  const open = (await openWarning(db, maker))!
+  expect(await heed(db, maker, '999')).toMatchObject({ id: open.id })
+  expect(await heed(db, maker, String(open.id))).toBeNull()
+  expect(await openWarning(db, maker)).toBeNull()
+  await new Promise(done => setTimeout(done, 5))
+  await recordRefusal(db, maker, '⿰人一')
+  expect(await openWarning(db, maker)).toBeNull()
+})
+
+test('records others retired for want of a source count while they stay retired', async () => {
+  const { db, maker, entry, retire, moderator } = await world()
+  const ids = [await entry('⿰一一'), await entry('⿰一二'), await entry('⿰一三'), await entry('⿰一人'), await entry('⿰一大')]
+  await retire(ids[0]); await retire(ids[1])
+  await retire(ids[2], 'meaningless')
+  await retire(ids[3], 'none', maker.id)
+  expect(await openWarning(db, maker)).toBeNull()
+  await retire(ids[4])
+  expect((await openWarning(db, maker))!.records.map(record => record.id!).sort((a, b) => a - b)).toEqual([ids[0], ids[1], ids[4]])
+  expect(await putBackEntry(db, ids[1], { actor: moderator.id, ip: null })).toBe('done')
+  expect(await openWarning(db, maker)).toBeNull()
+})
+
+test('what is older than the days that count brings no warning', async () => {
+  const { db, raw, maker } = await world()
+  await recordRefusal(db, maker, '⿰一一'); await recordRefusal(db, maker, '⿰一二')
+  raw.run("UPDATE refusals SET at = '2020-01-01T00:00:00.000Z'")
+  await recordRefusal(db, maker, '⿰一三')
+  expect(await openWarning(db, maker)).toBeNull()
+})
+
+test('a warning by hand stands until confirmed and follows the person who joins another', async () => {
+  const { db, maker, moderator, entry } = await world()
+  const id = await entry('⿰一一'), other = await createPerson(db)
+  await warn(db, maker.id, moderator, 'Please name the book.', [id])
+  expect(await openWarning(db, maker)).toMatchObject({ note: 'Please name the book.', records: [{ id }] })
+  expect(await joinPerson(db, maker.id, other.id, {} as never)).toBeFalsy()
+  expect(await openWarning(db, other)).toMatchObject({ records: [{ id }] })
+  expect((await warningsPage(db, { person: other.id })).warnings[0]).toMatchObject({ by_name: moderator.name, confirmed_at: null })
+})

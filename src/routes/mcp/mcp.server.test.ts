@@ -1579,6 +1579,17 @@ test('add_record refuses a record whose only source is a composition page', asyn
   expect(count('entries')).toBe(3)
 })
 
+test('an agent hears of the warning of the account it acts for, and may confirm it', async () => {
+  const { call, count } = fixture()
+  const agent = { harness: 'Test' }, tool = { place: 'zi.tools', url: 'https://zi.tools/?secondary=ids' }
+  for (const ids of ['⿰死扁', '⿰虎扁']) expect((await call('add_record', { ids: [ids], sightings: [tool], agent })).value).not.toContain('confirm_warning')
+  expect(await call('add_record', { ids: ['⿰山東'], sightings: [tool], agent })).toMatchObject({ failed: true, value: expect.stringContaining('confirm_warning: 1') })
+  expect(await call('add_record', { ids: ['⿰人人'], sightings: [sighting], agent })).toMatchObject({ failed: true, value: expect.stringContaining('⿰虎扁') })
+  expect(count('entries')).toBe(0)
+  expect((await call('add_record', { ids: ['⿰人人'], sightings: [sighting], agent, confirm_warning: 1 })).failed).toBe(false)
+  expect((await call('add_record', { ids: ['⿰一人'], sightings: [sighting], agent })).failed).toBe(false)
+})
+
 test('a merged number says nothing once a moderator has hidden the record at the end of its way', async () => {
   const { call, raw } = fixture()
   const agent = { harness: 'Test' }
