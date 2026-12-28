@@ -422,6 +422,12 @@
       <a class="text-link" href={href('/retired')}>{t('retired.title')}</a>
     </div>
     {#if data.proposedBack}<p class="muted">{t('retired.proposed')}</p>{/if}
+    {#each data.added as sighting (sighting.id)}
+      <div class="added">
+        {#each sighting.pictures as picture (picture.image)}<a href="/api/proposed-picture/{picture.image}" target="_blank" rel="noopener"><img src="/api/proposed-picture/{picture.thumb}" alt={sighting.cited[0].text || t('entry.sightings')} /></a>{/each}
+        {#each sighting.cited as cited, index (index)}<p>{cited.text}{#if cited.url}{' '}<a class="text-link" href={cited.url} target="_blank" rel="noopener nofollow">{cited.url}</a>{/if}</p>{/each}
+      </div>
+    {/each}
   </section>
 </div>
 {:else}
@@ -681,6 +687,8 @@
 {/if}
 <style>
   .removed-notice p { margin: 0 }
+  .added { display: flex; flex-direction: column; gap: 8px; align-self: stretch; padding-block-start: 12px; border-block-start: 1px solid var(--line); overflow-wrap: anywhere }
+  .added img { max-inline-size: 100%; max-block-size: 320px; border: 1px solid var(--line); border-radius: 6px }
   .removed-notice .facts { align-self: stretch }
   .removed-notice .into { grid-column: 1 / -1; font-size: 1.25em }
   .removed-notice .into dt { font-size: 13px }

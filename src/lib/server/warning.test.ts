@@ -180,3 +180,14 @@ test('every description of a record counts as the one character', async () => {
   await entry('⿱一一')
   expect(await openWarning(db, maker)).toBeNull()
 })
+
+test('whoever retired a number does not undo a later retirement by somebody else', async () => {
+  const { db, maker, moderator, entry, retire } = await world()
+  const id = await entry('⿰一一')
+  await retire(id, 'none', maker.id)
+  const seen = (await getEntryRow(db, id))!
+  await putBackEntry(db, id, { actor: moderator.id, ip: null })
+  await retire(id, 'none', moderator.id)
+  expect(await restore(db, seen, maker, { actor: maker.id, ip: null })).toBe('proposed')
+  expect((await getEntryRow(db, id))!.hidden_at).toBeTruthy()
+})
