@@ -431,6 +431,7 @@
   "retired.kind": "Loại",
   "retired.kind.removed": "Đã gỡ",
   "retired.kind.merged": "Đã gộp",
+  "retired.needs": "Cần hơn {n} lần chỉnh sửa (hiện có {changes})",
   "entry.otherEvidence": "Bằng chứng khác",
   "entry.expandAll": "Mở rộng tất cả",
   "entry.collapseAll": "Thu gọn tất cả",

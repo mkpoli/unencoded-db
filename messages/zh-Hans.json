@@ -431,6 +431,7 @@
   "retired.kind": "类别",
   "retired.kind.removed": "移除",
   "retired.kind.merged": "合并",
+  "retired.needs": "需编辑超过{n}次（目前{changes}次）",
   "entry.otherEvidence": "其他证据",
   "entry.expandAll": "全部展开",
   "entry.collapseAll": "全部折叠",

@@ -431,6 +431,7 @@
   "retired.kind": "구분",
   "retired.kind.removed": "제외",
   "retired.kind.merged": "병합",
+  "retired.needs": "편집이 {n}회를 넘어야 합니다(현재 {changes}회)",
   "entry.otherEvidence": "기타 증거",
   "entry.expandAll": "모두 펼치기",
   "entry.collapseAll": "모두 접기",

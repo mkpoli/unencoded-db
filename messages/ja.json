@@ -431,6 +431,7 @@
   "retired.kind": "種別",
   "retired.kind.removed": "除外",
   "retired.kind.merged": "統合",
+  "retired.needs": "{n}回を超える編集が必要です（現在{changes}回）",
   "entry.otherEvidence": "その他の証拠",
   "entry.expandAll": "すべて展開",
   "entry.collapseAll": "すべて折りたたむ",
