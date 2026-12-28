@@ -41,7 +41,14 @@
     let wait: ReturnType<typeof setTimeout> | undefined
     // A page brought back by the browser's back button is a form to fill in again, and so is one that was
     // changed, or whose sending the reader stopped: the page stays, and nothing else says it never arrived.
-    const again = () => { clearTimeout(wait); sent = false }
+    // The browser can report a change while the page is still being updated, when a field in use is replaced;
+    // state cannot be set there, so nothing is done unless the form was sent, and then only after the update.
+    const again = () => {
+      if (wait === undefined) return
+      clearTimeout(wait)
+      wait = undefined
+      queueMicrotask(() => { sent = false })
+    }
     const once = (event: SubmitEvent) => {
       if (event.defaultPrevented) return
       if (disabled || busy || sent) return event.preventDefault()
