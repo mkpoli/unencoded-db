@@ -9,6 +9,7 @@ export function isCompositionLink(value: string): boolean {
     return false
   }
   const host = url.hostname.toLowerCase().replace(/^www\./, '').replace(/\.$/, '')
-  if (host === 'ids.mkpo.li') return true
+  // ids.mkpo.li answers a typed description at its root; its reference pages, such as /ucv, have plain names.
+  if (host === 'ids.mkpo.li') return /^\/*(?:%[0-9a-f]{2}.*)?$/i.test(url.pathname)
   return host === 'zi.tools' && /^\/*(?:secondary=.*)?$/.test(url.pathname)
 }
