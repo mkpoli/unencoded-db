@@ -1560,3 +1560,17 @@ test('a merged number says nothing once a moderator has hidden the record at the
     expect(await call('add_comment', { record, body: 'x', agent })).toMatchObject(missing)
   }
 })
+
+test('add_record takes a self-made character with its publication and a response, and no page of this site', async () => {
+  const { call, count, raw } = fixture()
+  const agent = { harness: 'Test' }, post = { place: 'A post', url: 'https://example.test/post' }
+  const made = { ids: ['⿰死扁'], tags: ['自造字'], agent }
+  expect(await call('add_record', { ids: ['⿰死扁'], sightings: [{ place: 'R', url: 'https://rare.glyphatlas.org/en/R+0001' }], agent })).toMatchObject({ failed: true })
+  expect(await call('add_record', { ...made, sightings: [post] })).toMatchObject({ failed: true })
+  expect(count('entries')).toBe(0)
+  expect((await call('add_record', { ...made, sightings: [{ ...post, reaction_by: '某讀者', reaction_where: 'a letter in 某刊 3' }] })).failed).toBe(false)
+  const { value } = await call('get_record', { record: '1' }) as any
+  expect(value.sightings[0]).toMatchObject({ reaction_by: '某讀者', reaction_where: 'a letter in 某刊 3' })
+  expect((await call('edit_sighting', { record: 1, sighting: 1, rev: value.sightings[0].rev, page: '2', agent })).failed).toBe(false)
+  expect(raw.query('SELECT page, reaction_by, reaction_where FROM sightings').all()).toEqual([{ page: '2', reaction_by: '某讀者', reaction_where: 'a letter in 某刊 3' }])
+})

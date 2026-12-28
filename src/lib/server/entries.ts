@@ -1,6 +1,6 @@
 import { error } from '@sveltejs/kit'
 import { parseSightingRef } from '$lib/cites'
-import { isCompositionLink } from '$lib/composition-link'
+import { isCompositionLink, isOwnLink } from '$lib/composition-link'
 import { detectBatchCycles } from '$lib/entry-links'
 import type { RetireReason } from '$lib/retire'
 import { quotations, QUOTATIONS_MAX } from '../quotations'
@@ -12,7 +12,7 @@ import { authorKeys, nameKey, nameLabel, sourceKeys, sourceNameKey } from '../na
 // sighting is one place it was seen, and every state of a record or a sighting is a row in `revisions`.
 // Each list reads one range of `entry_tags`, so its cost does not grow with the table, and a record is
 // in a list only while it holds that list's tag.
-import { CITES_MAX, closenessOf, closenessRank, CONTEXTS, datesOriginal, datingOriginal, isCiteKind, NEEDS, publicationKind, sourceKind, parseContexts, parseSightingTypes, SIGHTING_TYPES, STATUSES, storeChosen, STYLES, VIAS_MAX, type CiteKind, type Context, type Need, type SightingType, type Status } from '$lib/scripts'
+import { CITES_MAX, closenessOf, closenessRank, CONTEXTS, datesOriginal, datingOriginal, isCiteKind, NEEDS, publicationKind, sourceKind, parseContexts, parseSightingTypes, SELF_MADE_TAG, SIGHTING_TYPES, STATUSES, storeChosen, STYLES, VIAS_MAX, type CiteKind, type Context, type Need, type SightingType, type Status } from '$lib/scripts'
 import { cleanIds, codePoints, encodedCharacter } from '$lib/ids'
 import { idsAtLevel, isDescription } from 'ids-input'
 import { referenceComplete } from '$lib/readiness'
@@ -63,7 +63,7 @@ export type CiteTarget = { id: number; entry_id: number; title: string | null; p
 export type ResolvedCite = Cite & { source_id: number | null; target: CiteTarget | null; status: 'witness' | 'unseen' | 'removed' }
 export type InboundCite = { position: number; kind: CiteKind; sighting_id: number; entry_id: number; title: string | null; place: string; author: string | null; report_date: string | null; original_date: string | null; thumb_key: string | null; quote: string | null; note: string | null }
 export type CiteError = 'citeNote' | 'citeSelf' | 'citeMissing' | 'citeCycle'
-export type SightingFields = { place: string; url: string | null; title: string | null; author: string | null; publisher: string | null; report_date: string | null; container: string | null; source_kind: string | null; publication_kind: string | null; volume: string | null; number: string | null; vias: Via[]; cites?: Cite[]; original_date: string | null; page: string | null; contexts: string | null; style: string | null; types: string | null; note: string | null; quotes: string | null; closeness: string | null; location?: string | null; lat?: number | null; lng?: number | null }
+export type SightingFields = { place: string; url: string | null; title: string | null; author: string | null; publisher: string | null; report_date: string | null; container: string | null; source_kind: string | null; publication_kind: string | null; volume: string | null; number: string | null; vias: Via[]; cites?: Cite[]; original_date: string | null; page: string | null; contexts: string | null; style: string | null; types: string | null; note: string | null; quotes: string | null; closeness: string | null; location?: string | null; lat?: number | null; lng?: number | null; reaction_by?: string | null; reaction_where?: string | null }
 export type StoredImage = { image_key: string; image_type: string; image_w: number; image_h: number; thumb_key: string; box: string | null }  // `box` is a JSON array of [x, y, width, height], or null
 export type ViaPicture = Omit<StoredImage, 'box'>
 export type YearKind = 'report' | 'original'
@@ -87,8 +87,8 @@ const blankCitation = (citation: Citation) => CITATION_FIELDS.every(field => (CI
 export const VIA_INPUTS = ['via_url', 'via_title', 'via_author', 'via_publisher', 'via_report_date', 'via_container', 'via_source_kind', 'via_quote', 'via_publication_kind', 'via_volume', 'via_number'] as const
 // The form sends each cited older work as one value of each of these, aligned by position.
 export const CITE_INPUTS = ['cite_kind', 'cite_sighting', 'cite_url', 'cite_title', 'cite_author', 'cite_publisher', 'cite_report_date', 'cite_container', 'cite_source_kind', 'cite_quote', 'cite_note', 'cite_publication_kind', 'cite_volume', 'cite_number'] as const
-export const OCCURRENCE_FIELDS = ['place', 'original_date', 'page', 'contexts', 'style', 'types', 'note', 'quotes', 'closeness', 'location', 'lat', 'lng'] as const
-export const SIGHTING_FIELDS = ['place', 'url', 'title', 'author', 'publisher', 'report_date', 'container', 'source_kind', 'publication_kind', 'volume', 'number', 'original_date', 'page', 'contexts', 'style', 'types', 'note', 'quotes', 'closeness', 'location', 'lat', 'lng'] as const
+export const OCCURRENCE_FIELDS = ['place', 'original_date', 'page', 'contexts', 'style', 'types', 'note', 'quotes', 'closeness', 'location', 'lat', 'lng', 'reaction_by', 'reaction_where'] as const
+export const SIGHTING_FIELDS = ['place', 'url', 'title', 'author', 'publisher', 'report_date', 'container', 'source_kind', 'publication_kind', 'volume', 'number', 'original_date', 'page', 'contexts', 'style', 'types', 'note', 'quotes', 'closeness', 'location', 'lat', 'lng', 'reaction_by', 'reaction_where'] as const
 export const IMAGE_FIELDS = ['image_key', 'image_type', 'image_w', 'image_h', 'thumb_key', 'box'] as const
 
 export const VIA_IMAGE_FIELDS = ['image_key', 'image_type', 'image_w', 'image_h', 'thumb_key'] as const
@@ -157,12 +157,57 @@ export function heldPictures(vias: readonly Via[], current: readonly Via[], stat
 }
 // Whether a sighting names a web address, as its source or in its chain, or pictures a source it was found in.
 export const citesEvidence = (fields: Pick<SightingFields, 'url' | 'vias'>) => Boolean(fields.url) || fields.vias.some(via => via.url || via.pictures?.length)
+/** Whether a sighting cites a page of this site, which is no evidence, that `held`, the one it replaces, did not. */
+export const citesThisSite = (fields: Pick<SightingFields, 'url' | 'vias'>, held?: Pick<SightingFields, 'url' | 'vias'>) => {
+  const known = held ? [held, ...held.vias].map(({ url }) => url) : []
+  return [fields, ...fields.vias].some(({ url }) => url && isOwnLink(url) && !known.includes(url))
+}
 // Whether a sighting of a new record says where the character is used: a link other than the composition page of
 // an IDS site, a picture of a source it was found in, or the quoted words of a named person.
-export const namesSource = (fields: Pick<SightingFields, 'url' | 'author' | 'quotes' | 'vias'>) =>
+const namesSource = (fields: Pick<SightingFields, 'url' | 'author' | 'quotes' | 'vias'>) =>
   [fields, ...fields.vias].some(({ url }) => url && !isCompositionLink(url))
   || Boolean(fields.author && fields.quotes)
   || fields.vias.some(via => via.pictures?.length || (via.author && via.quote))
+
+// A public place someone else can find: a link, a titled or named publication, or a photographed place on the map.
+const isPlaceLink = (url: string | null) => Boolean(url && !isCompositionLink(url) && !isOwnLink(url))
+const isPublic = (cited: Pick<SightingFields, 'url' | 'title' | 'author' | 'publisher' | 'container' | 'source_kind'>) =>
+  cited.source_kind !== 'personal' && (isPlaceLink(cited.url) || Boolean((cited.title || cited.container) && (cited.author || cited.publisher || (cited.title && cited.container))))
+
+/** Whether a sighting shows a self-made character published in a public place and taken up by somebody else. */
+export function provesSelfMade(fields: SightingFields, pictured = false) {
+  const where = fields.reaction_where?.trim()
+  if (!fields.reaction_by || !where || (/^https?:\/\//i.test(where) && !isPlaceLink(where))) return false
+  return [fields, ...fields.vias].some(isPublic) || (pictured && fields.source_kind !== 'personal' && Boolean(fields.location || fields.lat != null))
+}
+export const isSelfMade = (claims: readonly Claim[]) => claims.some(claim => claim.kind === 'tag' && claim.value === SELF_MADE_TAG)
+
+type EvidenceError = 'compositionLink' | 'ownLink' | 'selfMade'
+/** Why the evidence of a new record does not carry it, or null. `pictured` says whether each sighting has a picture.
+ * A record tagged as self-made says of one sighting where the character was published and who took it up. */
+export function evidenceError(sightings: readonly SightingFields[], pictured: readonly boolean[], claims: readonly Claim[]): { error: EvidenceError; sighting: number } | null {
+  const own = sightings.findIndex(fields => citesThisSite(fields))
+  if (own >= 0) return { error: 'ownLink', sighting: own + 1 }
+  if (!sightings.some((fields, index) => pictured[index] || namesSource(fields))) return { error: 'compositionLink', sighting: 1 }
+  if (!isSelfMade(claims) || sightings.some((fields, index) => provesSelfMade(fields, pictured[index]))) return null
+  const begun = sightings.findIndex(fields => fields.reaction_by || fields.reaction_where)
+  return { error: 'selfMade', sighting: Math.max(begun, 0) + 1 }
+}
+
+type Shown = SightingFields & { id: number; hidden_at: string | null; media: readonly unknown[] }
+/** Why one sighting of a record in use may not be saved as given, or null. `replaces` is the one being edited, and
+ * `made` whether the form says the character is self-made. A self-made record keeps the evidence that shows it. */
+export function sightingError(fields: SightingFields, pictured: boolean, record: { claims: readonly Claim[]; sightings: readonly Shown[] }, replaces?: Shown, made = false): 'ownLink' | 'selfMade' | null {
+  if (citesThisSite(fields, replaces)) return 'ownLink'
+  if (provesSelfMade(fields, pictured)) return null
+  if (made && !record.sightings.some(other => other.id !== replaces?.id && !other.hidden_at && provesSelfMade(other, other.media.length > 0))) return 'selfMade'
+  if (!replaces || !isSelfMade(record.claims) || !provesSelfMade(replaces, replaces.media.length > 0)) return null
+  return record.sightings.some(other => other.id !== replaces.id && !other.hidden_at && provesSelfMade(other, other.media.length > 0)) ? null : 'selfMade'
+}
+/** Whether an edit tags a record as self-made without evidence that shows it. */
+export const tagsUnproven = (before: readonly Claim[], after: readonly Claim[], sightings: readonly Shown[]) =>
+  isSelfMade(after) && !isSelfMade(before) && !sightings.some(sighting => !sighting.hidden_at && provesSelfMade(sighting, sighting.media.length > 0))
+
 // The rows of vias a form sends, in the order of the page.
 export function viaRows(form: FormData): Via[] {
   const columns = VIA_INPUTS.map(name => form.getAll(name))
@@ -421,6 +466,8 @@ export function readSightingFields(form: FormData, viaPictures: readonly ViaPict
     closeness: closenessOf(text(form, 'closeness', 20)),
     location: cleanLocation(form.get('location')),
     ...cleanCoordinates(form.get('lat'), form.get('lng')),
+    reaction_by: text(form, 'reaction_by', 300),
+    reaction_where: text(form, 'reaction_where', 500),
   }
   if (blankCitation(fields)) {
     fields.source_kind = null
@@ -1872,6 +1919,16 @@ export async function revertEntry(db: D1Database, id: number, revisionId: number
   const fields = old ? entryFieldsOf(old.snapshot) : null
   if (!old || !entry || !fields) return { ok: false as const, code: 'missing' as const }
   return editEntry(db, id, entry.rev, fields, who, `r${old.rev}`, 'revert', revisionId)
+}
+
+/** Tags a record as self-made, once its evidence shows it. */
+export async function tagSelfMade(db: D1Database, id: number, who: Who) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const found = await getEntry(db, id)
+    if (!found || found.entry.hidden_at || found.entry.merged_into || isSelfMade(found.claims)) return
+    const fields = { ...snapshotOf(found.entry, ENTRY_FIELDS), claims: [...found.claims, newClaim('tag', SELF_MADE_TAG)] } as EntryFields
+    if ((await editEntry(db, id, found.entry.rev, fields, who, null)).ok) return
+  }
 }
 
 // A redacted revision keeps its row, author and time, and no longer says what the record held. The

@@ -2,7 +2,8 @@ import { fail, redirect } from '@sveltejs/kit'
 import { valuesOf } from '$lib/claims'
 import { recordCode } from '$lib/code'
 import { BATCH_ROWS_MAX } from '$lib/limits'
-import { addSighting, citesEvidence, createEntry, getEntryRow, namesSource, readBoxes, readEntryFields, readSightingFields, SightingLimitError, SIGHTINGS_MAX, validateCiteTargets, type StoredImage } from '$lib/server/entries'
+import { addSighting, citesEvidence, createEntry, getEntryRow, evidenceError, readBoxes, readEntryFields, readSightingFields, SightingLimitError, SIGHTINGS_MAX, validateCiteTargets, type StoredImage } from '$lib/server/entries'
+import { SELF_MADE_TAG } from '$lib/scripts'
 import { chargeWrites, env, guardWrite, ipHash } from '$lib/server/guard'
 import { archiveCited } from '$lib/server/archive'
 import { MAX_IMAGE, MAX_THUMB, prepareImage, storeImage } from '$lib/server/image'
@@ -55,7 +56,7 @@ export const actions: Actions = {
       record: records[i] ?? '',
       note: notes[i] ?? '',
     }))
-    const sharedTags = valuesOf(base.claims, 'tag')
+    const sharedTags = [...new Set([...valuesOf(base.claims, 'tag'), ...(form.has('self_made') ? [SELF_MADE_TAG] : [])])]
     const sharedCollections = valuesOf(base.claims, 'collection')
     const values = { tags: sharedTags, collections: sharedCollections, ...shared, rows: typed }
     if (baseError) return reject(400, baseError, values)
@@ -143,7 +144,8 @@ export const actions: Actions = {
       }
 
       if (!hasSharedPicture && !row.picture && !citesEvidence(cited)) return reject(400, 'evidence', values, row.index + 1)
-      if (!targetId && !hasSharedPicture && !row.picture && !namesSource(cited)) return reject(400, 'compositionLink', values, row.index + 1)
+      const unsourced = fields && evidenceError([cited], [hasSharedPicture || Boolean(row.picture)], fields.claims)
+      if (unsourced) return reject(400, unsourced.error, values, row.index + 1)
 
       let sharedBox: string | null = null
       let sharedThumb: Prepared | null = null

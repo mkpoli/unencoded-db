@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte'
+  import EvidenceRule from '$lib/components/EvidenceRule.svelte'
   import Seo from '$lib/components/Seo.svelte'
   import BatchSharedMark from '$lib/components/BatchSharedMark.svelte'
   import PicturePicker from '$lib/components/PicturePicker.svelte'
@@ -8,6 +9,7 @@
   import TagFields from '$lib/components/TagFields.svelte'
   import { drawPdfPage, isPdf } from '$lib/pdf'
   import { prepare, thumbnail, type Prepared } from '$lib/picture'
+  import { SELF_MADE_TAG } from '$lib/scripts'
   import { DEFAULT_SCRIPT_TAG } from '$lib/tags'
   import { BATCH_ROWS_MAX, MEDIA_MAX } from '$lib/limits'
   import { overweight } from '$lib/weigh'
@@ -147,7 +149,7 @@
 <svelte:window onpaste={onPaste} />
 <Seo title={t('batch.title')} />
 <div class="page narrow stack">
-  <div class="stack heading"><h1>{t('batch.title')}</h1><p class="muted">{t('batch.intro')}</p></div>
+  <div class="stack heading"><h1>{t('batch.title')}</h1><p class="muted">{t('batch.intro')}</p><EvidenceRule /></div>
   {#if message}<p class="notice bad" role="alert" bind:this={notice}>{message}</p>{/if}
   {#if partial}
     <div class="notice bad stack" role="alert" bind:this={notice}>
@@ -190,7 +192,7 @@
         {/if}
         {#if sharedBad}<p class="notice bad small">{t(sharedBad)}</p>{/if}
       </div>
-      <SightingFields {values} onready={working => found = working} />
+      <SightingFields {values} made={form?.values?.tags?.includes(SELF_MADE_TAG) ?? false} onready={working => found = working} />
     </section>
     <details class="panel filing">
       <summary class="section-title">{t('field.filing')}</summary>

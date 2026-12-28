@@ -1,7 +1,7 @@
 import { error, fail, redirect, type RequestEvent } from '@sveltejs/kit'
 import { recordCode } from '$lib/code'
 import { archiveCited } from '$lib/server/archive'
-import { citesEvidence, editSighting, getSighting, linkedSightings, preserveHiddenCites, rawCitesOfSighting, readSightingFields, SIGHTING_FIELDS, sightingSiblings, syncLinkedSightings, validateCiteTargets, type SightingFields } from '$lib/server/entries'
+import { citesEvidence, editSighting, getEntry, getSighting, linkedSightings, preserveHiddenCites, rawCitesOfSighting, readSightingFields, sightingError, tagSelfMade, SIGHTING_FIELDS, sightingSiblings, syncLinkedSightings, validateCiteTargets, type SightingFields } from '$lib/server/entries'
 import { chargeWrites, env, guardWrite, ipHash } from '$lib/server/guard'
 import { citedBy, notifyIndexNow } from '$lib/server/indexnow'
 import { writer } from '$lib/server/people'
@@ -61,6 +61,11 @@ export const actions: Actions = {
     const added = await uploadedImages(form, MEDIA)
     if (added === 'invalid' || keptCount + added.length > MEDIA_MAX) return fail(400, { error: 'image', values, summary, removeMedia, marks, syncLinked })
     if (!keptCount && !added.length && !citesEvidence(fields) && !values.place) return fail(400, { error: 'evidence', values, summary, removeMedia, marks, syncLinked })
+    const made = form.has('self_made')
+    const record = await getEntry(DB, id)
+    if (!record) error(404)
+    const refused = sightingError(fields, keptCount + added.length > 0, record, sighting, made)
+    if (refused) return fail(400, { error: refused, values, summary, removeMedia, marks, syncLinked })
     const linkedTargets = syncLinked ? (await linkedSightings(DB, sighting)).items : []
     if (linkedTargets.length && !(await chargeWrites(event, 'EDITS', linkedTargets.length))) {
       return fail(429, { error: 'slow', values, summary, removeMedia, marks, syncLinked })
@@ -72,6 +77,7 @@ export const actions: Actions = {
     const who = { actor: person.id, ip: await ipHash(event) }
     const result = await editSighting(DB, sighting.id, rev, fields, media, who, summary || null, id)
     if (!result.ok) return fail(result.code === 'conflict' ? 409 : result.code === 'missing' || result.code === 'merged' ? 404 : 400, { error: result.code, values, summary, removeMedia, marks: null, syncLinked })
+    if (made) await tagSelfMade(DB, id, who)
     let syncedEntries: number[] = []
     if (linkedTargets.length) {
       const prevFields = {

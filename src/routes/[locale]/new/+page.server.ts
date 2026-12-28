@@ -4,7 +4,8 @@ import { mapSightings, newClaim } from '$lib/claims'
 import { recordCode } from '$lib/code'
 import { readNewTag } from '$lib/tags'
 import { ADD_SIGHTINGS_MAX } from '$lib/limits'
-import { citesEvidence, type Cite, type SightingFields, createEntry, namesSource, readEntryFields, readSightingFields, validateBatchCites, validateCiteTargets } from '$lib/server/entries'
+import { citesEvidence, type Cite, type SightingFields, createEntry, evidenceError, readEntryFields, readSightingFields, validateBatchCites, validateCiteTargets } from '$lib/server/entries'
+import { SELF_MADE_TAG } from '$lib/scripts'
 import { chargeWrites, env, guardWrite, ipHash } from '$lib/server/guard'
 import { archiveCited } from '$lib/server/archive'
 import { loadAtlasPrefill } from '$lib/server/atlas-prefill'
@@ -60,6 +61,7 @@ export const actions: Actions = {
     const fresh = readNewTag(form, tags)
     const claims = mapSightings(read.claims, place => sections.indexOf(all[place - 1]) + 1 || null)
     if (fresh && fresh !== 'invalid' && !claims.some(claim => claim.kind === 'tag' && claim.value === fresh.name)) claims.push(newClaim('tag', fresh.name))
+    if (form.has('self_made') && !claims.some(claim => claim.kind === 'tag' && claim.value === SELF_MADE_TAG)) claims.push(newClaim('tag', SELF_MADE_TAG))
     const entry = { ...read, claims }
     const remapDraftCite = (cite: Cite): Cite => {
       if (cite.draft == null) return cite
@@ -92,7 +94,8 @@ export const actions: Actions = {
       cited.push({ fields, files: shots.files })
       pictures.push(images)
     }
-    if (!cited.some(({ fields }, index) => pictures[index].length || namesSource(fields))) return reject(400, 'compositionLink', 1)
+    const unsourced = evidenceError(cited.map(({ fields }) => fields), pictures.map(images => images.length > 0), entry.claims)
+    if (unsourced) return reject(400, unsourced.error, unsourced.sighting)
     if (!(await chargeWrites(event, 'ADDS', sections.length - 1))) return reject(429, 'slow')
 
     const drafts = []

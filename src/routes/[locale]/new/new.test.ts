@@ -22,7 +22,7 @@ function fixture(limit?: (key: { key: string }) => Promise<{ success: boolean }>
   return { db, raw, event, objects, count }
 }
 
-type Section = { pictures?: File[]; types?: string[] } & Partial<Record<'place' | 'url' | 'title' | 'author' | 'page' | 'original_date' | 'note' | 'via_url' | 'via_title', string>>
+type Section = { pictures?: File[]; types?: string[] } & Partial<Record<'place' | 'url' | 'title' | 'author' | 'page' | 'original_date' | 'note' | 'via_url' | 'via_title' | 'self_made' | 'reaction_by' | 'reaction_where', string>>
 
 // The form as the page sends it: the record's fields, then each sighting behind its opening field, its
 // pickers sending `image`, `thumb` and `box` together.
@@ -43,7 +43,7 @@ test('the form starts from a visible sighting', async () => {
   const form = page([{ place: 'A dictionary', url: 'https://example.test/book', title: 'Book', page: '12', original_date: '1617', note: 'only this character' }])
   await expect(actions.default(event(form))).rejects.toMatchObject({ status: 303 })
   const tags = await tagList(db)
-  expect(tags).toHaveLength(58)
+  expect(tags).toHaveLength(59)
   expect(await load(event(undefined, '?sighting=1'))).toEqual({ seed: { id: 1, entry: 1, values: { url: 'https://example.test/book', title: 'Book', author: null, publisher: null, report_date: null, container: null, source_kind: null, publication_kind: 'website', volume: null, number: null, vias: [], place: 'A dictionary', original_date: '1617', page: '12' }, pictures: [] }, atlasPrefill: null, tags, groups: [] })
   expect(await load(event())).toEqual({ seed: null, atlasPrefill: null, tags, groups: [] })
   expect(await load(event(undefined, '?sighting=9'))).toEqual({ seed: null, atlasPrefill: null, tags, groups: [] })
@@ -278,4 +278,33 @@ test('a new record needs more than a link to the composition page of an IDS site
     page([{ place: 'zi.tools', url: composed }, { place: 'A book', url: 'https://example.test/book' }]),
   ]) await expect(actions.default(event(form))).rejects.toMatchObject({ status: 303 })
   expect(count('entries')).toBe(5)
+})
+
+test('this site is no evidence for a new record', async () => {
+  const { event, count } = fixture()
+  for (const own of [{ place: 'R', url: 'https://rare.glyphatlas.org/ja/R+0001' }, { place: 'R', url: 'https://mkpo.li/r/1' }, { place: 'R', via_url: 'https://www.rare.glyphatlas.org/en' }] satisfies Section[]) {
+    expect(await actions.default(event(page([own])))).toMatchObject({ status: 400, data: { error: 'ownLink', sighting: 1 } })
+  }
+  // Neither a second source nor quoted words make it one.
+  expect(await actions.default(event(page([{ place: 'B', url: 'https://example.test/book' }, { place: 'R', url: 'https://rare.glyphatlas.org/ja/R+0001' }])))).toMatchObject({ status: 400, data: { error: 'ownLink', sighting: 2 } })
+  const quoted = page([{ place: 'R', url: 'https://rare.glyphatlas.org/ja/R+0001', author: 'Someone' }])
+  quoted.append('quote_text', 'I made it')
+  expect(await actions.default(event(quoted))).toMatchObject({ status: 400, data: { error: 'ownLink' } })
+  expect(count('entries')).toBe(0)
+})
+
+test('a self-made character names where it was published and who responded where, and takes its tag', async () => {
+  const { raw, event, count } = fixture()
+  const refused = (sighting: number) => ({ status: 400, data: { error: 'selfMade', sighting } })
+  const post = { place: 'A post', url: 'https://example.test/post/1' }, answer = { reaction_by: '某讀者', reaction_where: 'https://example.test/post/2' }
+  expect(await actions.default(event(page([{ ...post, self_made: '1' }])))).toMatchObject(refused(1))
+  expect(await actions.default(event(page([post], { tag: '自造字' })))).toMatchObject(refused(1))
+  expect(await actions.default(event(page([post, { ...post, self_made: '1', reaction_by: '某讀者' }])))).toMatchObject(refused(2))
+  for (const where of ['https://rare.glyphatlas.org/en/R+0001', 'https://ids.mkpo.li/']) expect(await actions.default(event(page([{ ...post, ...answer, reaction_where: where, self_made: '1' }])))).toMatchObject(refused(1))
+  // A picture alone does not say where the character was published.
+  expect(await actions.default(event(page([{ place: 'A draft', self_made: '1', ...answer, pictures: [picture()] }])))).toMatchObject(refused(1))
+  expect(count('entries')).toBe(0)
+  await expect(actions.default(event(page([{ ...post, ...answer, self_made: '1' }])))).rejects.toMatchObject({ status: 303 })
+  expect(raw.query('SELECT reaction_by, reaction_where FROM sightings').all()).toEqual([answer])
+  expect(raw.query("SELECT value FROM claims WHERE kind = 'tag'").all()).toContainEqual({ value: '自造字' })
 })
