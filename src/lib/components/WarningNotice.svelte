@@ -17,7 +17,7 @@
           {#if record.id}<a class="text-link" href={href(`/${recordCode(record.id)}`)}>{recordCode(record.id)}</a>{/if}
           {#if record.ids || !record.id}<span class="ids" lang="zh-Hant">{record.ids || t('warning.undescribed')}</span>{/if}
           <span class="muted small">{t(record.id ? 'warning.retired' : 'warning.refused')}</span>
-          {#if record.ids}<a class="text-link" href={href(`/new?atlas_ids=${encodeURIComponent(record.ids)}`)}>{t('warning.source')}</a>{/if}
+          {#if record.id}<a class="text-link" href={href(`/${recordCode(record.id)}/sighting/new`)}>{t('retired.addSource')}</a>{:else if record.ids}<a class="text-link" href={href(`/new?atlas_ids=${encodeURIComponent(record.ids)}`)}>{t('warning.source')}</a>{/if}
         </li>
       {/each}
     </ul>
@@ -28,7 +28,7 @@
 </section>
 
 <style>
-  .warning { display: flex; flex-direction: column; gap: 12px; padding: 16px 20px; border: 1px solid var(--line); border-inline-start: 4px solid var(--accent); border-radius: 10px; background: var(--surface) }
+  .warning { display: flex; flex-direction: column; gap: 12px; padding: 16px 20px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface) }
   h2, p, ul, blockquote { margin: 0 }
   h2 { font-size: 18px }
   ul { display: flex; flex-direction: column; gap: 6px; padding: 0; list-style: none }

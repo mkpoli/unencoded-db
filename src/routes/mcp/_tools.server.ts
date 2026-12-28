@@ -37,6 +37,7 @@ import { MAX_IMAGE, prepareImage, sniff } from '$lib/server/image'
 import { pagesOf } from '$lib/pdf-pages'
 import { boxesOf } from '$lib/picture'
 import { heavyJpx, isPdf, JPX_PIXELS, PDF_SIDE, renderPdfPage } from '$lib/server/pdf'
+import { lacksSource, restore, sourceError } from '$lib/server/restore'
 import { leadsToHidden, mayPutBack, mayUnmerge, retirementOf, retiring, type Retiring } from '$lib/server/retire'
 import { RETIRE_OVER, RETIRE_REASONS, retireReason } from '$lib/retire'
 import { AGENT_NAME_MAX, agentWriter, cleanAgentName, type AgentSaid } from '$lib/server/people'
@@ -643,10 +644,10 @@ function entryForm(input: Json, tags: readonly string[], cite: (value: unknown) 
 }
 
 // A record a write names, refused when it is missing, hidden or merged into another.
-async function openRecord(event: RequestEvent, named: unknown) {
+async function openRecord(event: RequestEvent, named: unknown, retired = false) {
   const id = recordId(named)
   const found = id ? await getEntry(env(event).DB, id) : null
-  if (!id || !found || found.entry.hidden_at) throw new Refusal(said('missing'))
+  if (!id || !found || (found.entry.hidden_at && !(retired && await lacksSource(env(event).DB, found.entry)))) throw new Refusal(said('missing'))
   if (found.entry.merged_into && await leadsToHidden(env(event).DB, id)) throw new Refusal(said('missing'))
   if (found.entry.merged_into) throw new Refusal(`${said('merged')} Write to ${recordCode(found.entry.merged_into)} (${found.entry.merged_into}).`)
   return { id, found }
@@ -714,7 +715,7 @@ async function resolveFromSighting(db: D1Database, input: Json): Promise<{ merge
 /** The warning that keeps an agent from adding, in words: what it is about, what is missing and how to go on. */
 function warningText(event: RequestEvent, warning: Warning) {
   const named = warning.records.map(item => item.id ? recordCode(item.id) : item.ids || 'a character without a description').join(', ')
-  return `Before the next record: these lack a source that shows the character in use: ${named}.${warning.note ? ` A moderator writes: ${warning.note}` : ''} The rules: ${event.url.origin}/rules. Tell the person you work for. Add a refused character again with its source, or, once they have read the rules, send confirm_warning: ${warning.id}.`
+  return `Before the next record: these lack a source that shows the character in use: ${named}.${warning.note ? ` A moderator writes: ${warning.note}` : ''} The rules: ${event.url.origin}/rules. Tell the person you work for. Add a refused character again with its source, and a source to a retired number with add_sighting, or, once they have read the rules, send confirm_warning: ${warning.id}.`
 }
 
 async function addRecord(event: RequestEvent, input: Json) {
@@ -787,8 +788,11 @@ async function addRecord(event: RequestEvent, input: Json) {
 
 async function addSightingTo(event: RequestEvent, input: Json) {
   await guard(event, 'ADDS')
-  const { id, found } = await openRecord(event, input.record)
+  // A number retired for want of a source takes one, and comes back with it.
+  const { id, found } = await openRecord(event, input.record, true), retired = Boolean(found.entry.hidden_at)
   const { DB, MEDIA } = env(event)
+  const mark = retired ? await lacksSource(DB, found.entry) : null
+  if (retired && mark === null) throw new Refusal(said('missing'))
   if (found.sightings.length >= SIGHTINGS_MAX) throw new Refusal(said('sightingLimit'))
   const { merged, seedMedia, seedViaPictures } = await resolveFromSighting(DB, input)
   const form = sightingForm(merged)
@@ -797,6 +801,9 @@ async function addSightingTo(event: RequestEvent, input: Json) {
   const preview = readSightingFields(form)
   if (!seedMedia?.length && !items(merged.pictures).length && !vias.some(row => row?.length) && !keepSeedVias && !citesEvidence(preview)) throw new Refusal(said('evidence'))
   if (citesThisSite(preview)) throw new Refusal(said('ownLink'))
+  const own = Boolean(seedMedia?.length || items(merged.pictures).length)
+  const unsourced = retired ? sourceError(preview, own || vias.some(row => row?.length) || keepSeedVias, own) : null
+  if (unsourced) throw new Refusal(said(unsourced))
   const badCite = await validateCiteTargets(DB, preview.cites)
   if (badCite) throw new Refusal(said(badCite))
   // One sighting takes what its form takes in one request, its pictures and those of its vias together.
@@ -811,15 +818,17 @@ async function addSightingTo(event: RequestEvent, input: Json) {
   const media = seedMedia ?? await storeImages(MEDIA, pictures)
   const person = await agentWriter(event, DB, agentSaid(input))
   let sighting: number | null
-  try { sighting = await addSighting(DB, id, fields, media, { actor: person.id, ip: await ipHash(event) }) } catch (cause) {
+  const who = { actor: person.id, ip: await ipHash(event) }
+  try { sighting = await addSighting(DB, id, fields, media, who, { toRetired: retired }) } catch (cause) {
     if (cause instanceof SightingLimitError) throw new Refusal(said('sightingLimit'))
     if (cause instanceof CiteValidationError) throw new Refusal(said(cause.code))
     throw cause
   }
   if (!sighting) throw new Refusal(said('missing'))
-  notifyIndexNow(event, { entries: [id] })
+  const proposed = mark !== null && await restore(DB, found.entry, event.locals.person, who, mark) === 'proposed'
+  if (!proposed) notifyIndexNow(event, { entries: [id] })
   archiveCited(event, person.id, [fields])
-  const warnings = [...marks, ...checkQuotes(found.claims, [fields]), ...await citeDateWarnings(DB, [fields])]
+  const warnings = [...(proposed ? ['The number is retired. The source is saved and a moderator decides whether the number returns.'] : []), ...marks, ...checkQuotes(found.claims, [fields]), ...await citeDateWarnings(DB, [fields])]
   return new Shown({ record: shown(event, id), sighting, ...(warnings.length ? { warnings } : {}) }, views, found.claims)
 }
 
