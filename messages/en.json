@@ -436,6 +436,7 @@
   "retired.kind": "Kind",
   "retired.kind.removed": "Removed",
   "retired.kind.merged": "Merged",
+  "retired.needs": "Needs more than {n} edits (you have {changes})",
   "rules.title": "Rules",
   "rules.updated": "Last changed",
   "rules.short": "Every character needs published evidence: a book, an inscription, a print, or a web page with its author and date. Self-made characters too. An IDS tool, “I made it” or “unknown” is no source.",

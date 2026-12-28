@@ -436,6 +436,7 @@
   "retired.kind": "種別",
   "retired.kind.removed": "除外",
   "retired.kind.merged": "統合",
+  "retired.needs": "{n}回を超える編集が必要です（現在{changes}回）",
   "rules.title": "収録規則",
   "rules.updated": "最終更新",
   "rules.short": "すべての字に、書籍・碑刻・印刷物、または著者と日付が明記されたウェブページなど、公開された証拠が必要です。自造字も同じです。IDSツール、「自分で作った」「不明」は出典になりません。",

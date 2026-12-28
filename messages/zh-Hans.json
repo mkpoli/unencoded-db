@@ -436,6 +436,7 @@
   "retired.kind": "类别",
   "retired.kind.removed": "移除",
   "retired.kind.merged": "合并",
+  "retired.needs": "需编辑超过{n}次（目前{changes}次）",
   "rules.title": "收录规则",
   "rules.updated": "最后修改",
   "rules.short": "每字须有公开发表的证据：书籍、碑刻、印刷品，或注明作者与日期的网页；自造字亦然。IDS工具、“我造的”与“不详”不是出处。",

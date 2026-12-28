@@ -436,6 +436,7 @@
   "retired.kind": "구분",
   "retired.kind.removed": "제외",
   "retired.kind.merged": "병합",
+  "retired.needs": "편집이 {n}회를 넘어야 합니다(현재 {changes}회)",
   "rules.title": "수록 규칙",
   "rules.updated": "최종 수정",
   "rules.short": "모든 글자에는 책, 비문, 인쇄물 또는 작성자와 날짜가 밝혀진 웹페이지 등 공개적으로 발표된 증거가 필요합니다. 자조자도 마찬가지입니다. IDS 도구, ‘직접 만들었다’, ‘불명’은 출처가 되지 않습니다.",

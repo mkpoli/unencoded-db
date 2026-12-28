@@ -436,6 +436,7 @@
   "retired.kind": "類別",
   "retired.kind.removed": "移除",
   "retired.kind.merged": "合併",
+  "retired.needs": "需編輯超過{n}次（目前{changes}次）",
   "rules.title": "收錄規則",
   "rules.updated": "最後修改",
   "rules.short": "每字須有公開發表的證據：書籍、碑刻、印刷品，或註明作者與日期的網頁；自造字亦然。IDS工具、「我造的」與「不詳」不是出處。",

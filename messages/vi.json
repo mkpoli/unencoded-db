@@ -436,6 +436,7 @@
   "retired.kind": "Loại",
   "retired.kind.removed": "Đã gỡ",
   "retired.kind.merged": "Đã gộp",
+  "retired.needs": "Cần hơn {n} lần chỉnh sửa (hiện có {changes})",
   "rules.title": "Quy tắc ghi nhận",
   "rules.updated": "Cập nhật lần cuối",
   "rules.short": "Mỗi chữ phải có bằng chứng đã được công bố: sách, bia khắc, bản in, hoặc trang web có tác giả và ngày tháng; chữ tự chế cũng vậy. Công cụ IDS, “tôi tự tạo” và “không rõ” không phải là nguồn.",
