@@ -55,7 +55,7 @@
           {#if form.agent}<AgentBadge name={form.agent} model={form.model || null} />{/if}
         </p>
       {/if}
-      {#if form && 'merge' in form && form.merge}<p class="notice bad" role="alert">{t(({ missing: 'person.mergeMissing', self: 'person.mergeSelf', banned: 'person.mergeBanned', agent: 'person.mergeAgentInvalid', model: 'person.mergeModelInvalid' } as const)[form.merge])}</p>{/if}
+      {#if form && 'merge' in form && form.merge}<p class="notice bad" role="alert">{t(({ missing: 'person.mergeMissing', self: 'person.mergeSelf', banned: 'person.mergeBanned', stopped: 'person.mergeStopped', agent: 'person.mergeAgentInvalid', model: 'person.mergeModelInvalid' } as const)[form.merge])}</p>{/if}
     </form>
   {/if}
   {#if data.warnings}

@@ -631,6 +631,7 @@
   "person.mergeMissing": "Không tìm thấy người đóng góp này.",
   "person.mergeSelf": "Bạn đã chọn hồ sơ hiện tại.",
   "person.mergeBanned": "Không thể gộp người đóng góp đã bị cấm.",
+  "person.mergeStopped": "Không thể gộp người đóng góp đã bị đình chỉ vô thời hạn.",
   "me.title": "Tên của bạn",
   "me.intro": "Mọi nội dung bạn lưu đều được ghi dưới tên này. Bạn không cần tài khoản.",
   "me.none": "Bạn chưa lưu nội dung nào. Lần lưu đầu tiên sẽ đặt cho trình duyệt một tên như anon-1a2b3c; bạn có thể đổi tên đó.",

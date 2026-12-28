@@ -115,7 +115,7 @@ export const actions: Actions = {
       if (target.banned_at) return fail(400, { merge: 'banned' as const, into, agent: agent ?? '', model: model ?? '' })
       return { target: { id: target.id, name: target.name, changes: target.changes }, into, agent: agent ?? '', model: model ?? '' }
     }
-    const refused = await joinPerson(db, event.params.id, into, { agent, model })
+    const refused = await joinPerson(db, event.params.id, into, { agent, model, stops: Boolean(event.locals.person!.admin) })
     if (refused) return fail(400, { merge: refused, into, agent: agent ?? '', model: model ?? '' })
     redirect(303, `/${event.params.locale}/u/${into}`)
   },

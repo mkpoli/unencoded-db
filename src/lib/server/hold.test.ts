@@ -152,3 +152,12 @@ test('an account that shares the address of a paused person is not touched', asy
   expect(await ask({ ...later, atlas: true })).toBeNull()
 })
 const addressOf = async () => (await hashHex('salt192.0.2.7')).slice(0, 24)
+
+test('only an admin joins somebody stopped without an end to another', async () => {
+  const { db, maker, other, moderator } = await world()
+  await hold(db, maker.id, moderator, 'stop', 'Made up', [])
+  expect(await joinPerson(db, maker.id, other.id)).toBe('stopped')
+  expect(await holdOf(db, other)).toBeNull()
+  expect(await joinPerson(db, maker.id, other.id, { stops: true })).toBeNull()
+  expect((await holdOf(db, other))?.kind).toBe('stop')
+})

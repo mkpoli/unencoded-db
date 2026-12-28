@@ -631,6 +631,7 @@
   "person.mergeMissing": "No such person",
   "person.mergeSelf": "This is the same person",
   "person.mergeBanned": "A banned person cannot be merged",
+  "person.mergeStopped": "A person stopped without an end cannot be merged",
   "me.title": "Your name here",
   "me.intro": "Everything you save is recorded under this name. You don't need an account.",
   "me.none": "You have saved nothing yet. Your first save gives this browser a name like anon-1a2b3c, which you can change.",
