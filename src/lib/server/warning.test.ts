@@ -117,3 +117,29 @@ test('a settled warning does not hide one a moderator sent after it', async () =
   expect(await putBackEntry(db, ids[1], { actor: moderator.id, ip: null })).toBe('done')
   expect(await openWarning(db, maker)).toMatchObject({ note: 'By hand' })
 })
+
+test('two records of one character settle as one', async () => {
+  const { db, maker, moderator, entry, retire } = await world()
+  const ids = [await entry('⿰一一'), await entry('⿰一一'), await entry('⿰一二'), await entry('⿰一三')]
+  for (const id of ids) await retire(id)
+  expect(await openWarning(db, maker)).not.toBeNull()
+  await putBackEntry(db, ids[2], { actor: moderator.id, ip: null })
+  expect(await openWarning(db, maker)).toBeNull()
+})
+
+test('a warning left unanswered for longer than its days stays', async () => {
+  const { db, maker } = await world()
+  for (const ids of ['⿰一一', '⿰一二', '⿰一三']) await recordRefusal(db, maker, [ids])
+  await db.prepare('UPDATE refusals SET at = ?').bind(new Date(Date.now() - 8 * 86_400_000).toISOString()).run()
+  await recordRefusal(db, maker, ['⿰人一'])
+  expect((await openWarning(db, maker))!.records).toHaveLength(3)
+})
+
+test('confirming one warning shows the next', async () => {
+  const { db, maker, moderator, entry } = await world()
+  for (const ids of ['⿰一一', '⿰一二', '⿰一三']) await recordRefusal(db, maker, [ids])
+  await warn(db, maker.id, moderator, 'By hand', [await entry('⿰人人')])
+  const next = await heed(db, maker, String((await openWarning(db, maker))!.id))
+  expect(next).toMatchObject({ note: 'By hand' })
+  expect(await heed(db, maker, String(next!.id))).toBeNull()
+})
