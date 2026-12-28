@@ -1184,7 +1184,7 @@ test('0093 normalizes ⿱田⿺儿厶 to ⿷⿱田儿厶 across claims, entries,
   const oldForm = '⿱\u000183⿺\u0001119厶', newForm = '⿷⿱\u000183\u0001119厶'
   raw.prepare('INSERT INTO forms(form, entry_id) VALUES (?, ?), (?, ?), (?, ?), (?, ?), (?, ?)').run(`⿰云${oldForm}`, 1, newForm, 2, oldForm, 2, oldForm, 3, oldForm, 4)
 
-  raw.exec(migration('0093_normalize_headless_gui.sql'))
+  raw.exec(migration('0094_normalize_headless_gui.sql'))
 
   expect(raw.query('SELECT id, ids, layout FROM entries ORDER BY id').all()).toEqual([
     { id: 1, ids: '⿰云⿷⿱田儿厶', layout: '{"0":[1,0,0,1,10,0]}' },
