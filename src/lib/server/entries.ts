@@ -2157,7 +2157,8 @@ async function relocate(db: D1Database, from: number, id: number, baseRev: numbe
     if (standsAlone(leaving, id)) return 'only'
     if (staying.length >= SIGHTINGS_MAX) return 'crowded'
     if (losesProof(await claimRows(db, from), leaving, leaving.filter(item => item.id !== id))) return 'selfMade'
-    const unsourced = made && evidenceError([sighting], [sighting.media.length > 0], made.claims)
+    // Old evidence that only names a place may still be told apart; a link that is no source makes no record.
+    const unsourced = made && citesEvidence(sighting) && evidenceError([sighting], [sighting.media.length > 0], made.claims)
     if (unsourced) return unsourced.error
     if (made) await ensureTags(db, [...valuesOf(made.claims, 'tag'), ...partScriptsOf(primaryIdsOf(made.claims), compositionOf(made.claims))], who)
     const past = (entry: number, way: 'from' | 'to') => db.prepare(`SELECT json_extract(snapshot, '$.moved') AS moved FROM revisions WHERE entry_id = ? AND kind IN ('create','edit') AND json_extract(snapshot, '$.moved.sighting') = ? AND json_extract(snapshot, '$.moved.${way}') IS NOT NULL ORDER BY id DESC LIMIT 1`).bind(entry, id)

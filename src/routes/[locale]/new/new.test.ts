@@ -265,19 +265,19 @@ test('a new record needs more than a link to the composition page of an IDS site
     { place: '字統網', url: composed }, { place: 'bzd', url: 'https://zi.tools' }, { place: 'A sign', title: 'A drama', url: composed },
     { place: 'A page', via_url: composed }, { place: 'A page', url: composed, author: 'Someone' },
   ] satisfies Section[]) expect(await actions.default(event(page([sighting])))).toMatchObject(refused)
+  const quoted = page([{ place: 'A lookup', url: 'https://ids.mkpo.li/%E2%BF%B1%E4%BA%96%E4%BA%96', author: 'Someone' }])
+  quoted.append('quote_text', 'a variant of 八')
+  expect(await actions.default(event(quoted))).toMatchObject(refused)
   expect(count('entries')).toBe(0)
   expect(count('people')).toBe(0)
 
-  const quoted = page([{ place: 'A lookup', url: 'https://ids.mkpo.li/%E2%BF%B1%E4%BA%96%E4%BA%96', author: 'Someone' }])
-  quoted.append('quote_text', 'a variant of 八')
   for (const form of [
-    quoted,
     page([{ place: 'A sign', url: composed, pictures: [picture()] }]),
     page([{ place: 'A page', url: composed, via_url: 'https://example.test/post/1' }]),
     page([{ place: 'zi.tools', url: 'https://zi.tools/zi/%E6%9D%B1' }]),
     page([{ place: 'zi.tools', url: composed }, { place: 'A book', url: 'https://example.test/book' }]),
   ]) await expect(actions.default(event(form))).rejects.toMatchObject({ status: 303 })
-  expect(count('entries')).toBe(5)
+  expect(count('entries')).toBe(4)
 })
 
 test('this site is no evidence for a new record', async () => {
