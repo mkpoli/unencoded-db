@@ -11,7 +11,7 @@ const VERSIONS: Record<GlyphStyle, string> = {
   sans: 'c66fb03ecbf9-sans-compose-layout-v4-f7+siblings',
   serif: 'bdfd736a5724-serif-compose-layout-v4-serif-f7+siblings',
   woodblock: '771909314e60-woodblock-compose-layout-v4-woodblock-f7',
-  regular: 'c14ee5e08798-regular-compose-layout-v4-regular-f7',
+  regular: 'bb670569f8ae-regular-compose-layout-v4-regular-f7',
   fangsong: 'b53713c2da0e-fangsong-compose-layout-v4-fangsong-f7+kin',
   'pen-writing': 'b53713c2da0e-kaisho-compose-layout-v4-kaisho-f7+kin',
 }

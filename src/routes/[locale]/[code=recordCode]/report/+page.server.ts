@@ -1,8 +1,9 @@
 import { error, fail, type RequestEvent } from '@sveltejs/kit'
+import { retireReason } from '$lib/retire'
 import { getEntryRow, getSighting, report } from '$lib/server/entries'
 import { env, guardWrite } from '$lib/server/guard'
 import { writer } from '$lib/server/people'
-import { positiveId, recordIdParam } from '../../../_submission.server'
+import { positiveId, recordIdParam, recordNamed } from '../../../_submission.server'
 import type { Actions, PageServerLoad } from './$types'
 
 async function target(event: RequestEvent) {
@@ -30,10 +31,16 @@ export const actions: Actions = {
     const form = await event.request.formData()
     const input = form.get('reason')
     const reason = typeof input === 'string' ? input.trim() : ''
-    if (!reason || reason.length > 2000) return fail(400, { error: 'reason', reason })
+    const removal = selected.sighting === null ? retireReason(form.get('removal')) : null
+    const mergeWith = selected.sighting === null ? recordNamed(String(form.get('merge_with') ?? '')) : null
+    if (mergeWith) {
+      const other = await getEntryRow(env(event).DB, mergeWith)
+      if (mergeWith === selected.entry || !other || other.hidden_at || other.merged_into) return fail(400, { error: 'missing', reason, removal, mergeWith: null })
+    }
+    if ((!reason && !mergeWith && (!removal || removal === 'other')) || reason.length > 2000) return fail(400, { error: 'reason', reason, removal, mergeWith })
     const db = env(event).DB
     const person = await writer(event, db)
-    await report(db, selected, reason, person.id)
-    return { sent: true }
+    await report(db, selected, reason, person.id, { removal, mergeWith })
+    return { sent: true, removal, mergeWith }
   },
 }

@@ -23,7 +23,7 @@ export const load: PageServerLoad = async (event) => {
   const { DB } = env(event)
   const found = await getEntry(DB, id)
   if (!found || found.entry.hidden_at) error(404)
-  if (found.entry.merged_into) redirect(302, `/${event.params.locale}/${recordCode(found.entry.merged_into)}/links`)
+  if (found.entry.merged_into) redirect(302, `/${event.params.locale}/${recordCode(id)}`)
   const sightings = found.sightings.filter(sighting => !sighting.hidden_at)
   const dates = await readDates(DB, [
     ...sightings.flatMap(sighting => [
