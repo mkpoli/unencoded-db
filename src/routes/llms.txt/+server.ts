@@ -41,6 +41,7 @@ ${tools}
 - [Sources](${origin}/en/sources): Cited works and digitized copies
 - [Source quotation graph](${origin}/en/sources/graph): Work-to-work quotation lineage across cited sources
 - [Timeline](${origin}/en/chronology): Records ordered by earliest attestation
+- [Homographs](${origin}/en/homographs): Forms shared by unrelated words across languages
 `
 
   return new Response(body, {
