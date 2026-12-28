@@ -1,7 +1,7 @@
 import { error, fail, redirect } from '@sveltejs/kit'
 import { recordCode } from '$lib/code'
 import { archiveCited } from '$lib/server/archive'
-import { addSighting, citesEvidence, CiteValidationError, getEntry, loadFulfillTarget, readSightingFields, SightingLimitError, SIGHTINGS_MAX, validateCiteTargets } from '$lib/server/entries'
+import { addSighting, citesEvidence, CiteValidationError, getEntry, loadFulfillTarget, readSightingFields, sightingError, SightingLimitError, SIGHTINGS_MAX, tagSelfMade, validateCiteTargets } from '$lib/server/entries'
 import { env, guardWrite, ipHash } from '$lib/server/guard'
 import { notifyIndexNow } from '$lib/server/indexnow'
 import { writer } from '$lib/server/people'
@@ -51,17 +51,22 @@ export const actions: Actions = {
     const media = await uploadedImages(form, MEDIA)
     if (media === 'invalid') return fail(400, { error: 'image', values, fulfillChecked })
     if (!media.length && !citesEvidence(fields)) return fail(400, { error: 'evidence', values, fulfillChecked })
+    const made = form.has('self_made')
+    const refused = sightingError(fields, media.length > 0, found, undefined, made)
+    if (refused) return fail(400, { error: refused, values, fulfillChecked })
     await storeImages(MEDIA, shots.files)
     const person = await writer(event, DB)
+    const who = { actor: person.id, ip: await ipHash(event) }
     let sighting: number | null
     try {
-      sighting = await addSighting(DB, id, fields, media, { actor: person.id, ip: await ipHash(event) }, { fulfillSourceId })
+      sighting = await addSighting(DB, id, fields, media, who, { fulfillSourceId })
     } catch (cause) {
       if (cause instanceof SightingLimitError) return fail(400, { error: 'sightingLimit', values, fulfillChecked })
       if (cause instanceof CiteValidationError) return fail(400, { error: cause.code, values, fulfillChecked })
       throw cause
     }
     if (!sighting) return fail(404, { error: 'missing', values, fulfillChecked })
+    if (made) await tagSelfMade(DB, id, who)
     notifyIndexNow(event, { entries: [id], ...(fulfillSourceId ? { sources: [fulfillSourceId] } : {}) })
     archiveCited(event, person.id, [fields])
     redirect(303, `/${event.params.locale}/${recordCode(id)}`)
