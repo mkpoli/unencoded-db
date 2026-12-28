@@ -5,7 +5,7 @@
 // Nothing here touches the network or the page, so it runs in the browser, on the server and in tests.
 import { idsAtLevel, isNode, parse, unalias, type IdsPart } from 'ids-input'
 import { assimilationEquivalents } from 'han-compose/assimilation-forms'
-import { composeKeepingShapes } from './ids'
+import { canonicalizeIds, composeKeepingShapes } from './ids'
 import { radicalEquivalent } from './radicals'
 import { treeOf, write, type Tree } from './similar'
 
@@ -110,7 +110,7 @@ function named(typed: string) {
  */
 export function structurePattern(text: string): string[] | null {
   const typed = composeKeepingShapes(text).replace(/\s+/gu, '')
-  const term = [...opened(named(typed))].map(radicalEquivalent).join('')
+  const term = canonicalizeIds([...opened(named(typed))].map(radicalEquivalent).join(''))
   if (!isOperator([...term][0])) return null
   const read = parse(term, { open: true })
   if (read.problem || !isNode(read.tree)) return null

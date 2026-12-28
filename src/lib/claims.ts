@@ -122,7 +122,7 @@ export function parseClaims(raw: unknown): Claim[] | null {
   if (!Array.isArray(value) || value.length > CLAIMS_MAX) return null
   // Older snapshots stored categories as `genre` claims or alternate IDS spellings; fold them into canonical form.
   const seenTags = new Set<string>()
-  const seenIds = new Map<string, Record<string, unknown>>()
+  const seenIds = new Map<string, { claim: Record<string, unknown>; respelled: boolean }>()
   const normalized: unknown[] = []
   for (const item of value) {
     if (!plain(item)) { normalized.push(item); continue }
@@ -135,21 +135,23 @@ export function parseClaims(raw: unknown): Claim[] | null {
     }
     if (item.kind === 'ids' && typeof item.value === 'string') {
       const cleaned = cleanIds(item.value)
-      const prior = seenIds.get(cleaned)
-      if (prior) {
-        // Merge sightings from duplicate spellings onto the kept claim without exceeding the limit.
+      const seen = seenIds.get(cleaned), respelled = cleaned !== item.value
+      if (seen && (respelled || seen.respelled)) {
+        // Merge sightings from duplicate spellings onto the kept claim without exceeding the limit. Claims
+        // that already agreed in spelling stay apart, since each may hold a layout of its own.
+        const prior = seen.claim
         if (Array.isArray(prior.sightings) && Array.isArray(item.sightings)) {
           prior.sightings = [...new Set([...prior.sightings, ...item.sightings])].slice(0, CLAIM_SIGHTINGS_MAX)
         }
         continue
       }
-      const nextItem: Record<string, unknown> = cleaned !== item.value
+      const nextItem: Record<string, unknown> = respelled
         ? (() => {
             const carried = plain(item.data) && item.data.layout ? carryLayout(cleanLayout(item.data.layout, item.value), item.value, cleaned) : null
             return { ...item, value: cleaned, data: carried ? { layout: carried } : null, ...(Array.isArray(item.sightings) ? { sightings: [...item.sightings] } : {}) }
           })()
         : { ...item, ...(Array.isArray(item.sightings) ? { sightings: [...item.sightings] } : {}) }
-      seenIds.set(cleaned, nextItem)
+      if (!seen) seenIds.set(cleaned, { claim: nextItem, respelled })
       normalized.push(nextItem)
       continue
     }

@@ -565,6 +565,11 @@ describe('headless 鬼 normalization', () => {
     expect(result).toEqual({ claims: [claim('ids', '⿰云⿷⿱田儿厶', { layout: { '0': [1, 0, 0, 1, 12, 0] } })] })
   })
 
+  test('parseClaims keeps two claims of one spelling that hold their own layouts', () => {
+    const claim = (key: string, x: number) => ({ key, kind: 'ids', value: '⿰木木', data: { layout: { '0': [1, 0, 0, 1, x, 0] } }, sightings: [], under: [] })
+    expect(parseClaims([claim('aaaaaaaa', 10), claim('bbbbbbbb', 20)])?.map(({ data }) => data)).toEqual([{ layout: { '0': [1, 0, 0, 1, 10, 0] } }, { layout: { '0': [1, 0, 0, 1, 20, 0] } }])
+  })
+
   test('parseClaims upgrades legacy snapshots containing ⿱田⿺儿厶, carries valid layout, and merges sightings on dedup', () => {
     const legacy = [
       { key: 'aaaaaaaa', kind: 'ids', value: '⿰云⿱田⿺儿厶', data: { layout: { '0': [1, 0, 0, 1, 10, 0], '1.1.0': [1, 0, 0, 1, 5, 0] } }, sightings: [1], under: [] },
