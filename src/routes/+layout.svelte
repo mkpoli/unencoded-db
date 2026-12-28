@@ -15,6 +15,8 @@
   let { data, children } = $props()
 
   const path = $derived(page.url.pathname.replace(/^\/[^/]+/, ''))
+  // Pages that are nothing but a form for adding or editing stay closed to somebody who is held.
+  const writes = $derived(/\/(new|batch|edit|move|split|remove|links|duplicate)$/.test(page.route.id ?? ''))
   const localeSearch = $derived(path === '' ? cleanBrowseSearch(page.url.search) : page.url.search)
   const isRecord = $derived(parseRecordUrlCode(path.split('/')[1] ?? '') !== null)
   const section = $derived(path.startsWith('/favourites') ? 'favourites' : path.startsWith('/blocks') ? 'blocks' : path.startsWith('/data') ? 'data' : path === '/u' || path.startsWith('/u/') ? 'people' : path.startsWith('/duplicates') ? 'duplicates' : path.startsWith('/homographs') ? 'homographs' : path.startsWith('/retired') ? 'retired' : path.startsWith('/mcp') ? 'mcp' : path.startsWith('/history') ? 'history' : path.startsWith('/source') ? 'sources' : path.startsWith('/radicals') || path.startsWith('/part/') ? 'parts' : path.startsWith('/tags') ? 'tags' : path.startsWith('/chronology') ? 'chronology' : path.startsWith('/map') ? 'map' : path.startsWith('/fonts') ? 'fonts' : path.startsWith('/input') ? 'input' : path.startsWith('/about') ? 'about' : path === '' || path === '/' || isRecord ? 'browse' : '')
@@ -182,7 +184,7 @@
 
 <main>
   {#if data.hold}<HoldNotice hold={data.hold} />{/if}
-  {@render children()}
+  {#if !data.hold || !writes}{@render children()}{/if}
 </main>
 
 <footer class="site-footer">

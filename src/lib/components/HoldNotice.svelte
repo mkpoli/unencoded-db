@@ -20,7 +20,7 @@
 </section>
 
 <style>
-  .hold { display: flex; flex-direction: column; gap: 8px; margin: 16px var(--page-gutter) 0; padding: 16px 20px; border: 1px solid var(--line); border-inline-start: 4px solid var(--accent); border-radius: 10px; background: var(--surface) }
+  .hold { display: flex; flex-direction: column; gap: 8px; margin: 16px var(--page-gutter) 0; padding: 16px 20px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface) }
   p { margin: 0 }
   .note { white-space: pre-wrap; overflow-wrap: anywhere }
   .links { display: flex; flex-wrap: wrap; gap: 6px 16px }

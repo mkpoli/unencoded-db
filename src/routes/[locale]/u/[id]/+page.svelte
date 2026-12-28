@@ -80,7 +80,7 @@
       <details open={Boolean(form && 'hold' in form)}>
         <summary>{t('hold.give')}</summary>
         <form class="merge" method="POST" action="?/hold">
-          <div class="field"><label for="hold-records">{t('nav.browse')}</label><input id="hold-records" class="input" name="records" required autocomplete="off" placeholder="R+0006, R+0007" value={form && 'hold' in form ? form.records : ''} /></div>
+          <div class="field"><label for="hold-records">{t('nav.browse')}</label><input id="hold-records" class="input" name="records" autocomplete="off" placeholder="R+0006, R+0007" value={form && 'hold' in form ? form.records : ''} /></div>
           <div class="field"><label for="hold-note">{t('hold.reason')}</label><textarea id="hold-note" class="input" name="note" rows="3" required maxlength={WARNING_NOTE_MAX}>{form && 'hold' in form ? form.note : ''}</textarea></div>
           {#if form && 'hold' in form && form.hold}<p class="notice bad" role="alert">{t(({ records: 'warning.unknown', note: 'hold.noReason', moderator: 'hold.moderator', warning: 'hold.warnFirst', held: 'hold.already', missing: 'error.notFound' } as const)[form.hold])}</p>{/if}
           <div class="row"><button class="button" name="kind" value="pause">{t('hold.pause')}</button>{#if data.admin}<button class="button danger" name="kind" value="stop">{t('hold.stop')}</button>{/if}</div>

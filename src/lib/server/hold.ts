@@ -34,9 +34,10 @@ export async function hold(db: D1Database, id: string, by: Person, kind: HoldKin
   if (kind === 'pause' && !person.warned) return 'warning'
   const at = new Date(), days = PAUSE_DAYS[Math.min(person.pauses, PAUSE_DAYS.length - 1)]
   const made = await db.prepare(`INSERT INTO holds(person, kind, at, by, note, records, until, ip_hash) SELECT ?1, ?3, ?2, ?4, ?5, ?6, ?7, ?8
-    WHERE NOT EXISTS (SELECT 1 FROM holds h WHERE h.person = ?1 AND ${STANDS} AND (h.kind = 'stop' OR ?3 = 'pause')) RETURNING id`)
+    WHERE NOT EXISTS (SELECT 1 FROM holds h WHERE h.person = ?1 AND ${STANDS} AND (h.kind = 'stop' OR ?3 = 'pause')) AND EXISTS (SELECT 1 FROM people WHERE id = ?1 AND merged_into IS NULL) RETURNING id`)
     .bind(id, at.toISOString(), kind, by.id, note, JSON.stringify(records), kind === 'pause' ? new Date(at.getTime() + days * 86_400_000).toISOString() : null, person.atlas_sub ? null : person.ip_hash).first()
-  return made ? 'done' : 'held'
+  if (made) return 'done'
+  return await db.prepare('SELECT 1 FROM people WHERE id = ? AND merged_into IS NULL').bind(id).first() ? 'held' : 'missing'
 }
 
 /** Ends a hold before its time. `stops` says whether whoever asks may lift a stop. */

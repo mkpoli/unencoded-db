@@ -102,3 +102,15 @@ test('the address of a person of whom only refused records are known holds too',
   await pause()
   expect(await ask(null, undefined, '', salt)).toBe('signin')
 })
+
+test('nobody is held under a name they gave up in the meantime', async () => {
+  const { db, maker, other, moderator } = await world()
+  await warn(db, maker.id, moderator, 'Please add sources', [])
+  const racing = { prepare: (sql: string) => {
+    const made = db.prepare(sql)
+    if (!sql.startsWith('INSERT INTO holds')) return made
+    return { bind: (...values: unknown[]) => ({ first: async () => { await joinPerson(db, maker.id, other.id); return made.bind(...values).first() } }) }
+  } } as unknown as D1Database
+  expect(await hold(racing, maker.id, moderator, 'pause', 'No sources', [])).toBe('missing')
+  expect(await holdOf(db, other)).toBeNull()
+})

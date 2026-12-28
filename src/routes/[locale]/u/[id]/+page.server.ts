@@ -64,7 +64,8 @@ export const actions: Actions = {
     const by = event.locals.person!
     if (kind === 'stop' && !by.admin) error(403)
     const db = env(event).DB, again = (hold: 'records' | 'note' | HoldRefusal) => fail(400, { hold, records: typed, note })
-    const records = await recordsNamed(db, typed)
+    // Somebody whose records were all refused has none to name.
+    const records = typed.trim() ? await recordsNamed(db, typed) : []
     if (!records) return again('records')
     if (!note) return again('note')
     const done = await hold(db, event.params.id, by, kind, note, records)
