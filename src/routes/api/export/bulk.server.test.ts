@@ -56,14 +56,14 @@ test('the CSV file has a row for every piece of evidence and one for an empty re
   expect(rows[0]).toContain('"one.png; two.png"')
 })
 
-test('the CSV file puts closeness last, and the JSON file carries it with each piece of evidence', async () => {
+test('the CSV file puts closeness and the response last, and the JSON file carries it with each piece of evidence', async () => {
   const { db, raw } = fixture()
-  raw.exec("UPDATE sightings SET closeness = 'primary' WHERE place = 'source 0'")
+  raw.exec("UPDATE sightings SET closeness = 'primary', reaction_by = '甲', reaction_where = 'https://example.test/r' WHERE place = 'source 0'")
   const [head, first] = (await (await GET(event(db, '/api/export?format=csv'))).text()).split('\r\n')
-  expect(head.split(',').slice(-4)).toEqual(['"vias"', '"images"', '"cites"', '"closeness"'])
-  expect(first.endsWith(',"primary"')).toBe(true)
+  expect(head.split(',').slice(-6)).toEqual(['"vias"', '"images"', '"cites"', '"closeness"', '"reaction_by"', '"reaction_where"'])
+  expect(first.endsWith(',"primary","甲","https://example.test/r"')).toBe(true)
   const body = await (await GET(event(db))).json() as any
-  expect(body.entries[0].evidence[0].closeness).toBe('primary')
+  expect(body.entries[0].evidence[0]).toMatchObject({ closeness: 'primary', reaction_by: '甲', reaction_where: 'https://example.test/r' })
   expect(body.entries[0].evidence[1].closeness).toBeNull()
 })
 

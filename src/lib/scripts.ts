@@ -72,3 +72,6 @@ export const SIGHTING_START = 'sighting_start'
 
 export const NEEDS = ['image', 'ids', 'source', 'unseen', 'derived'] as const
 export type Need = (typeof NEEDS)[number]
+
+/** The tag of a character its author made up. Its evidence says where it was published and who took it up. */
+export const SELF_MADE_TAG = '自造字'

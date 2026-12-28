@@ -1,5 +1,6 @@
 <script lang="ts">
   import Seo from '$lib/components/Seo.svelte'
+  import EvidenceRule from '$lib/components/EvidenceRule.svelte'
   import PictureList from '$lib/components/PictureList.svelte'
   import SightingFields from '$lib/components/SightingFields.svelte'
   import CharacterFields from '$lib/components/CharacterFields.svelte'
@@ -14,7 +15,7 @@
   import { compositionOf, newClaim, primaryLayoutOf, valuesOf } from '$lib/claims'
   import { ADD_SIGHTINGS_MAX, MEDIA_MAX } from '$lib/limits'
   import { overweight } from '$lib/weigh'
-  import { SIGHTING_START } from '$lib/scripts'
+  import { SELF_MADE_TAG, SIGHTING_START } from '$lib/scripts'
   import { loadSeedPictures } from '$lib/seed-pictures'
   import { href, locale, media, t } from '$lib/t'
   import type { Fill } from '$lib/encoded'
@@ -123,6 +124,8 @@
   // A field the browser rejects, or one the server names, is marked and brought into view. The server
   // error arrives with the rejected form, so the page opens the line and section that holds the field.
   let invalidRevealed = false
+  // These notes say what to change, so they stay in view above the marked fields.
+  const NOTED = new Set(['compositionLink', 'ownLink'])
   const FIELD_SELECTORS: Record<string, string[]> = {
     ids: ['.descriptions input:not([type="hidden"])'],
     readings: ['input[name="reading_doculect"]', 'input[name="reading"]', 'textarea[name="meaning"]'],
@@ -142,7 +145,7 @@
       const place = inSighting('input[name="place"]')
       return place ? { target: place, marks: [place] } : null
     }
-    if (error === 'evidence' || error === 'compositionLink') {
+    if (error === 'evidence' || NOTED.has(error)) {
       const url = inSighting('input[name="url"]'), pictures = inSighting('[data-pictures]')
       const target = url ?? pictures
       return target ? { target, marks: [url, pictures].filter((item): item is HTMLElement => Boolean(item)) } : null
@@ -152,6 +155,11 @@
       if (!pictures) return null
       const files = [...pictures.querySelectorAll<HTMLInputElement>('input[type="file"]')]
       return { target: files[0] ?? pictures, marks: [pictures, ...files] }
+    }
+    if (error === 'selfMade') {
+      const box = inSighting('input[name="self_made"]'), marks = ['reaction_by', 'reaction_where', 'url'].map(name => inSighting(`input[name="${name}"]`)).filter((item): item is HTMLInputElement => item instanceof HTMLInputElement && !item.value.trim())
+      const target = marks[0] ?? box
+      return target ? { target, marks } : null
     }
     if (error === 'viaSource' || error === 'viaImage') {
       const field = inSighting(`input[name="${error === 'viaSource' ? 'via_author' : 'via_image'}"]`)
@@ -230,8 +238,7 @@
     await tick()
     const found = errorField(error, sighting)
     for (const mark of found?.marks ?? []) mark.setAttribute('aria-invalid', 'true')
-    // This note says what to change, so it stays in view above the marked fields.
-    if (found && error !== 'compositionLink') await reveal(found.target)
+    if (found && !NOTED.has(error)) await reveal(found.target)
     else notice?.focus()
   }
 
@@ -271,6 +278,7 @@
     </section>
     <section class="panel"><SenseFields {evidence} {senses} /></section>
     <section class="group"><h2>{t('entry.sightings')}</h2>
+      <EvidenceRule />
       {#each sightings as item, index (item.key)}
         <fieldset class="panel sighting" bind:this={sections[item.key]} tabindex="-1" data-sighting>
           <legend>{t('add.sighting', { n: index + 1 })}</legend>
@@ -280,6 +288,7 @@
           <SightingFields
             bind:this={fieldRefs[item.key]}
             values={item.seen}
+            made={form?.error === 'selfMade' && index === (form.sighting || 1) - 1 && valuesOf(claims, 'tag').includes(SELF_MADE_TAG)}
             batchSiblings={sightings.length > 1 ? sightings.flatMap((other, otherIndex) => other.key === item.key ? [] : [{ place: otherIndex + 1, label: t('add.sighting', { n: otherIndex + 1 }), ...sightingDates[other.key] }]) : []}
             onphotos={files => lists[item.key]?.offer(files)}
             onsource={id => sightingSources[item.key] = id}

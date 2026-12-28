@@ -31,6 +31,24 @@ a claim to check against the image.
 Readings, meanings, variant relations and status are claims, each with its evidence and its author.
 Claims may disagree; none of them removes a record.
 
+## Published evidence
+
+Every record needs evidence that the character was published: a book, an inscription, a print, or a web page
+with its author and date. An IDS tool, "I made it" or "unknown" is no source, and the compendium itself never
+counts as evidence. A new record needs one sighting that carries it; the server refuses the save otherwise.
+A page of this site is refused as a source in every form and tool, on a new sighting and on an edited one.
+
+A character may be self-made when its evidence shows two things: the public, traceable place it was published
+in, and a response by somebody else (`reaction_by`, `reaction_where`). Such a record takes the tag 自造字.
+Diaries and drafts nobody else can see do not count.
+The tag is refused without such evidence, and the last sighting that shows it cannot lose it while the tag stands.
+
+Weak evidence is kept and marked with the tag 证据薄弱. A record without evidence is retired, as is one whose
+character was plainly made at random, without reading, meaning, or practical or artistic value, even if it was
+published and drew a response.
+
+The rules for readers are on `/rules`, in every language of the site. Change `RULES_CHANGED` with their text.
+
 ## Trace to the original
 
 Prefer the earliest attestation in its original source, with author, title, publisher, date and

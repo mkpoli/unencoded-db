@@ -5,7 +5,7 @@ import { error, fail, redirect, type RequestEvent } from '@sveltejs/kit'
 import { addComment, cleanComment, commentsOf, setCommentHidden } from '$lib/server/comments'
 import { isDescription } from 'ids-input'
 import { cleanIds, encodedCharacter } from '$lib/ids'
-import { earliestSighting, editEntry, evidenceOrder, getEntry, putBackEntry, radicalCounts, readEntryFields, retiredAt } from '$lib/server/entries'
+import { earliestSighting, editEntry, evidenceOrder, getEntry, putBackEntry, radicalCounts, readEntryFields, retiredAt, tagsUnproven } from '$lib/server/entries'
 import { readNewTag } from '$lib/tags'
 import { encodingsOf, newClaim, shapeCodeClaimsOf, valuesOf } from '$lib/claims'
 import { resolveShapeCodes, type ResolvedShapeCode } from '$lib/server/shape-codes'
@@ -147,6 +147,7 @@ export const actions: Actions = {
     if (fresh === 'invalid') return fail(400, { error: 'tag', values })
     const rev = positiveId(String(form.get('rev') ?? ''))
     if (!rev || rev !== found.entry.rev) return fail(409, { error: 'conflict', values })
+    if (tagsUnproven(found.claims, values.claims, found.sightings)) return fail(400, { error: 'selfMade', values })
     const person = await writer(event, DB)
     const summary = String(form.get('summary') ?? '').trim().slice(0, 500) || null
     const who = { actor: person.id, ip: await ipHash(event) }

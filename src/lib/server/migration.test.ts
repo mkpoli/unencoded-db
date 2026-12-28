@@ -977,7 +977,7 @@ test('0082 retires existing service identities without touching namesakes or los
   const raw = new Database(':memory:')
   raw.exec('PRAGMA foreign_keys = ON')
   for (const name of readdirSync(join(import.meta.dir, '../../../migrations')).sort()) {
-    if (name < '0082' || name === '0083_entry_fts.sql' || name === '0084_part_script.sql' || name === '0087_status_of.sql' || name === '0090_sighting_book_order.sql' || name === '0091_entry_shape_codes.sql') raw.exec(migration(name))
+    if (name < '0082' || name === '0083_entry_fts.sql' || name === '0084_part_script.sql' || name === '0087_status_of.sql' || name === '0090_sighting_book_order.sql' || name === '0091_entry_shape_codes.sql' || name === '0096_evidence_reaction.sql') raw.exec(migration(name))
   }
   raw.exec(`INSERT INTO people(id, name, agent, created_at) VALUES
     ('00000000a71a', 'Shared', 1, '2026'), ('00000000a4c1', 'Archive', 1, '2026'),

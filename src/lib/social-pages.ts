@@ -23,6 +23,7 @@ export const SOCIAL_PAGES = {
   duplicates: { path: '/duplicates', title: 'duplicates.title', publicTitle: true },
   homographs: { path: '/homographs', title: 'homographs.title', publicTitle: true },
   retired: { path: '/retired', title: 'retired.title', publicTitle: true },
+  rules: { path: '/rules', title: 'rules.title', publicTitle: true },
   report: { path: '/[code=recordCode]/report', title: 'report.title' },
   'remove-record': { path: '/[code=recordCode]/remove', title: 'entry.removeLink' },
   'edit-evidence': { path: '/[code=recordCode]/sighting/[sighting]/edit', title: 'sighting.edit' },

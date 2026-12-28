@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ReactionFacts from '$lib/components/ReactionFacts.svelte'
   import AgentBadge from '$lib/components/AgentBadge.svelte'
   import RetireGate from '$lib/components/RetireGate.svelte'
   import RelatedRecords from '$lib/components/RelatedRecords.svelte'
@@ -634,6 +635,7 @@
         <dl class="facts">{#each sourceFields as field}{#if sighting[field.key]}<div><dt>{t(field.label)}</dt><dd>{#if field.key === 'report_date' || field.key === 'original_date'}<EvidenceDate text={sighting[field.key]} reading={data.dates.get(sighting[field.key] ?? '')} />{:else if field.key === 'source_kind'}{kindName(sighting.source_kind)}{:else if field.key === 'publication_kind'}{t(`publicationKind.${sighting.publication_kind}`)}{:else}{sighting[field.key]}{/if}</dd></div>{/if}{/each}
           {#if contexts.length}<div><dt>{t('field.context')}</dt><dd>{contexts.map(context => t(`context.${context}`)).join(' · ')}</dd></div>{/if}
           {#if sighting.style}<div><dt>{t('field.style')}</dt><dd>{t(`style.${sighting.style}`)}</dd></div>{/if}
+          <ReactionFacts by={sighting.reaction_by} where={sighting.reaction_where} />
           {#if sighting.location || (sighting.lat != null && sighting.lng != null)}
             <div>
               <dt>{t('field.location')}</dt>

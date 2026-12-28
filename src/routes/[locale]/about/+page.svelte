@@ -9,7 +9,7 @@
 <div class="page narrow stack">
   <h1>{t('about.title')}</h1>
   <p>{t('about.what')}</p>
-  <section class="stack"><h2>{t('about.howTitle')}</h2><p>{t('about.how')}</p></section>
+  <section class="stack"><h2>{t('about.howTitle')}</h2><p>{t('about.how')}</p><div class="row"><a class="text-link" href={href('/rules')}>{t('rules.title')}</a></div></section>
   <section class="stack">
     <h2>{t('about.dataTitle')}</h2>
     <p>{t('about.data')}</p>
