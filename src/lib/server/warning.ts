@@ -12,7 +12,7 @@ const OPEN = 'confirmed_at IS NULL AND cleared_at IS NULL'
 // What still lacks a source of what a warning names. Numbers put back and characters recorded since are settled. A
 // number a moderator hid outright is no longer named.
 async function standing(db: D1Database, person: string, records: readonly WarnedRecord[]): Promise<WarnedRecord[]> {
-  const { results } = await db.prepare(`SELECT e.id, e.ids FROM json_each(?2) j JOIN entries e ON e.id = j.value WHERE e.hidden_at IS NOT NULL AND e.removed_by IS NOT NULL AND NOT ${RECORDED('e.ids', 'e.id')}
+  const { results } = await db.prepare(`SELECT e.id, e.ids FROM json_each(?2) j JOIN entries e ON e.id = j.value WHERE ${RETIRED}
     UNION ALL SELECT NULL, ids FROM refusals WHERE person = ${ACCOUNT} AND ids IN (SELECT value FROM json_each(?3))`)
     .bind(person, JSON.stringify(records.flatMap(item => item.id ?? [])), JSON.stringify(records.flatMap(item => item.id ? [] : item.ids ?? ''))).all<{ id: number | null; ids: string | null }>()
   return records.flatMap(item => {
@@ -20,18 +20,25 @@ async function standing(db: D1Database, person: string, records: readonly Warned
     return row ? [row.id ? { id: row.id, ids: row.ids } : { ids: row.ids ?? '' }] : []
   })
 }
+// How many characters these are: two records of one character count once.
+const characters = (records: readonly WarnedRecord[]) => new Set(records.map(item => item.ids || (item.id ? `#${item.id}` : ''))).size
 // Whether the catalogue holds another record in use with this description.
 const RECORDED = (ids: string, id: string) => `EXISTS (SELECT 1 FROM claims c JOIN entries n ON n.id = c.entry_id WHERE c.kind = 'ids' AND c.value = ${ids} AND n.id <> ${id} AND n.hidden_at IS NULL AND n.merged_into IS NULL)`
 
+// A record that somebody else retired for want of a source, and that is still retired and not recorded anew.
+const RETIRED = `e.removed_by IS NOT NULL AND e.hidden_at IS NOT NULL AND e.removed_by NOT IN (SELECT id FROM people WHERE id = ${ACCOUNT} OR merged_into = ${ACCOUNT}) AND NOT ${RECORDED('e.ids', 'e.id')}
+  AND (SELECT json_extract(snapshot, '$.reason') FROM revisions WHERE entry_id = e.id AND sighting_id IS NULL AND kind = 'hide' ORDER BY id DESC LIMIT 1) IN (${SOURCELESS.map(reason => `'${reason}'`).join(',')})`
+
 // The warnings a person has yet to confirm, the oldest first, each with what still lacks a source, and the ids of those
 // the site gave that have settled.
+const OPEN_READ = 10
 async function openOnes(db: D1Database, person: string) {
-  const { results } = await db.prepare(`SELECT id, at, by, note, records FROM warnings WHERE person = ${ACCOUNT} AND ${OPEN} ORDER BY id`).bind(person).all<Stored>()
+  const { results } = await db.prepare(`SELECT id, at, by, note, records FROM warnings WHERE person = ${ACCOUNT} AND ${OPEN} ORDER BY id LIMIT ${OPEN_READ}`).bind(person).all<Stored>()
   const open: Warning[] = [], settled: number[] = []
   for (const row of results) {
     const warning = read(row), left = await standing(db, person, warning.records)
     if (row.by) open.push({ ...warning, records: warning.records.map(item => left.find(other => item.id && other.id === item.id) ?? item) })
-    else if (left.length < WARN_AT) settled.push(row.id)
+    else if (characters(left) < WARN_AT) settled.push(row.id)
     else open.push({ ...warning, records: left })
   }
   return { open, settled }
@@ -52,10 +59,7 @@ async function settle(db: D1Database, person: string) {
 // What has gathered since a time: records of theirs and of their agents that somebody else retired for want of a source
 // and that are still retired, and new ones the site refused.
 const LAPSES = `WITH mine AS (SELECT id FROM people WHERE id = ${ACCOUNT} UNION SELECT id FROM people WHERE merged_into = ${ACCOUNT})
-  SELECT e.id, e.ids, e.hidden_at AS at FROM mine JOIN entries e INDEXED BY entries_retired_by_creator ON e.created_by = mine.id AND e.hidden_at > ?2
-    JOIN revisions r ON r.id = (SELECT id FROM revisions WHERE entry_id = e.id AND sighting_id IS NULL AND kind = 'hide' ORDER BY id DESC LIMIT 1)
-    WHERE e.removed_by IS NOT NULL AND e.hidden_at IS NOT NULL AND e.removed_by NOT IN (SELECT id FROM mine) AND NOT ${RECORDED('e.ids', 'e.id')}
-      AND json_extract(r.snapshot, '$.reason') IN (${SOURCELESS.map(reason => `'${reason}'`).join(',')})
+  SELECT e.id, e.ids, e.hidden_at AS at FROM mine JOIN entries e INDEXED BY entries_retired_by_creator ON e.created_by = mine.id AND e.hidden_at > ?2 WHERE ${RETIRED}
   UNION ALL SELECT NULL, f.ids, f.at FROM refusals f WHERE f.person = ${ACCOUNT} AND f.at > ?2
   ORDER BY 3 DESC LIMIT ${NAMED}`
 
@@ -70,19 +74,19 @@ export async function gather(db: D1Database, person: string) {
   // A character retired and then refused is one character, named by its number.
   const retired = results.filter(row => row.id !== null), known = new Set(retired.map(row => row.ids))
   const records: WarnedRecord[] = [...retired.map(row => ({ id: row.id! })), ...results.filter(row => row.id === null && !known.has(row.ids)).map(row => ({ ids: row.ids ?? '' }))]
-  if (new Set([...retired.map(row => row.ids ?? `#${row.id}`), ...records.flatMap(item => item.id ? [] : item.ids!)]).size < WARN_AT) return
-  await db.prepare(`INSERT INTO warnings(person, at, records) SELECT ${ACCOUNT}, ?2, ?3 WHERE NOT EXISTS (SELECT 1 FROM warnings WHERE person = ${ACCOUNT} AND ${OPEN})`)
-    .bind(person, new Date(now).toISOString(), JSON.stringify(records)).run()
+  if (characters(results.map(row => row.id === null ? { ids: row.ids ?? '' } : { id: row.id, ids: row.ids })) < WARN_AT) return
+  await db.prepare(`INSERT INTO warnings(person, at, records) SELECT ${ACCOUNT}, ?2, ?3 WHERE NOT EXISTS (SELECT 1 FROM warnings WHERE person = ${ACCOUNT} AND (${OPEN} OR confirmed_at > ?4))`)
+    .bind(person, new Date(now).toISOString(), JSON.stringify(records), since).run()
 }
 
 type Described = readonly string[]
 const trimmed = (ids: Described) => ids.map(item => item.trim())
 
-/** Keeps that a new record was refused for want of a source. The same character counts once, and old ones are dropped. */
+/** Keeps that a new record was refused for want of a source. The same character counts once, and old ones are dropped unless a warning still names them. */
 export async function recordRefusal(db: D1Database, person: Pick<Person, 'id'>, ids: Described) {
   const now = Date.now()
   await db.batch([
-    db.prepare(`DELETE FROM refusals WHERE person = ${ACCOUNT} AND at < ?2`).bind(person.id, new Date(now - WARN_DAYS * 86_400_000).toISOString()),
+    db.prepare(`DELETE FROM refusals WHERE person = ${ACCOUNT} AND at < ?2 AND NOT EXISTS (SELECT 1 FROM warnings WHERE person = ${ACCOUNT} AND ${OPEN})`).bind(person.id, new Date(now - WARN_DAYS * 86_400_000).toISOString()),
     db.prepare(`INSERT INTO refusals(person, ids, at) VALUES(${ACCOUNT}, ?2, ?3) ON CONFLICT(person, ids) DO UPDATE SET at = excluded.at`).bind(person.id, trimmed(ids)[0] ?? '', new Date(now).toISOString()),
   ])
   await gather(db, person.id)
@@ -104,7 +108,8 @@ export async function heed(db: D1Database, person: Pick<Person, 'id'> | null | u
   if (adding.length && adding.every(ids => ids.length ? trimmed(ids).some(item => named.has(item)) : named.has(''))) return null
   if (String(confirmed ?? '') !== String(open.id)) return open
   await db.prepare(`UPDATE warnings SET confirmed_at = ?2 WHERE id = ?3 AND person = ${ACCOUNT} AND confirmed_at IS NULL`).bind(person.id, new Date().toISOString(), open.id).run()
-  return null
+  // Another one may be waiting behind it.
+  return openWarning(db, person)
 }
 
 /** A moderator warns a person by hand, naming records. */
