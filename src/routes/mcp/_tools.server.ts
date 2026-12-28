@@ -23,7 +23,7 @@ import { candidates } from '$lib/server/candidates'
 import { addComment, cleanComment, commentsOf, setCommentHidden } from '$lib/server/comments'
 import { createTag, implyTag, moveTag, noteTag, renameTag, tagList, taxonomy, unimplyTag } from '$lib/server/tags'
 import { exactTagMatches, extractHashTags } from '$lib/tag-search'
-import { addSighting, CITATION_FIELDS, citesEvidence, CiteValidationError, createEntry, describedBy, editEntry, editSighting, editSource, ENTRY_HISTORY_PAGE, getEntry, getEntryRow, getSighting, getVisibleSource, heldPictures, history, linkedSightings, linkSightings, list, mediaVisible, mergeEntry, mergedInto, moveSighting, namedVias, openReports, preserveHiddenCites, putBackEntry, putBackSighting, rawCitesOfSighting, readBoxes, readCitationFields, readEntryFields, readSightingFields, redactRevision, removeEntry, removeSighting, resolveReport, restoreSighting, sameIds, SEARCH_LENGTH_MAX, SEARCH_TEXT_TERMS_MAX, setHidden, SHARED_SYNC_MAX, SIGHTING_FIELDS, SightingLimitError, SIGHTINGS_MAX, splitSighting, standsAlone, syncLinkedSightings, unmergeEntry, validateBatchCites, validateCiteTargets, viaKey, viaRows, type Cite, type SightingFields, type StoredImage, type ViaPicture } from '$lib/server/entries'
+import { addSighting, CITATION_FIELDS, citesEvidence, CiteValidationError, createEntry, describedBy, editEntry, editSighting, editSource, ENTRY_HISTORY_PAGE, getEntry, getEntryRow, getSighting, getVisibleSource, heldPictures, history, linkedSightings, linkSightings, list, mediaVisible, mergeEntry, mergedInto, moveSighting, namedVias, namesSource, openReports, preserveHiddenCites, putBackEntry, putBackSighting, rawCitesOfSighting, readBoxes, readCitationFields, readEntryFields, readSightingFields, redactRevision, removeEntry, removeSighting, resolveReport, restoreSighting, sameIds, SEARCH_LENGTH_MAX, SEARCH_TEXT_TERMS_MAX, setHidden, SHARED_SYNC_MAX, SIGHTING_FIELDS, SightingLimitError, SIGHTINGS_MAX, splitSighting, standsAlone, syncLinkedSightings, unmergeEntry, validateBatchCites, validateCiteTargets, viaKey, viaRows, type Cite, type SightingFields, type StoredImage, type ViaPicture, retiredAt } from '$lib/server/entries'
 import { chargeWrites, env, guardWrite, ipHash } from '$lib/server/guard'
 import { archiveCited } from '$lib/server/archive'
 import { checkInk, checkQuotes, checkReadings, checkRepeats, type MarkedPicture, type View } from '$lib/server/entry-check'
@@ -34,6 +34,8 @@ import { MAX_IMAGE, prepareImage, sniff } from '$lib/server/image'
 import { pagesOf } from '$lib/pdf-pages'
 import { boxesOf } from '$lib/picture'
 import { heavyJpx, isPdf, JPX_PIXELS, PDF_SIDE, renderPdfPage } from '$lib/server/pdf'
+import { leadsToHidden, mayPutBack, mayUnmerge, retirementOf, retiring, type Retiring } from '$lib/server/retire'
+import { RETIRE_OVER, RETIRE_REASONS, retireReason } from '$lib/retire'
 import { AGENT_NAME_MAX, agentWriter, cleanAgentName, type AgentSaid } from '$lib/server/people'
 import { entrySnapshot, revisionDates, revisionFields, sightingSnapshot } from '$lib/server/revisions'
 import { editSourceAlias } from '$lib/server/source-aliases'
@@ -634,6 +636,7 @@ async function openRecord(event: RequestEvent, named: unknown) {
   const id = recordId(named)
   const found = id ? await getEntry(env(event).DB, id) : null
   if (!id || !found || found.entry.hidden_at) throw new Refusal(said('missing'))
+  if (found.entry.merged_into && await leadsToHidden(env(event).DB, id)) throw new Refusal(said('missing'))
   if (found.entry.merged_into) throw new Refusal(`${said('merged')} Write to ${recordCode(found.entry.merged_into)} (${found.entry.merged_into}).`)
   return { id, found }
 }
@@ -713,12 +716,13 @@ async function addRecord(event: RequestEvent, input: Json) {
     const keepSeedVias = sighting.vias === undefined && seedViaPictures.size > 0
     const vias = keepSeedVias ? [] : viaPictureItems(items(merged.vias).map(record), form)
     const preview = readSightingFields(form)
-    const hasSeedMedia = Boolean(seedMedia?.length)
-    if (!hasSeedMedia && !items(merged.pictures).length && !vias.some(row => row?.length) && !keepSeedVias && !citesEvidence(preview)) {
+    const pictured = Boolean(seedMedia?.length || items(merged.pictures).length || vias.some(row => row?.length) || keepSeedVias)
+    if (!pictured && !citesEvidence(preview)) {
       throw new Refusal(`Sighting ${index + 1}: ${said('evidence')}`)
     }
-    stated.push({ form, vias, pictures: merged.pictures, cites: preview.cites, seedMedia, seedViaPictures, keepSeedVias, seedVias: merged.vias })
+    stated.push({ form, vias, pictures: merged.pictures, cites: preview.cites, sourced: pictured || namesSource(preview), seedMedia, seedViaPictures, keepSeedVias, seedVias: merged.vias })
   }
+  if (!stated.some(item => item.sourced)) throw new Refusal(said('compositionLink'))
   const badBatchCite = validateBatchCites(stated.map(item => ({ cites: item.cites })))
   if (badBatchCite) throw new Refusal(`Sighting ${badBatchCite.sighting}: ${said(badBatchCite.error)}`)
   for (const [index, item] of stated.entries()) {
@@ -990,14 +994,24 @@ async function editedPictures(event: RequestEvent, held: readonly StoredImage[],
   return pictures
 }
 
+// Why a person may not retire a number or put one back.
+const notYet = ({ changes, signedIn }: Retiring) => signedIn
+  ? `Retiring a number or putting one back takes more than ${RETIRE_OVER} saved changes. This account has ${changes}.`
+  : `Retiring a number or putting one back takes a signed-in Glyph Atlas account with more than ${RETIRE_OVER} saved changes.`
+
 async function removeRecordFrom(event: RequestEvent, input: Json) {
   await guard(event, 'EDITS')
   const { id, found } = await openRecord(event, input.record)
   const rev = revisionOf(input.rev)
   if (found.entry.rev !== rev) throw changed(found.entry.rev)
   const { DB } = env(event)
+  const standing = await retiring(DB, event.locals.person)
+  if (!standing.may) throw new Refusal(notYet(standing))
+  const reason = input.reason === undefined ? 'other' : retireReason(input.reason), note = summaryOf(input)
+  if (!reason) throw new Refusal(`reason must be one of ${RETIRE_REASONS.join(', ')}.`)
+  if (reason === 'other' && !note) throw new Refusal('summary must say why the record is removed, or reason must name why.')
   const person = await agentWriter(event, DB, agentSaid(input))
-  const result = await removeEntry(DB, id, rev, { actor: person.id, ip: await ipHash(event) }, summaryOf(input))
+  const result = await removeEntry(DB, id, rev, { actor: person.id, ip: await ipHash(event) }, reason, note)
   if (result === 'conflict') throw changed((await getEntryRow(DB, id))?.rev ?? rev)
   if (result === 'merged') throw new Refusal(said('merged'))
   if (result !== 'done') throw new Refusal(said('missing'))
@@ -1102,6 +1116,8 @@ async function mergeRecords(event: RequestEvent, input: Json) {
   if (first === second) throw new Refusal(said('self'))
   const from = Math.max(first, second), into = Math.min(first, second)
   const { DB } = env(event)
+  const standing = await retiring(DB, event.locals.person)
+  if (!standing.may) throw new Refusal(notYet(standing))
   const person = await agentWriter(event, DB, agentSaid(input))
   const result = await mergeEntry(DB, from, into, { actor: person.id, ip: await ipHash(event) }, summaryOf(input))
   if (!result.ok) {
@@ -1115,12 +1131,15 @@ async function unmergeRecord(event: RequestEvent, input: Json) {
   await guard(event, 'EDITS')
   const id = recordId(input.record)
   const { DB } = env(event)
+  const retired = id ? await retiredAt(DB, id) : null
   const entry = id ? await getEntryRow(DB, id) : null
   if (!id || !entry || entry.hidden_at) throw new Refusal(said('missing'))
   if (!entry.merged_into) throw new Refusal('That record is not merged into another record.')
   const into = entry.merged_into
+  const standing = await mayUnmerge(DB, event.locals.person, id)
+  if (!mayPutBack(standing)) throw new Refusal(notYet(standing))
   const person = await agentWriter(event, DB, agentSaid(input))
-  if (!await unmergeEntry(DB, id, { actor: person.id, ip: await ipHash(event) })) {
+  if (!await unmergeEntry(DB, id, { actor: person.id, ip: await ipHash(event) }, retired)) {
     throw new Refusal(said('conflict'))
   }
   notifyIndexNow(event, { entries: [id, into] })
@@ -1364,11 +1383,14 @@ async function restoreRevisionTo(event: RequestEvent, input: Json) {
 
   if (input.put_back === true && (input.sighting === undefined || input.sighting === null)) {
     const id = recordId(input.record)
+    const retired = id ? await retiredAt(DB, id) : null
     const found = id ? await getEntry(DB, id) : null
     if (!id || !found || !found.entry.hidden_at || !found.entry.removed_by) throw new Refusal('No contributor-removed record with that id exists.')
     if (found.entry.merged_into) throw new Refusal(said('merged'))
+    const standing = await retiring(DB, event.locals.person, found.entry.removed_by)
+    if (!mayPutBack(standing)) throw new Refusal(notYet(standing))
     const person = await agentWriter(event, DB, agentSaid(input))
-    if (await putBackEntry(DB, id, { actor: person.id, ip: await ipHash(event) }) !== 'done') throw new Refusal(said('missing'))
+    if (await putBackEntry(DB, id, { actor: person.id, ip: await ipHash(event) }, retired) !== 'done') throw new Refusal(said('conflict'))
     notifyIndexNow(event, { entries: [id] })
     return { record: shown(event, id), restored: true }
   }
@@ -1447,6 +1469,7 @@ async function listReportsMod(event: RequestEvent, input: Json) {
       record: shown(event, report.entry_id),
       sighting: report.sighting_id,
       reason: report.reason,
+      ...(report.removal ? { asks_removal: report.removal } : {}), ...(report.merge_with ? { asks_merge_with: shown(event, report.merge_with) } : {}),
       at: report.at,
       by: report.by_name,
       ids: report.ids,
@@ -1527,8 +1550,12 @@ async function getRecord(event: RequestEvent, input: Json) {
   const found = id ? await getEntry(DB, id) : null
   if (!id || !found || (found.entry.hidden_at && !found.entry.removed_by && !showHidden)) throw new Refusal(said('missing'))
   const { entry } = found
+  if (entry.merged_into && !showHidden && await leadsToHidden(DB, id)) throw new Refusal(said('missing'))
   if (entry.merged_into) return { ...shown(event, id), ...(entry.hidden_at ? { hidden: true, removed: Boolean(entry.removed_by) } : {}), merged_into: shown(event, entry.merged_into) }
-  if (entry.hidden_at && !showHidden) return { ...shown(event, id), removed: true }
+  if (entry.hidden_at && !showHidden) {
+    const removal = await retirementOf(DB, id)
+    return { ...shown(event, id), removed: true, ...(removal ? { removed_by: removal.by_name, removed_at: removal.at, reason: removal.reason, summary: removal.note } : {}) }
+  }
   const sightings = showHidden ? found.sightings : found.sightings.filter(sighting => !sighting.hidden_at)
   const visible = new Set(found.sightings.filter(sighting => !sighting.hidden_at).map(sighting => sighting.id))
   const [dates, comments] = await Promise.all([
@@ -1593,6 +1620,7 @@ async function getHistory(event: RequestEvent, input: Json) {
   const showHidden = isModerator(event) && input.include_hidden === true
   const found = id ? await getEntry(DB, id) : null
   if (!id || !found || (found.entry.hidden_at && !found.entry.removed_by && !showHidden)) throw new Refusal(said('missing'))
+  if (found.entry.merged_into && !showHidden && await leadsToHidden(DB, id)) throw new Refusal(said('missing'))
   if (found.entry.merged_into) return { ...shown(event, id), ...(found.entry.hidden_at ? { hidden: true, removed: Boolean(found.entry.removed_by) } : {}), merged_into: shown(event, found.entry.merged_into) }
   const before = input.before === undefined || input.before === null ? null : positiveInt(input.before, 'before')
   const visibleSightings = new Map(found.sightings.filter(sighting => !sighting.hidden_at).map(sighting => [sighting.id, sighting.rev]))
@@ -1829,7 +1857,7 @@ const TOOLS: Tool[] = [
   },
   {
     name: 'add_record', title: 'Add a character', annotations: ADDS, run: addRecord,
-    description: `Add a record for a form no record shows yet, with the sightings it starts from. A form that cannot be described is added without ids and with a picture. ${SIGHTING_RULE} Answers the new record's id, code and page.`,
+    description: `Add a record for a form no record shows yet, with the sightings it starts from. A form that cannot be described is added without ids and with a picture. ${SIGHTING_RULE} A link to the start or composition page of an IDS site (zi.tools, ids.mkpo.li) counts only beside the quoted words of a named author. Answers the new record's id, code and page.`,
     inputSchema: { type: 'object', required: ['sightings', 'agent'], properties: {
       agent: AGENT,
       ...recordFields({ type: 'array', items: { type: 'integer', minimum: 1 }, description: 'The sightings that support this, by their place in `sightings`, from 1.' }),
@@ -1887,9 +1915,10 @@ const TOOLS: Tool[] = [
   },
   {
     name: 'remove_record', title: 'Remove a record', annotations: EDITS, run: removeRecordFrom,
-    description: 'Remove an unnecessary or unsourced record from the catalogue (reversible via restore_revision with put_back: true). Preserves the permanent record code, pictures (out of public reach), and revision history.',
+    description: `Remove an unnecessary or unsourced record from the catalogue and retire its number (reversible via restore_revision with put_back: true). Takes a signed-in account with more than ${RETIRE_OVER} saved changes. Preserves the permanent record code, pictures (out of public reach), and revision history.`,
     inputSchema: { type: 'object', required: ['record', 'rev', 'agent'], properties: {
       agent: AGENT,
+      reason: { type: 'string', enum: [...RETIRE_REASONS], description: 'none: no evidence. self: only this site as evidence. invalid: the evidence does not count. meaningless: made up at random, without reading, meaning or practical or artistic value, even if published. other (default): say why in summary. Weak evidence is not a reason.' },
       record: RECORD,
       rev: REV,
       summary: SUMMARY,
@@ -1934,7 +1963,7 @@ const TOOLS: Tool[] = [
   },
   {
     name: 'merge_records', title: 'Merge duplicate records', annotations: EDITS, run: mergeRecords,
-    description: 'Merge two duplicate records of the exact same written form. The higher-numbered record always merges into the lower-numbered one, moving its evidence and keeping both histories.',
+    description: `Merge two duplicate records of the exact same written form. The higher-numbered record always merges into the lower-numbered one, moving its evidence and keeping both histories, and its number is retired. Takes a signed-in account with more than ${RETIRE_OVER} saved changes.`,
     inputSchema: { type: 'object', required: ['record', 'duplicate_of', 'agent'], properties: {
       agent: AGENT,
       record: RECORD,
@@ -1944,7 +1973,7 @@ const TOOLS: Tool[] = [
   },
   {
     name: 'unmerge_record', title: 'Undo a record merge', annotations: EDITS, run: unmergeRecord,
-    description: 'Undo a merge, separating a merged duplicate record back out with its sightings and claims.',
+    description: `Undo a merge, separating a merged duplicate record back out with its sightings and claims. Takes the account that merged it, or one with more than ${RETIRE_OVER} saved changes.`,
     inputSchema: { type: 'object', required: ['record', 'agent'], properties: {
       agent: AGENT,
       record: { type: 'string', description: 'The merged duplicate record id or code to unmerge.' },
@@ -1999,7 +2028,7 @@ const TOOLS: Tool[] = [
   },
   {
     name: 'restore_revision', title: 'Restore a previous revision', annotations: EDITS, run: restoreRevisionTo,
-    description: 'Restore a previous record revision, restore a sighting\'s previous text (keeping its current pictures), or put back a contributor-removed record or sighting (with put_back: true).',
+    description: 'Restore a previous record revision, restore a sighting\'s previous text (keeping its current pictures), or put back a contributor-removed record or sighting (with put_back: true). Putting back a record takes the same standing as remove_record, or having removed it.',
     inputSchema: { type: 'object', required: ['record', 'agent'], properties: {
       agent: AGENT,
       record: RECORD,

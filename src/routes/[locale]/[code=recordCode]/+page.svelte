@@ -1,5 +1,6 @@
 <script lang="ts">
   import AgentBadge from '$lib/components/AgentBadge.svelte'
+  import RetireGate from '$lib/components/RetireGate.svelte'
   import RelatedRecords from '$lib/components/RelatedRecords.svelte'
   import SourceQuotations from '$lib/components/SourceQuotations.svelte'
   import EvidenceDate from '$lib/components/EvidenceDate.svelte'
@@ -397,28 +398,33 @@
 {#if data.removed}
 <Seo noindex title={t('entry.record', { id: recordCode(entry.id) })} />
 <div class="page narrow stack">
-  <div class="row"><a class="text-link back" href={backHref} onclick={returnToBrowse}>← {t('nav.browse')}</a><a class="text-link" href={href(`/${recordCode(entry.id)}/history`)}>{t('entry.history')}</a><a class="text-link" href={href(`/${recordCode(entry.id)}/report`)}>{t('entry.report')}</a></div>
-  <div class="heading"><div class="stack title"><h1><span class="code">{recordCode(entry.id)}</span> <span class="code-name" lang="zh-Hant">{recordName(entry.id)}</span></h1></div></div>
-  <section class="panel stack removed-notice" role="status">
-    <p>{t('entry.removed')}</p>
+  <div class="row"><a class="text-link back" href={backHref} onclick={returnToBrowse}>← {t('nav.browse')}</a><a class="text-link" href={href(`/${recordCode(entry.id)}/history`)}>{t('entry.history')}</a>{#if !data.removal?.into_id}<a class="text-link" href={href(`/${recordCode(entry.id)}/report`)}>{t('entry.report')}</a>{/if}</div>
+  <div class="heading"><div class="stack title"><h1><span class="code">{recordCode(entry.id)}</span> <span class="code-name" lang="zh-Hant">{recordName(entry.id)}</span></h1><div class="row"><span class="badge retired">{t('retired.badge')}</span></div></div></div>
+  <section class="panel stack removed-notice">
+    <p class="notice bad" role="alert">{t('entry.removed')}</p>
     {#if data.removal}
-      <p class="muted small">
-        <a class="text-link" href={href(`/u/${data.removal.by_id}`)}>{data.removal.by_name}</a>
-        {' · '}
-        <time datetime={data.removal.at}>{when(data.removal.at)}</time>
-        {#if data.removal.redacted}{' · '}{t('history.redacted')}{:else if data.removal.summary}{' · '}{data.removal.summary}{/if}
-      </p>
+      {@const removal = data.removal}
+      <dl class="facts removal">
+        {#if removal.into_id}<div class="into"><dt>{t('retired.into')}</dt><dd><a class="text-link" href={href(`/${recordCode(removal.into_id)}`)}><span class="code">{recordCode(removal.into_id)}</span> <span lang="zh-Hant">{recordName(removal.into_id)}</span></a></dd></div>{/if}
+        {#if removal.reason || removal.note || removal.redacted}<div class="why"><dt>{t('entry.removeReason')}</dt><dd>{#if removal.reason}{t(`retired.reason.${removal.reason}`)}{/if}{#if removal.redacted}<p class="muted">{t('history.redacted')}</p>{:else if removal.note}<p>{removal.note}</p>{/if}</dd></div>{/if}
+        {#if removal.by_id}<div><dt>{t(removal.into_id ? 'retired.mergedBy' : 'retired.by')}</dt><dd><a class="text-link" href={href(`/u/${removal.by_id}`)}>{removal.by_name}</a>{#if removal.by_agent}{' '}<AgentBadge name={removal.by_agent} model={removal.by_model} />{/if}</dd></div>{/if}
+        {#if removal.at}<div><dt>{t('retired.at')}</dt><dd><time datetime={removal.at}>{when(removal.at)}</time></dd></div>{/if}
+      </dl>
     {/if}
     <div class="row">
-      <form method="POST" action="?/putBack"><button class="button" type="submit">{t('entry.putBack')}</button></form>
-      <a class="button" href={href(`/${recordCode(entry.id)}/history`)}>{t('entry.history')}</a>
+      {#if data.removal?.into_id}{@const into = recordCode(data.removal.into_id)}
+        {#if data.removal.into_stands}{#if data.mayPutBack}<form method="POST" action="{href(`/${into}/history`)}?/unmerge"><input type="hidden" name="from" value={entry.id} /><button class="button" type="submit">{t('history.unmerge')}</button></form>
+        {:else}<RetireGate label={t('history.unmerge')} changes={data.standing.changes} signedIn={data.standing.signedIn} />{/if}{/if}
+      {:else if data.mayPutBack}<form method="POST" action="?/putBack"><button class="button" type="submit">{t('entry.putBack')}</button></form>
+      {:else}<RetireGate label={t('entry.putBack')} changes={data.standing.changes} signedIn={data.standing.signedIn} />{/if}
+      <a class="text-link" href={href('/retired')}>{t('retired.title')}</a>
     </div>
   </section>
 </div>
 {:else}
 <Seo data={structured} title={seoTitle} description={seoDescription} image={href(`/${recordCode(entry.id)}/card.png?v=${encodeURIComponent(entry.updated_at)}`)} imageAlt={seoTitle} />
 <div class="page narrow stack">
-  <div class="row"><a class="text-link back" href={backHref} onclick={returnToBrowse}>← {t('nav.browse')}</a><a class="text-link" href={href(`/${recordCode(entry.id)}/history`)}>{t('entry.history')}</a><a class="text-link" href="#discussion">{t('discussion.title')}{#if shownComments}{' '}<span class="count">{shownComments}</span>{/if}</a><a class="text-link" href={href(`/${recordCode(entry.id)}/duplicate`)}>{t('entry.duplicate')}</a><a class="text-link" href={href(`/${recordCode(entry.id)}/remove`)}>{t('entry.removeLink')}</a><a class="text-link" href={href(`/${recordCode(entry.id)}/report`)}>{t('entry.report')}</a></div>
+  <div class="row"><a class="text-link back" href={backHref} onclick={returnToBrowse}>← {t('nav.browse')}</a><a class="text-link" href={href(`/${recordCode(entry.id)}/history`)}>{t('entry.history')}</a><a class="text-link" href="#discussion">{t('discussion.title')}{#if shownComments}{' '}<span class="count">{shownComments}</span>{/if}</a><a class="text-link" href={href(`/${recordCode(entry.id)}/duplicate`)}>{t('entry.duplicate')}</a>{#if data.standing.may}<a class="text-link" href={href(`/${recordCode(entry.id)}/remove`)}>{t('entry.removeLink')}</a>{:else}<RetireGate link label={t('entry.removeLink')} changes={data.standing.changes} signedIn={data.standing.signedIn} /><a class="text-link" href={href(`/${recordCode(entry.id)}/remove`)}>{t('entry.proposeRemove')}</a>{/if}<a class="text-link" href={href(`/${recordCode(entry.id)}/report`)}>{t('entry.report')}</a></div>
   <div class="heading"><div class="stack title"><h1><span class="code">{recordCode(entry.id)}</span> <span class="code-name" lang="zh-Hant">{recordName(entry.id)}</span></h1>{#if entry.status || extK || data.earliest}<div class="row">{#if entry.status}<span class="badge {entry.status}">{t(`status.${entry.status}`)}</span>{/if}{#if extK}<a class="badge planned" href={browseHref(href(), { block: EXT_K })} title={t('unicodeBlock.plannedNote')}>{t(`unicodeBlock.${EXT_K}`)}</a>{/if}{#if data.earliest}<a class="first-seen" href="#sighting-{data.earliest.sighting}" title={t(data.earliest.kind === 'original' ? 'field.originalDate' : 'field.reportDate')}>{t('entry.firstSeen', { year: yearName(Number(data.earliest.year), true) })}</a>{/if}</div>{/if}</div><div class="row"><a class="text-link" href="#feedback" data-feedback-subject={`Record ${recordCode(entry.id)}`} data-feedback-kind="data">{t('entry.report')}</a><ShareRecord id={entry.id} /><FavouriteButton id={entry.id} initial={data.favourites.includes(entry.id)} onerror={message => favError = message} /></div></div>
   {#if favError}<p class="notice bad" role="alert">{favError}</p>{/if}
   {#if entry.hidden_at}<p class="notice bad">{t('entry.hidden')}</p>{/if}
@@ -671,6 +677,11 @@
 {/if}
 <style>
   .removed-notice p { margin: 0 }
+  .removed-notice .facts { align-self: stretch }
+  .removed-notice .into { grid-column: 1 / -1; font-size: 1.25em }
+  .removed-notice .into dt { font-size: 13px }
+  .removed-notice .why { grid-column: 1 / -1 }
+  .removed-notice dd p { overflow-wrap: anywhere }
   .heading { display:flex; flex-wrap:wrap; align-items:flex-start; justify-content:space-between; gap:12px 16px }
   .head { display:flex; align-items:center; justify-content:space-between; gap:12px }
   .line { display:flex; align-items:flex-start; gap:6px } .line .description { margin:0; min-width:0 }
