@@ -3,6 +3,7 @@ import { recordCode } from '$lib/code'
 import { archiveCited } from '$lib/server/archive'
 import { addSighting, citesEvidence, CiteValidationError, getEntry, loadFulfillTarget, readSightingFields, sightingError, SightingLimitError, SIGHTINGS_MAX, tagSelfMade, validateCiteTargets } from '$lib/server/entries'
 import { env, guardWrite, ipHash } from '$lib/server/guard'
+import { holdOf } from '$lib/server/hold'
 import { notifyIndexNow } from '$lib/server/indexnow'
 import { lacksSource, restore, sourceError } from '$lib/server/restore'
 import { writer } from '$lib/server/people'
@@ -42,6 +43,8 @@ export const actions: Actions = {
     const retired = Boolean(found.entry.hidden_at)
     const mark = retired ? await lacksSource(DB, found.entry) : null
     if (retired && mark === null) error(404)
+    // Whoever is paused adds a source, not merely one more place.
+    const strict = retired || Boolean(event.locals.person && !event.locals.person.moderator && await holdOf(DB, event.locals.person))
     const form = await event.request.formData()
     // The pictures of the chain of the sighting the form started from may be kept, while it can be seen.
     const seed = await loadSightingSeed(DB, String(form.get('seed') ?? ''))
@@ -59,7 +62,7 @@ export const actions: Actions = {
     if (media === 'invalid') return fail(400, { error: 'image', values, fulfillChecked })
     if (!media.length && !citesEvidence(fields)) return fail(400, { error: 'evidence', values, fulfillChecked })
     const made = form.has('self_made')
-    const refused = (retired ? sourceError(fields, media.length > 0 || fields.vias.some(via => via.pictures?.length), media.length > 0) : null) ?? sightingError(fields, media.length > 0, found, undefined, made)
+    const refused = (strict ? sourceError(fields, media.length > 0 || fields.vias.some(via => via.pictures?.length), media.length > 0) : null) ?? sightingError(fields, media.length > 0, found, undefined, made)
     if (refused) return fail(400, { error: refused, values, fulfillChecked })
     await storeImages(MEDIA, shots.files)
     const person = await writer(event, DB)

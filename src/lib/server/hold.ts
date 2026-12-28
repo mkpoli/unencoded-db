@@ -4,17 +4,23 @@ import type { Person } from './people'
 
 const ACCOUNT = '(SELECT COALESCE(merged_into, id) FROM people WHERE id = ?1)'
 const STANDS = '(h.ended_at IS NULL AND (h.until IS NULL OR h.until > ?2))'
-type Stored = { id: number; kind: HoldKind; at: string; until: string | null; note: string; records: string }
-const read = (row: Stored): Hold => ({ id: row.id, kind: row.kind, at: row.at, until: row.until, note: row.note, records: JSON.parse(row.records) as number[] })
+type Stored = { id: number; kind: HoldKind; at: string; until: string | null; note: string; records: string; sourced: string }
+// Of the records a hold names, those in use to which the person, or an agent of theirs, added a source since.
+const SOURCED = `(SELECT json_group_array(e.id) FROM json_each(h.records) j JOIN entries e ON e.id = j.value WHERE e.hidden_at IS NULL AND e.merged_into IS NULL
+  AND EXISTS (SELECT 1 FROM sightings s JOIN people a ON a.id = s.created_by WHERE s.entry_id = e.id AND s.hidden_at IS NULL AND s.created_at > h.at AND COALESCE(a.merged_into, a.id) = h.person)) AS sourced`
+const read = (row: Stored): Hold => ({ id: row.id, kind: row.kind, at: row.at, until: row.until, note: row.note, records: JSON.parse(row.records) as number[], sourced: JSON.parse(row.sourced) as number[] })
 const now = () => new Date().toISOString()
 
 /** What keeps a person from adding and editing now. An agent is held with the account it acts for. A stop goes before a pause. */
 export async function holdOf(db: D1Database, person: Pick<Person, 'id'> | null | undefined): Promise<Hold | null> {
   if (!person) return null
-  const row = await db.prepare(`SELECT h.id, h.kind, h.at, h.until, h.note, h.records FROM holds h WHERE h.person = ${ACCOUNT} AND ${STANDS} ORDER BY h.until IS NOT NULL, h.until DESC LIMIT 1`)
+  const row = await db.prepare(`SELECT h.id, h.kind, h.at, h.until, h.note, h.records, ${SOURCED} FROM holds h WHERE h.person = ${ACCOUNT} AND ${STANDS} ORDER BY h.until IS NOT NULL, h.until DESC LIMIT 1`)
     .bind(person.id, now()).first<Stored>()
   return row && read(row)
 }
+
+/** Whether a held person may still add evidence to a record: during a pause, to each it names. */
+export const maySource = (hold: Hold, record: number) => hold.kind === 'pause' && hold.records.includes(record)
 
 /** Whether somebody without an account is held at this address, so that a new visitor there signs in before they add or
  * edit. Those who were here before the hold go on as they are. */
@@ -53,7 +59,7 @@ export const joinHolds = (db: D1Database, from: string, into: string) =>
 export const HOLDS_PAGE = 50
 /** Holds from the newest down, of everybody or of one person: for moderators. */
 export async function holdsPage(db: D1Database, { person = null, before = null }: { person?: string | null; before?: number | null } = {}) {
-  const { results } = await db.prepare(`SELECT h.id, h.kind, h.at, h.until, h.note, h.records, h.person, h.ended_at, p.name, b.name AS by_name, e.name AS ended_by_name
+  const { results } = await db.prepare(`SELECT h.id, h.kind, h.at, h.until, h.note, h.records, ${SOURCED}, h.person, h.ended_at, p.name, b.name AS by_name, e.name AS ended_by_name
     FROM holds h JOIN people p ON p.id = h.person JOIN people b ON b.id = h.by LEFT JOIN people e ON e.id = h.ended_by
     WHERE h.id < ?1 ${person ? 'AND h.person = ?2' : ''} ORDER BY h.id DESC LIMIT ${HOLDS_PAGE + 1}`)
     .bind(before ?? Number.MAX_SAFE_INTEGER, ...(person ? [person] : [])).all<Stored & Omit<GivenHold, keyof Hold>>()

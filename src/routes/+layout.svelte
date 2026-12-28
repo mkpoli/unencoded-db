@@ -15,8 +15,10 @@
   let { data, children } = $props()
 
   const path = $derived(page.url.pathname.replace(/^\/[^/]+/, ''))
+  // Evidence for a record the pause names.
+  const sources = $derived(page.route.id === '/[locale]/[code=recordCode]/sighting/new' && data.hold && data.hold !== 'signin' && data.hold.named.some(record => record.state === 'open' && record.id === parseRecordUrlCode(path.split('/')[1] ?? '')))
   // Pages that are nothing but a form for adding or editing stay closed to somebody who is held.
-  const writes = $derived(/\/(new|batch|edit|move|split|remove|links|duplicate)$/.test(page.route.id ?? ''))
+  const writes = $derived(/\/(new|batch|links|edit|move|split|\[sighting\]\/remove)$/.test(page.route.id ?? '') && !sources)
   const localeSearch = $derived(path === '' ? cleanBrowseSearch(page.url.search) : page.url.search)
   const isRecord = $derived(parseRecordUrlCode(path.split('/')[1] ?? '') !== null)
   const section = $derived(path.startsWith('/favourites') ? 'favourites' : path.startsWith('/blocks') ? 'blocks' : path.startsWith('/data') ? 'data' : path === '/u' || path.startsWith('/u/') ? 'people' : path.startsWith('/duplicates') ? 'duplicates' : path.startsWith('/homographs') ? 'homographs' : path.startsWith('/retired') ? 'retired' : path.startsWith('/mcp') ? 'mcp' : path.startsWith('/history') ? 'history' : path.startsWith('/source') ? 'sources' : path.startsWith('/radicals') || path.startsWith('/part/') ? 'parts' : path.startsWith('/tags') ? 'tags' : path.startsWith('/chronology') ? 'chronology' : path.startsWith('/map') ? 'map' : path.startsWith('/fonts') ? 'fonts' : path.startsWith('/input') ? 'input' : path.startsWith('/about') ? 'about' : path === '' || path === '/' || isRecord ? 'browse' : '')

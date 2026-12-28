@@ -2,18 +2,21 @@
 import { parseRecordCode } from '$lib/code'
 import { cleanIds } from '$lib/ids'
 import { RETIRE_OVER, RETIRE_REASONS, RETIRED_KINDS, retireReason, type RetiredKind, type RetireReason } from '$lib/retire'
+import { holdOf } from './hold'
 import { WHO, WHO_COLUMNS, type Person } from './people'
 
 /** `changes` is the count the contributors' page shows; `own` is set when the person asked about took the record out. */
 export type Retiring = { may: boolean; changes: number; signedIn: boolean; own: boolean }
 
 /** Whether a person may retire a number: a moderator, or a signed-in account with more than RETIRE_OVER saved
- * changes. An agent counts as the account it acts for. Both people are read by key. */
+ * changes. An agent counts as the account it acts for, and nobody
+ * whose adding and editing is paused may. Both people are read by key. */
 export async function retiring(db: D1Database, person: Person | null | undefined, removedBy: string | null = null): Promise<Retiring> {
   if (!person) return { may: false, changes: 0, signedIn: false, own: false }
   const row = await db.prepare(`SELECT a.changes, COALESCE((SELECT COALESCE(r.merged_into, r.id) = a.id FROM people r WHERE r.id = ?2), 0) AS own
     FROM people p JOIN people a ON a.id = COALESCE(p.merged_into, p.id) WHERE p.id = ?1`).bind(person.id, removedBy).first<{ changes: number; own: number }>()
   const changes = row?.changes ?? 0
+  if (!person.moderator && await holdOf(db, person)) return { may: false, changes, signedIn: person.atlas, own: false }
   return { may: !person.banned && (person.moderator || (person.atlas && changes > RETIRE_OVER)), changes, signedIn: person.atlas, own: !person.banned && Boolean(row?.own) }
 }
 

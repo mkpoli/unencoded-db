@@ -1,5 +1,6 @@
 import { error, type RequestEvent } from '@sveltejs/kit'
-import { addressHeld, holdOf } from './hold'
+import { parseRecordUrlCode } from '$lib/code'
+import { addressHeld, holdOf, maySource } from './hold'
 import { hashHex } from './image'
 
 const address = (event: RequestEvent) => { try { return event.getClientAddress() } catch { return 'local' } }
@@ -69,13 +70,13 @@ export async function guardWrite(event: RequestEvent, limit: WriteLimit, moderat
   if (moderation && (!event.locals.person?.moderator || event.locals.person.banned)) error(403)
   if (bindings.WRITES_PAUSED === '1' && !moderation) error(503, 'paused')
   if (event.locals.person?.banned) error(403, 'banned')
-  if (checked.get(event)?.has(limit)) return holds && !moderation && changesRecords(event) ? guardHold(event) : undefined
+  if (checked.get(event)?.has(limit)) return holds && !moderation && changesRecords(event) ? guardHold(event, sourcedBy(event)) : undefined
   const limiter = bindings[limit]
   if (limiter && !(await limiter.limit({ key: address(event) })).success) error(429, 'slow')
   const limits = checked.get(event) ?? new Set<WriteLimit>()
   limits.add(limit)
   checked.set(event, limits)
-  if (holds && !moderation && changesRecords(event)) await guardHold(event)
+  if (holds && !moderation && changesRecords(event)) await guardHold(event, sourcedBy(event))
 }
 
 // What a person who is held may still do: answer, report, thank, and look after their own page. The agent endpoint
@@ -88,12 +89,16 @@ function changesRecords(event: RequestEvent) {
   return !(route === '/[locale]/[code=recordCode]' && action === '/comment') && !(route === '/[locale]/[code=recordCode]/history' && action === '/thank')
 }
 
+const sourcedBy = (event: RequestEvent) => event.route?.id === '/[locale]/[code=recordCode]/sighting/new' ? parseRecordUrlCode(event.params.code ?? '') : null
+
 /** Refuses a person whose adding and editing is paused or stopped, and asks a new visitor at the address of one without
- * an account to sign in. */
-export async function guardHold(event: RequestEvent) {
+ * an account to sign in. `sourcing` is the record that evidence is added to: a paused person may add it to those the
+ * pause names. */
+export async function guardHold(event: RequestEvent, sourcing: number | null = null) {
   const db = env(event).DB, person = event.locals.person
   if (person?.moderator) return
   const hold = await holdOf(db, person)
+  if (hold && sourcing !== null && maySource(hold, sourcing)) return
   if (hold) error(403, hold.kind === 'stop' ? 'stopped' : 'held')
   if (!person?.atlas && await addressHeld(db, await ipHash(event), person)) error(403, 'signin')
 }

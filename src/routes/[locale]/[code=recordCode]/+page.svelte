@@ -177,10 +177,13 @@
     history.replaceState(history.state, '', '#edit-ids')
     addIds()
   }
-  onMount(() => { if (data.idsAdd) addIds(data.idsAdd) })
+  onMount(() => { if (data.idsAdd && !data.hold) addIds(data.idsAdd) })
   // Closing the form drops what was typed: a new draft mounts the fields again from the record as it stands.
   // Without scripts the link loads the record afresh, which does the same.
   let draft = $state(0)
+  // Somebody whose editing is paused reads the record without its ways to edit, save that of adding a source it needs.
+  const held = $derived(Boolean(data.hold))
+  const maySource = $derived(!data.hold || data.hold !== 'signin' && data.hold.named.some(record => record.id === entry.id && record.state === 'open'))
   let editSummary = $state<HTMLElement>()
   async function cancelEdit(event: MouseEvent) {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
@@ -418,7 +421,7 @@
         {:else}<RetireGate label={t('history.unmerge')} changes={data.standing.changes} signedIn={data.standing.signedIn} />{/if}{/if}
       {:else if data.mayPutBack}<form method="POST" action="?/putBack"><button class="button" type="submit">{t('entry.putBack')}</button></form>
       {:else}<RetireGate label={t('entry.putBack')} changes={data.standing.changes} signedIn={data.standing.signedIn} />{/if}
-      {#if data.lacksSource}<a class="button" href={href(`/${recordCode(entry.id)}/sighting/new`)}>{t('retired.addSource')}</a>{/if}
+      {#if data.lacksSource && maySource}<a class="button" href={href(`/${recordCode(entry.id)}/sighting/new`)}>{t('retired.addSource')}</a>{/if}
       <a class="text-link" href={href('/retired')}>{t('retired.title')}</a>
     </div>
     {#if data.proposedBack}<p class="muted">{t('retired.proposed')}</p>{/if}
@@ -439,15 +442,15 @@
   {#if entry.hidden_at}<p class="notice bad">{t('entry.hidden')}</p>{/if}
   {#if entry.merged_into}<p class="notice quiet"><a class="text-link" href={href(`/${recordCode(entry.merged_into)}`)}>{t('entry.mergedInto', { id: recordCode(entry.merged_into) })}</a></p>{/if}
   <section class="panel stack">
-    <div class="head"><h2>{t('entry.structure')}</h2><a class="button small" href="#edit-ids" data-edit="ids" aria-label={t('entry.editField', { field: t('entry.structure') })}>{t('entry.edit')}</a></div>
+    <div class="head"><h2>{t('entry.structure')}</h2>{#if !held}<a class="button small" href="#edit-ids" data-edit="ids" aria-label={t('entry.editField', { field: t('entry.structure') })}>{t('entry.edit')}</a>{/if}</div>
     {#if sequences.length}
       <div class="identity">
         <ul class="forms">{#each groups as group, position (group.ids)}{@const levels = idsLevels(group.ids)}<li class="form" bind:this={formsShown[position]}><ul class="styles">{#each GLYPH_STYLES as style (style)}<li><GlyphFace {style}><IdsGlyph ids={group.ids} layout={group.layout} {style} partRoles={group.ids === sequences[0] ? roleColors : null} colorRoles={colorParts} /></GlyphFace></li>{/each}</ul><p class="sequence">{#each group.spellings as spelling, index (spelling)}<span class="ids" class:secondary={index > 0}>{spelling}</span><CopyButton text={spelling} />{/each}</p>{#if levels.plain !== levels.detailed || levels.structure !== levels.detailed}<div class="levels">{#if levels.plain !== levels.detailed}<span class="level"><span class="level-label">{t('entry.idsPlain')}</span><span class="ids secondary">{levels.plain}</span><CopyButton text={levels.plain} label={t('entry.idsPlain')} labeled /></span>{/if}{#if levels.structure !== levels.detailed && levels.structure !== levels.plain}<span class="level"><span class="level-label">{t('entry.idsStructure')}</span><span class="ids secondary">{levels.structure}</span><CopyButton text={levels.structure} label={t('entry.idsStructure')} labeled /></span>{/if}</div>{/if}<SpellingReport record={entry.id} sequence={group.ids} layout={group.layout} drawing={style => formsShown[position]?.querySelector(`.styles > li:nth-child(${GLYPH_STYLES.indexOf(style) + 1}) svg`) ?? null} /></li>{/each}</ul>
         <EditLink field="ids" name={t('field.ids')} />
-        <div class="others">
+        {#if !held}<div class="others">
           {#each others as spelling (spelling)}<button type="button" class="alt" onclick={() => addIds(spelling)}><span class="ids-text">{spelling}</span><span class="alt-add">+ {t('entry.idsAlternateAdd')}</span></button>{/each}
           <a class="text-link small" href="#edit-ids" onclick={another}>+ {t('entry.idsAnother')}</a>
-        </div>
+        </div>{/if}
       </div>
       <EvidenceCuts
         sightings={data.sightings}
@@ -468,7 +471,7 @@
     {/if}
     {#if analysis?.tagged}
       <p class="formation"><span class="label">{t('field.formation')}</span><span class="method">{formationLabel(at, analysis.formation)}</span>{#each analysis.parts.filter(part => part.role || part.func || part.script) as part, index (index)}{@const key = indexKey(part.part, part.role)}{@const tone = roleTone(part.role)}{#if validPartKey(key)}<a class="part part-link" data-role={tone ?? undefined} href={href(`/part/${encodeURIComponent(key)}`)}><span class="part-glyph">{part.part}</span>{#if part.role}<span class="part-role">· {roleLabel(at, part.role)}</span>{/if}{#if part.func}<span class="part-func">{part.func}</span>{/if}{#if part.script}<span class="part-script">{labels.get(part.script) ?? part.script}</span>{/if}</a>{:else}<span class="part" data-role={tone ?? undefined}><span class="part-glyph">{part.part}</span>{#if part.role}<span class="part-role">· {roleLabel(at, part.role)}</span>{/if}{#if part.func}<span class="part-func">{part.func}</span>{/if}{#if part.script}<span class="part-script">{labels.get(part.script) ?? part.script}</span>{/if}</span>{/if}{/each}{#if roleColors}<Switch size="sm" class="color-toggle" checked={colorParts} onchange={value => colorParts = value}><span class="color-swatch" aria-hidden="true"></span><span>{t('entry.colorRoles')}</span></Switch>{/if}<EditLink field="composition" name={t('field.formation')} /></p>
-    {:else if analysis}
+    {:else if analysis && !held}
       <p class="formation"><span class="label">{t('field.formation')}</span><EditLink field="composition" name={t('entry.addFormation')} add /></p>
     {/if}
     <ul class="marks" aria-label={t('field.encodings')}>
@@ -477,7 +480,7 @@
         {@const text = mark.code === null ? t('registry.out', { name }) : mark.since ? t('registry.since', { version: mark.since }) : t('registry.in', { name })}
         <li>{#if mark.href}<a class="badge encoded" href={mark.href} target="_blank" rel="noopener" title={mark.registry.label}>{text}</a>{:else}<span class="badge" class:encoded={mark.code !== null} title={mark.registry.label}>{text}</span>{/if}</li>
       {/each}
-      <li><EditLink field="identity" name={t('field.encodings')} /></li>
+      {#if !held}<li><EditLink field="identity" name={t('field.encodings')} /></li>{/if}
     </ul>
     <dl class="facts">
       {#each encodings as encoding (encoding.charset + '|' + encoding.code)}
@@ -512,7 +515,7 @@
     </dl>
   </section>
   <section class="panel stack">
-    <div class="head"><h2>{t('entry.explanation')}</h2><a class="button small" href="#edit-senses" data-edit="senses" aria-label={t('entry.editField', { field: t('entry.explanation') })}>{t('entry.edit')}</a></div>
+    <div class="head"><h2>{t('entry.explanation')}</h2>{#if !held}<a class="button small" href="#edit-senses" data-edit="senses" aria-label={t('entry.editField', { field: t('entry.explanation') })}>{t('entry.edit')}</a>{/if}</div>
     <div class="senses">
       <SenseList {claims} sightings={data.sightings.map(sighting => sighting.id)} records={data.related} />
       {#if claims.some(claim => claim.kind === 'meaning' || claim.kind === 'reading' || claim.kind === 'relation' || claim.kind === 'creator')}<span class="pen"><EditLink field="senses" name={t('field.senses')} /></span>
@@ -564,7 +567,7 @@
       {#if entry.by_agent}<AgentBadge name={entry.by_agent} model={entry.by_model ?? null} standalone={entry.by_agent === entry.by_name} />{/if}
     </p>
   {/if}
-  <details class="panel edit-panel" id="edit" bind:open={editOpen}>
+  {#if !held}<details class="panel edit-panel" id="edit" bind:open={editOpen}>
     <summary bind:this={editSummary}>{t('entry.edit')}</summary>
     <form class="stack form" method="POST" action="?/edit">
       {#if editing}<p class="notice bad" role="alert">{t(`error.${form?.error}`)}</p>{/if}
@@ -586,7 +589,7 @@
       {/key}
       <SubmitBar sticky disabled={editing && form?.error === 'conflict'} initialDirty={editing} resetKey={`${entry.id}:${entry.rev}:${editing}:${draft}`} cancel={href(`/${recordCode(entry.id)}`)} oncancel={cancelEdit} />
     </form>
-  </details>
+  </details>{/if}
   {#if entry.status !== 'encoded'}
   <section class="panel stack">
     <h2>{t('ready.title')}</h2>
@@ -604,7 +607,7 @@
     {#snippet heading(toggle: Snippet)}
     <div class="row sightings-head">
       <div class="row"><h2>{t('entry.sightings')} <span class="count">{data.sightings.length}</span></h2>{#if derivedCount > 0}<span class="badge">{t('entry.derivedCount', { derived: derivedCount, total: data.sightings.length })}</span>{/if}</div>
-      <div class="row">{@render toggle()}{#if !stemma && data.sightings.length >= 2}<a class="text-link small" href={href(`/${recordCode(entry.id)}/links`)}>{t('links.edit')}</a>{/if}</div>
+      <div class="row">{@render toggle()}{#if !held && !stemma && data.sightings.length >= 2}<a class="text-link small" href={href(`/${recordCode(entry.id)}/links`)}>{t('links.edit')}</a>{/if}</div>
     </div>
     {#if stemma}
       <div class="panel stemma-strip">
@@ -614,7 +617,7 @@
             {#if stemma.unlinkedCount > 0}<span class="badge">{t('stemma.unlinked', { count: stemma.unlinkedCount })}</span>{/if}
           </div>
           <div class="row stemma-actions">
-            <a class="text-link small" href={href(`/${recordCode(entry.id)}/links`)}>{t('links.edit')}</a>
+            {#if !held}<a class="text-link small" href={href(`/${recordCode(entry.id)}/links`)}>{t('links.edit')}</a>{/if}
             <a class="text-link small" href={href(`/${recordCode(entry.id)}/stemma`)}>{t('stemma.full')} →</a>
           </div>
         </div>
@@ -668,9 +671,11 @@
         {/if}
         <div class="row">
           {#if sighting.source_id}<a class="text-link small" href={href(`/source/${sighting.source_id}`)}>{t('source.view')}</a>{/if}
-          <a class="text-link small" href={href(`/${recordCode(entry.id)}/sighting/${sighting.id}/edit`)}>{t('sighting.edit')}</a>
-          <a class="text-link small" href={href(`/new?sighting=${sighting.id}`)}>{t('sighting.addAnother')}</a>
-          <a class="text-link small" href={href(`/batch?sighting=${sighting.id}`)}>{t('sighting.addSeveral')}</a>
+          {#if !held}
+            <a class="text-link small" href={href(`/${recordCode(entry.id)}/sighting/${sighting.id}/edit`)}>{t('sighting.edit')}</a>
+            <a class="text-link small" href={href(`/new?sighting=${sighting.id}`)}>{t('sighting.addAnother')}</a>
+            <a class="text-link small" href={href(`/batch?sighting=${sighting.id}`)}>{t('sighting.addSeveral')}</a>
+          {/if}
           <a class="text-link small" href="{href(`/${recordCode(entry.id)}?about=${sighting.id}`)}#discussion">{t('sighting.discuss')}</a>
           <a class="text-link small" href={href(`/${recordCode(entry.id)}/report?sighting=${sighting.id}`)}>{t('entry.report')}</a>
         </div>
@@ -679,7 +684,7 @@
     {#key entry.id}
       <EvidenceGroups {claims} sightings={data.sightings} {heading} {card} />
     {/key}
-    <div class="row"><a class="button primary" href={href(`/${recordCode(entry.id)}/sighting/new`)}>{t('entry.addSighting')}</a></div>
+    {#if maySource}<div class="row"><a class="button primary" href={href(`/${recordCode(entry.id)}/sighting/new`)}>{t('entry.addSighting')}</a></div>{/if}
   </section>
   {#if data.related.length}<section class="stack" id="related"><h2>{t('entry.related')}</h2><RelatedRecords records={data.related} /></section>{/if}
   <Discussion entry={entry.id} comments={data.comments} sightings={data.sightings.map(sighting => sighting.id)} about={commenting && form && 'about' in form ? form.about : data.about} moderator={Boolean(data.person?.moderator)} error={commenting ? form?.error : null} draft={commenting && form && 'comment' in form ? form.comment : ''} />

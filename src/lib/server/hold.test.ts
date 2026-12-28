@@ -1,7 +1,10 @@
 import { expect, test } from 'bun:test'
 import type { RequestEvent } from '@sveltejs/kit'
 import { guardWrite } from './guard'
+import { recordCode } from '$lib/code'
+import { hashHex } from './image'
 import { endHold, hold, holdOf, holdsPage } from './hold'
+import { namedRecords } from './named-records'
 import { createPerson, joinPerson, type Person } from './people'
 import { openTestDb } from './testdb'
 import { recordRefusal, warn } from './warning'
@@ -114,3 +117,38 @@ test('nobody is held under a name they gave up in the meantime', async () => {
   expect(await hold(racing, maker.id, moderator, 'pause', 'No sources', [])).toBe('missing')
   expect(await holdOf(db, other)).toBeNull()
 })
+
+test('a paused person adds a source to the records named, and a stopped one to none', async () => {
+  const { db, maker, moderator } = await world()
+  const named = 1, other = 2
+  for (const id of [named, other]) await db.prepare("INSERT INTO entries(id, created_by, created_at, updated_at) VALUES(?, ?, '2026-01-01', '2026-01-01')").bind(id, maker.id).run()
+  await warn(db, maker.id, moderator, 'Please add sources', [named])
+  await hold(db, maker.id, moderator, 'pause', 'No sources', [named])
+  const add = (id: number, route = '/[locale]/[code=recordCode]/sighting/new') => guardWrite({
+    platform: { env: { DB: db } }, locals: { person: maker }, route: { id: route }, params: { code: recordCode(id) }, url: new URL('https://rare.test/x'), getClientAddress: () => '192.0.2.7',
+  } as unknown as RequestEvent, 'ADDS').then(() => null, cause => cause.body.message as string)
+  expect(await add(named)).toBeNull()
+  expect(await add(other)).toBe('held')
+  expect(await add(named, '/[locale]/[code=recordCode]/links')).toBe('held')
+  expect(await namedRecords(db, (await holdOf(db, maker))!)).toEqual([{ id: named, state: 'open' }])
+  await db.prepare("INSERT INTO sightings(entry_id, first_entry, rev, place, created_by, created_at, updated_at) VALUES (?1, ?1, 1, 'A book', ?2, ?3, ?3)").bind(named, maker.id, new Date(Date.now() + 1000).toISOString()).run()
+  expect((await holdsPage(db)).holds[0].sourced).toEqual([named])
+  expect(await namedRecords(db, (await holdOf(db, maker))!)).toEqual([{ id: named, state: 'sourced' }])
+  await hold(db, maker.id, moderator, 'stop', 'Made up', [named])
+  expect(await add(named)).toBe('stopped')
+  expect(await namedRecords(db, (await holdOf(db, maker))!)).toEqual([{ id: named, state: 'closed' }])
+})
+
+test('an account that shares the address of a paused person is not touched', async () => {
+  const { db, maker, other, pause } = await world()
+  await db.prepare("INSERT INTO refusals(person, ids, at, ip_hash) VALUES (?, '⿰一一', ?, ?)").bind(maker.id, new Date().toISOString(), await addressOf()).run()
+  await pause()
+  const ask = (person: Person | null) => guardWrite({ platform: { env: { DB: db, IP_SALT: 'salt' } }, locals: { person }, route: { id: '/[locale]/new' }, params: {}, url: new URL('https://rare.test/x'), getClientAddress: () => '192.0.2.7' } as unknown as RequestEvent, 'ADDS').then(() => null, cause => cause.body.message as string)
+  expect(await ask(null)).toBe('signin')
+  expect(await ask({ ...other, atlas: true })).toBeNull()
+  expect(await holdOf(db, other)).toBeNull()
+  // Nor does an account made after the pause inherit anything from it.
+  const later = await createPerson(db, 'sub-later')
+  expect(await ask({ ...later, atlas: true })).toBeNull()
+})
+const addressOf = async () => (await hashHex('salt192.0.2.7')).slice(0, 24)

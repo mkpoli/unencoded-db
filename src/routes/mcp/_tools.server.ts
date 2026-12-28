@@ -119,20 +119,26 @@ const shown = (event: RequestEvent, id: number) => ({ id, code: recordCode(id), 
 
 export const isModerator = (event: RequestEvent) => Boolean(event.locals.person?.moderator && !event.locals.person.banned)
 
-async function guard(event: RequestEvent, limit: 'ADDS' | 'EDITS', moderation = false, changes = !moderation) {
-  if (moderation && !isModerator(event)) {
-    throw new Refusal(event.locals.person?.banned ? said('banned') : 'This action requires moderator permission.')
-  }
-  try {
-    await guardWrite(event, limit, moderation)
-    if (changes) await guardHold(event)
-  } catch (cause) {
+// Refuses whoever is paused or stopped, with the reason. `sourcing` is the record a source is added to.
+async function refuseHeld(event: RequestEvent, sourcing: number | null = null) {
+  try { await guardHold(event, sourcing) } catch (cause) {
     if (!isHttpError(cause)) throw cause
     if (cause.body.message === 'signin') throw new Refusal(said('signin'))
     if (cause.body.message === 'held' || cause.body.message === 'stopped') {
       const hold = await holdOf(env(event).DB, event.locals.person)
       throw new Refusal([said(cause.body.message), hold?.until && `Until ${hold.until}.`, hold?.note, hold?.records.length && `Records: ${hold.records.map(id => recordCode(id)).join(', ')}.`, `The rules: ${event.url.origin}/en/rules`].filter(Boolean).join(' '))
     }
+    throw cause
+  }
+}
+
+async function guard(event: RequestEvent, limit: 'ADDS' | 'EDITS', moderation = false, changes = !moderation) {
+  if (moderation && !isModerator(event)) {
+    throw new Refusal(event.locals.person?.banned ? said('banned') : 'This action requires moderator permission.')
+  }
+  if (changes) await refuseHeld(event)
+  try { await guardWrite(event, limit, moderation) } catch (cause) {
+    if (!isHttpError(cause)) throw cause
     if (cause.status === 403 && moderation && !event.locals.person?.banned) {
       throw new Refusal('This action requires moderator permission.')
     }
@@ -787,9 +793,12 @@ async function addRecord(event: RequestEvent, input: Json) {
 }
 
 async function addSightingTo(event: RequestEvent, input: Json) {
-  await guard(event, 'ADDS')
+  await guard(event, 'ADDS', false, false)
   // A number retired for want of a source takes one, and comes back with it.
   const { id, found } = await openRecord(event, input.record, true), retired = Boolean(found.entry.hidden_at)
+  // Whoever is paused may add a source to the records the pause names, and nothing else.
+  await refuseHeld(event, id)
+  const strict = retired || Boolean(event.locals.person && !isModerator(event) && await holdOf(env(event).DB, event.locals.person))
   const { DB, MEDIA } = env(event)
   const mark = retired ? await lacksSource(DB, found.entry) : null
   if (retired && mark === null) throw new Refusal(said('missing'))
@@ -802,7 +811,7 @@ async function addSightingTo(event: RequestEvent, input: Json) {
   if (!seedMedia?.length && !items(merged.pictures).length && !vias.some(row => row?.length) && !keepSeedVias && !citesEvidence(preview)) throw new Refusal(said('evidence'))
   if (citesThisSite(preview)) throw new Refusal(said('ownLink'))
   const own = Boolean(seedMedia?.length || items(merged.pictures).length)
-  const unsourced = retired ? sourceError(preview, own || vias.some(row => row?.length) || keepSeedVias, own) : null
+  const unsourced = strict ? sourceError(preview, own || vias.some(row => row?.length) || keepSeedVias, own) : null
   if (unsourced) throw new Refusal(said(unsourced))
   const badCite = await validateCiteTargets(DB, preview.cites)
   if (badCite) throw new Refusal(said(badCite))
