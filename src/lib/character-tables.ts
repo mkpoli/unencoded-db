@@ -42,6 +42,8 @@ export function parseDescriptions(text: string): Descriptions {
   return { encoded, described, all }
 }
 
+/** The release of Unihan the tables are built from. */
+export const UNIHAN_VERSION = '18.0.0'
 /** The columns of a Unihan file after the character, in order. */
 export const UNIHAN_COLUMNS = ['radical', 'strokes', 'definition', 'cmn', 'yue', 'ja', 'ko', 'vi', 'variants', 'sources'] as const
 /** The Unihan fields that name a variant of the same character. */
