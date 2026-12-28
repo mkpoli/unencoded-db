@@ -142,7 +142,7 @@
       const place = inSighting('input[name="place"]')
       return place ? { target: place, marks: [place] } : null
     }
-    if (error === 'evidence') {
+    if (error === 'evidence' || error === 'compositionLink') {
       const url = inSighting('input[name="url"]'), pictures = inSighting('[data-pictures]')
       const target = url ?? pictures
       return target ? { target, marks: [url, pictures].filter((item): item is HTMLElement => Boolean(item)) } : null
@@ -230,7 +230,8 @@
     await tick()
     const found = errorField(error, sighting)
     for (const mark of found?.marks ?? []) mark.setAttribute('aria-invalid', 'true')
-    if (found) await reveal(found.target)
+    // This note says what to change, so it stays in view above the marked fields.
+    if (found && error !== 'compositionLink') await reveal(found.target)
     else notice?.focus()
   }
 

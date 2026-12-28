@@ -256,3 +256,26 @@ test('intra-batch @place cites resolve across skipped empty sections and reject 
   expect(selfRes).toMatchObject({ status: 400, data: { error: 'citeSelf', sighting: 2 } })
   expect(count('entries')).toBe(2)
 })
+
+test('a new record needs more than a link to the composition page of an IDS site', async () => {
+  const { event, count } = fixture()
+  const composed = 'https://zi.tools/?secondary=ids&seq=%E2%BF%B0%E6%AD%BB%E6%89%81'
+  const refused = { status: 400, data: { error: 'compositionLink', sighting: 1 } }
+  for (const sighting of [
+    { place: '字統網', url: composed }, { place: 'bzd', url: 'https://zi.tools' }, { place: 'A sign', title: 'A drama', url: composed },
+    { place: 'A page', via_url: composed }, { place: 'A page', url: composed, author: 'Someone' },
+  ] satisfies Section[]) expect(await actions.default(event(page([sighting])))).toMatchObject(refused)
+  expect(count('entries')).toBe(0)
+  expect(count('people')).toBe(0)
+
+  const quoted = page([{ place: 'A lookup', url: 'https://ids.mkpo.li/%E2%BF%B1%E4%BA%96%E4%BA%96', author: 'Someone' }])
+  quoted.append('quote_text', 'a variant of 八')
+  for (const form of [
+    quoted,
+    page([{ place: 'A sign', url: composed, pictures: [picture()] }]),
+    page([{ place: 'A page', url: composed, via_url: 'https://example.test/post/1' }]),
+    page([{ place: 'zi.tools', url: 'https://zi.tools/zi/%E6%9D%B1' }]),
+    page([{ place: 'zi.tools', url: composed }, { place: 'A book', url: 'https://example.test/book' }]),
+  ]) await expect(actions.default(event(form))).rejects.toMatchObject({ status: 303 })
+  expect(count('entries')).toBe(5)
+})
