@@ -413,8 +413,8 @@
     {/if}
     <div class="row">
       {#if data.removal?.into_id}{@const into = recordCode(data.removal.into_id)}
-        {#if data.mayPutBack}<form method="POST" action="{href(`/${into}/history`)}?/unmerge"><input type="hidden" name="from" value={entry.id} /><button class="button" type="submit">{t('history.unmerge')}</button></form>
-        {:else}<RetireGate label={t('history.unmerge')} changes={data.standing.changes} signedIn={data.standing.signedIn} />{/if}
+        {#if data.removal.into_stands}{#if data.mayPutBack}<form method="POST" action="{href(`/${into}/history`)}?/unmerge"><input type="hidden" name="from" value={entry.id} /><button class="button" type="submit">{t('history.unmerge')}</button></form>
+        {:else}<RetireGate label={t('history.unmerge')} changes={data.standing.changes} signedIn={data.standing.signedIn} />{/if}{/if}
       {:else if data.mayPutBack}<form method="POST" action="?/putBack"><button class="button" type="submit">{t('entry.putBack')}</button></form>
       {:else}<RetireGate label={t('entry.putBack')} changes={data.standing.changes} signedIn={data.standing.signedIn} />{/if}
       <a class="text-link" href={href('/retired')}>{t('retired.title')}</a>

@@ -38,7 +38,12 @@ export async function unmergeable(db: D1Database, person: Person | null | undefi
   return { standing, ids: results.map(row => row.id) }
 }
 
-type Retirement = { kind: RetiredKind; into_id: number | null; at: string | null; reason: RetireReason; note: string | null; by_id: string | null; by_name: string | null; by_agent: string | null; by_model: string | null }
+/** Whether a moderator hid a record or one it was merged into, however far on: what joined it stays out of sight too. */
+export const underHidden = (id: string) => `EXISTS (WITH RECURSIVE above(id) AS (SELECT ${id} UNION SELECT a.merged_into FROM above JOIN entries a ON a.id = above.id WHERE a.merged_into IS NOT NULL)
+  SELECT 1 FROM above JOIN entries a ON a.id = above.id WHERE a.hidden_at IS NOT NULL AND a.removed_by IS NULL)`
+
+// `into_stands` says whether the record joined is in use itself, so that the merge can be undone.
+type Retirement = { kind: RetiredKind; into_id: number | null; into_stands: number; at: string | null; reason: RetireReason; note: string | null; by_id: string | null; by_name: string | null; by_agent: string | null; by_model: string | null }
 type Stored<T> = T & { reason: string | null; redacted: number }
 
 // Numbers out of use, each scan kept to its own partial index: the records a contributor removed, and the ones
@@ -48,9 +53,9 @@ const RETIRED = (where: string) => `WITH retired AS (
     UNION ALL SELECT id, ids, layout, 'merged', merged_into FROM entries INDEXED BY entries_merged_export WHERE merged_into IS NOT NULL AND hidden_at IS NULL AND ${where})`
 const FROM = `FROM retired e LEFT JOIN entries i ON i.id = e.into_id
   LEFT JOIN revisions r ON r.id = (SELECT id FROM revisions WHERE entry_id = e.id AND sighting_id IS NULL AND kind = CASE e.kind WHEN 'merged' THEN 'merge' ELSE 'hide' END ORDER BY id DESC LIMIT 1) ${WHO('r.actor')}
-  WHERE (i.id IS NULL OR i.hidden_at IS NULL OR i.removed_by IS NOT NULL)`
+  WHERE NOT ${underHidden('e.into_id')}`
 const REASON = "CASE e.kind WHEN 'removed' THEN COALESCE(json_extract(r.snapshot, '$.reason'), 'other') END"
-const COLUMNS = `e.kind, e.into_id, r.at, ${REASON} AS reason, CASE WHEN r.redacted_at IS NULL THEN r.summary END AS note, r.redacted_at IS NOT NULL AS redacted, ${WHO_COLUMNS}`
+const COLUMNS = `e.kind, e.into_id, COALESCE(i.merged_into IS NULL AND i.hidden_at IS NULL, 0) AS into_stands, r.at, ${REASON} AS reason, CASE WHEN r.redacted_at IS NULL THEN r.summary END AS note, r.redacted_at IS NOT NULL AS redacted, ${WHO_COLUMNS}`
 const shaped = <T extends object>(row: Stored<T>) => ({ ...row, reason: retireReason(row.reason), redacted: Boolean(row.redacted) }) as Omit<T, 'reason'> & { reason: RetireReason | null; redacted: boolean }
 
 /** How a number left use, by whom, when and why, or null while its record stands. */
@@ -72,8 +77,8 @@ export async function retiredPage(db: D1Database, { query = '', by = '', kind = 
     db.prepare(`SELECT 'removed' AS kind, COALESCE(json_extract(r.snapshot, '$.reason'), 'other') AS reason, COUNT(*) AS n
       FROM entries e INDEXED BY entries_hidden_moderation LEFT JOIN revisions r ON r.id = (SELECT id FROM revisions WHERE entry_id = e.id AND sighting_id IS NULL AND kind = 'hide' ORDER BY id DESC LIMIT 1)
       WHERE e.hidden_at IS NOT NULL AND e.removed_by IS NOT NULL AND e.merged_into IS NULL GROUP BY 2
-      UNION ALL SELECT 'merged', NULL, COUNT(*) FROM entries e INDEXED BY entries_merged_export JOIN entries i ON i.id = e.merged_into
-      WHERE e.merged_into IS NOT NULL AND e.hidden_at IS NULL AND (i.hidden_at IS NULL OR i.removed_by IS NOT NULL)`),
+      UNION ALL SELECT 'merged', NULL, COUNT(*) FROM entries e INDEXED BY entries_merged_export
+      WHERE e.merged_into IS NOT NULL AND e.hidden_at IS NULL AND NOT ${underHidden('e.merged_into')}`),
   ])
   const found = (rows.results as Stored<Retirement & { id: number; ids: string | null; layout: string | null }>[]).map(shaped)
   const held = counts.results as { kind: RetiredKind; reason: string | null; n: number }[]

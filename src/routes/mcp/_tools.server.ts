@@ -23,7 +23,7 @@ import { candidates } from '$lib/server/candidates'
 import { addComment, cleanComment, commentsOf, setCommentHidden } from '$lib/server/comments'
 import { createTag, implyTag, moveTag, renameTag, tagList, taxonomy, unimplyTag } from '$lib/server/tags'
 import { exactTagMatches, extractHashTags } from '$lib/tag-search'
-import { addSighting, CITATION_FIELDS, citesEvidence, CiteValidationError, createEntry, describedBy, editEntry, editSighting, editSource, ENTRY_HISTORY_PAGE, getEntry, getEntryRow, getSighting, getVisibleSource, heldPictures, history, linkedSightings, linkSightings, list, mediaVisible, mergeEntry, mergedInto, moveSighting, namedVias, namesSource, openReports, preserveHiddenCites, putBackEntry, putBackSighting, rawCitesOfSighting, readBoxes, readCitationFields, readEntryFields, readSightingFields, redactRevision, removeEntry, removeSighting, resolveReport, restoreSighting, sameIds, SEARCH_LENGTH_MAX, SEARCH_TEXT_TERMS_MAX, setHidden, SHARED_SYNC_MAX, SIGHTING_FIELDS, SightingLimitError, SIGHTINGS_MAX, splitSighting, standsAlone, syncLinkedSightings, unmergeEntry, validateBatchCites, validateCiteTargets, viaKey, viaRows, type Cite, type SightingFields, type StoredImage, type ViaPicture } from '$lib/server/entries'
+import { addSighting, CITATION_FIELDS, citesEvidence, CiteValidationError, createEntry, describedBy, editEntry, editSighting, editSource, ENTRY_HISTORY_PAGE, getEntry, getEntryRow, getSighting, getVisibleSource, heldPictures, history, linkedSightings, linkSightings, list, mediaVisible, mergeEntry, mergedInto, moveSighting, namedVias, namesSource, openReports, preserveHiddenCites, putBackEntry, putBackSighting, rawCitesOfSighting, readBoxes, readCitationFields, readEntryFields, readSightingFields, redactRevision, removeEntry, removeSighting, resolveReport, restoreSighting, revisionMark, sameIds, SEARCH_LENGTH_MAX, SEARCH_TEXT_TERMS_MAX, setHidden, SHARED_SYNC_MAX, SIGHTING_FIELDS, SightingLimitError, SIGHTINGS_MAX, splitSighting, standsAlone, syncLinkedSightings, unmergeEntry, validateBatchCites, validateCiteTargets, viaKey, viaRows, type Cite, type SightingFields, type StoredImage, type ViaPicture } from '$lib/server/entries'
 import { chargeWrites, env, guardWrite, ipHash } from '$lib/server/guard'
 import { archiveCited } from '$lib/server/archive'
 import { checkInk, checkQuotes, checkReadings, checkRepeats, type MarkedPicture, type View } from '$lib/server/entry-check'
@@ -1130,6 +1130,7 @@ async function unmergeRecord(event: RequestEvent, input: Json) {
   await guard(event, 'EDITS')
   const id = recordId(input.record)
   const { DB } = env(event)
+  const mark = id ? await revisionMark(DB, id) : 0
   const entry = id ? await getEntryRow(DB, id) : null
   if (!id || !entry || entry.hidden_at) throw new Refusal(said('missing'))
   if (!entry.merged_into) throw new Refusal('That record is not merged into another record.')
@@ -1137,7 +1138,7 @@ async function unmergeRecord(event: RequestEvent, input: Json) {
   const standing = await mayUnmerge(DB, event.locals.person, id)
   if (!mayPutBack(standing)) throw new Refusal(notYet(standing))
   const person = await agentWriter(event, DB, agentSaid(input))
-  if (!await unmergeEntry(DB, id, { actor: person.id, ip: await ipHash(event) })) {
+  if (!await unmergeEntry(DB, id, { actor: person.id, ip: await ipHash(event) }, mark)) {
     throw new Refusal(said('conflict'))
   }
   notifyIndexNow(event, { entries: [id, into] })
@@ -1360,13 +1361,14 @@ async function restoreRevisionTo(event: RequestEvent, input: Json) {
 
   if (input.put_back === true && (input.sighting === undefined || input.sighting === null)) {
     const id = recordId(input.record)
+    const mark = id ? await revisionMark(DB, id) : 0
     const found = id ? await getEntry(DB, id) : null
     if (!id || !found || !found.entry.hidden_at || !found.entry.removed_by) throw new Refusal('No contributor-removed record with that id exists.')
     if (found.entry.merged_into) throw new Refusal(said('merged'))
     const standing = await retiring(DB, event.locals.person, found.entry.removed_by)
     if (!mayPutBack(standing)) throw new Refusal(notYet(standing))
     const person = await agentWriter(event, DB, agentSaid(input))
-    if (await putBackEntry(DB, id, { actor: person.id, ip: await ipHash(event) }) !== 'done') throw new Refusal(said('missing'))
+    if (await putBackEntry(DB, id, { actor: person.id, ip: await ipHash(event) }, mark) !== 'done') throw new Refusal(said('conflict'))
     notifyIndexNow(event, { entries: [id] })
     return { record: shown(event, id), restored: true }
   }

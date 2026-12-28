@@ -63,7 +63,8 @@ merge in the opposite direction.
 
 A number out of use is retired (廢號): its record was merged into another, or removed. Its page says so, with
 the reason, who retired it and when, and links the record it was merged into. Retired numbers appear in no
-list, count, search or export except `/retired`. A signed-in account with more than 100 saved changes merges
+list, count, search or export of records; `/retired` lists them, and `/api/export?format=merged` maps each merged
+number to its record. A signed-in account with more than 100 saved changes merges
 records, or removes one giving a reason: no evidence, only this site as evidence, invalid evidence, meaningless invention,
 or another in words. Weak evidence is not a reason. Any such account, or whoever retired the number, puts it
 back whole. Anyone else proposes a merge or a removal to the moderators.

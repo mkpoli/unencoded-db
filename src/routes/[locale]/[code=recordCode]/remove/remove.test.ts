@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { newClaim, type Claim } from '$lib/claims'
 import { recordCode } from '$lib/code'
 import { createPerson, resolveAgentActor, type Person } from '$lib/server/people'
-import { addSighting, createEntry, getEntry, globalHistory, globalScope, list, mediaVisible, mergeEntry, openReports, putBackEntry, redactRevision, removeEntry, report, setHidden, type SightingFields } from '$lib/server/entries'
+import { addSighting, createEntry, getEntry, globalHistory, globalScope, list, mediaVisible, mergeEntry, openReports, putBackEntry, redactRevision, removeEntry, report, revisionMark, setHidden, type SightingFields, unmergeEntry } from '$lib/server/entries'
 import { feedPage } from '$lib/server/revisions'
 import { notificationsOf, unreadCount } from '$lib/server/notifications'
 import { openTestDb } from '$lib/server/testdb'
@@ -299,4 +299,49 @@ test('retired numbers are listed with filters, open by their code, and are never
   await expect(browse(recordCode(id))).rejects.toMatchObject({ status: 303, location: `/en/${recordCode(id)}` })
   expect(await make()).toBeGreaterThan(kept)
   expect(() => raw.exec(`DELETE FROM entries WHERE id = ${id}`)).toThrow()
+})
+
+test('what joined a record a moderator hid stays out of sight, however far on', async () => {
+  const { db, raw, id: first, who, moderator, event } = await fixture()
+  const make = () => createEntry(db, { radical: null, strokes: null, claims: [], description: null }, seen('Shelf'), [], who)
+  const second = await make(), third = await make(), fourth = await make()
+  expect(await mergeEntry(db, third, second, moderator, 'private words')).toEqual({ ok: true })
+  expect(await mergeEntry(db, fourth, second, moderator, 'other words')).toEqual({ ok: true })
+  expect(await mergeEntry(db, second, first, moderator, null)).toEqual({ ok: true })
+  // The middle record is out of use too, so the merge into it cannot be undone from either page.
+  expect(await loadRecord(event({}, third))).toMatchObject({ removal: { into_id: second, into_stands: 0 } })
+  expect(await loadHistory(event({}, second))).toMatchObject({ duplicates: [], locked: null })
+
+  // Redacting the words of a merge takes them from both journals.
+  const told = (raw.query("SELECT id FROM revisions WHERE entry_id = ? AND kind = 'merge' ORDER BY id").get(second) as { id: number }).id
+  expect(await redactRevision(db, second, told, moderator, null)).toBe(true)
+  expect(raw.query("SELECT count(*) AS n FROM revisions WHERE summary = 'private words'").get()).toEqual({ n: 0 })
+  expect(await loadRecord(event({}, third))).toMatchObject({ removal: { note: null, redacted: true } })
+  expect(await loadRecord(event({}, fourth))).toMatchObject({ removal: { note: 'other words', redacted: false } })
+
+  expect((await retiredPage(db)).kinds.merged).toBe(3)
+  await setHidden(db, { entry: first }, true, moderator, null)
+  for (const number of [second, third]) {
+    await expect(loadRecord(event({}, number))).rejects.toMatchObject({ status: 404 })
+    await expect(loadHistory(event({}, number))).rejects.toMatchObject({ status: 404 })
+  }
+  expect(await retiredPage(db)).toMatchObject({ records: [], kinds: { merged: 0 } })
+})
+
+test('leave to undo a removal or a merge holds for that one alone', async () => {
+  const { db, id, who, moderator } = await fixture()
+  const next = await createEntry(db, { radical: null, strokes: null, claims: [], description: null }, seen('Shelf'), [], who)
+  await removeEntry(db, id, 1, who, 'none', null)
+  let mark = await revisionMark(db, id)
+  await putBackEntry(db, id, moderator)
+  await removeEntry(db, id, 1, moderator, 'invalid', null)
+  expect(await putBackEntry(db, id, who, mark)).toBe('conflict')
+  expect(await putBackEntry(db, id, moderator, await revisionMark(db, id))).toBe('done')
+
+  await mergeEntry(db, next, id, who, null)
+  mark = await revisionMark(db, next)
+  await unmergeEntry(db, next, moderator)
+  await mergeEntry(db, next, id, moderator, null)
+  expect(await unmergeEntry(db, next, who, mark)).toBe(false)
+  expect((await getEntry(db, next))!.entry.merged_into).toBe(id)
 })

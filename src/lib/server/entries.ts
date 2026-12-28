@@ -1877,12 +1877,16 @@ export async function revertEntry(db: D1Database, id: number, revisionId: number
 // A redacted revision keeps its row, author and time, and no longer says what the record held. The
 // state a record or a sighting holds now is not a past one, and stays.
 export async function redactRevision(db: D1Database, entry: number, revisionId: number, who: Who, summary: string | null) {
-  const row = await db.prepare(`SELECT r.rev, r.sighting_id, CASE WHEN r.sighting_id IS NULL THEN e.rev ELSE s.rev END AS current FROM revisions r JOIN entries e ON e.id = r.entry_id LEFT JOIN sightings s ON s.id = r.sighting_id WHERE r.id = ? AND r.entry_id = ? AND r.redacted_at IS NULL AND (r.kind IN ('create','edit','revert','merge','unmerge','sighting','sighting_edit') OR (r.kind = 'hide' AND r.summary IS NOT NULL))`).bind(revisionId, entry).first<{ rev: number; sighting_id: number | null; current: number | null }>()
+  const row = await db.prepare(`SELECT r.rev, r.kind, r.sighting_id, CASE WHEN r.sighting_id IS NULL THEN e.rev ELSE s.rev END AS current FROM revisions r JOIN entries e ON e.id = r.entry_id LEFT JOIN sightings s ON s.id = r.sighting_id WHERE r.id = ? AND r.entry_id = ? AND r.redacted_at IS NULL AND (r.kind IN ('create','edit','revert','merge','unmerge','sighting','sighting_edit') OR (r.kind = 'hide' AND r.summary IS NOT NULL))`).bind(revisionId, entry).first<{ rev: number; kind: string; sighting_id: number | null; current: number | null }>()
   if (!row || row.current === row.rev) return false
+  // A merge is told in both journals with the same words, one row after the other: the other copy loses them too.
+  const twin = row.kind !== 'merge' ? null : await db.prepare(`SELECT t.id FROM revisions r JOIN revisions t ON t.kind = 'merge' AND t.sighting_id IS NULL AND t.redacted_at IS NULL AND ((t.id < r.id AND t.entry_id = json_extract(r.snapshot, '$.from')) OR (t.id > r.id AND t.entry_id = json_extract(r.snapshot, '$.into') AND json_extract(t.snapshot, '$.from') = r.entry_id))
+    WHERE r.id = ? ORDER BY abs(t.id - r.id) LIMIT 1`).bind(revisionId).first<{ id: number }>()
   await db.batch([
     // A redacted merge still says which record it joined and what it gave, by key, so it can be undone, and a
     // redacted move which evidence went where.
     db.prepare(`UPDATE revisions SET snapshot = CASE WHEN kind = 'hide' THEN snapshot WHEN kind IN ('create','edit') AND json_extract(snapshot, '$.moved') IS NOT NULL THEN json_object('moved', json_extract(snapshot, '$.moved')) WHEN kind IN ('merge','unmerge') THEN json_object('from', json_extract(snapshot, '$.from'), 'into', json_extract(snapshot, '$.into'), 'added', json(json_extract(snapshot, '$.added')), 'scoped', json(json_extract(snapshot, '$.scoped')), 'filled', json(json_extract(snapshot, '$.filled')), 'dropped', json(json_extract(snapshot, '$.dropped'))) ELSE '{}' END, summary = NULL, redacted_at = ?, redacted_by = ? WHERE id = ?`).bind(now(), who.actor, revisionId),
+    ...(twin ? [db.prepare('UPDATE revisions SET summary = NULL, redacted_at = ?, redacted_by = ? WHERE id = ?').bind(now(), who.actor, twin.id)] : []),
     db.prepare('DELETE FROM date_readings WHERE transcription NOT IN (SELECT value FROM evidence_dates WHERE value IS NOT NULL)'),
     revision(db, who, { entry, sighting: row.sighting_id, kind: 'redact', rev: row.rev, snapshot: JSON.stringify({ revision: revisionId }), summary }),
   ])
@@ -1960,12 +1964,14 @@ async function claimsBefore(db: D1Database, entry: number, revisionId: number) {
 
 // Parting a duplicate from the record it joined: the sightings it brought go back with it, and the record
 // that stayed loses what it held only by them.
-export async function unmergeEntry(db: D1Database, id: number, who: Who) {
+// `expectedMark` is the duplicate's journal as whoever allowed the change read it: a merge made since is another one.
+export async function unmergeEntry(db: D1Database, id: number, who: Who, expectedMark?: number) {
   for (let attempt = 0; ; attempt++) {
     const entry = await getEntryRow(db, id)
     if (!entry?.merged_into) return false
     const into = entry.merged_into
     const marks = [await revisionMark(db, id), await revisionMark(db, into)]
+    if (expectedMark !== undefined && marks[0] !== expectedMark) return false
     const target = await getEntryRow(db, into)
     // A hidden record keeps what it holds out of sight, the duplicates that joined it too.
     if (!target || target.merged_into || target.hidden_at || entry.hidden_at) return false
@@ -2219,11 +2225,13 @@ export const removeEntry = (db: D1Database, id: number, baseRev: number, who: Wh
     return entry.rev === baseRev && (expectedMark === undefined || mark === expectedMark) ? null : 'conflict' as const
   })
 
-/** Puts a contributor-removed record back into the catalogue. One a moderator hid stays hidden. */
-export const putBackEntry = (db: D1Database, id: number, who: Who): Promise<RemoveResult> =>
-  setVisible(db, { entry: id }, { hidden: false, removed: true }, who, null, entry => {
+/** Puts a contributor-removed record back into the catalogue. One a moderator hid stays hidden. `expectedMark` is
+ * the journal as whoever allowed the change read it: a removal made since is another one. */
+export const putBackEntry = (db: D1Database, id: number, who: Who, expectedMark?: number): Promise<RemoveResult> =>
+  setVisible(db, { entry: id }, { hidden: false, removed: true }, who, null, (entry, _sighting, _sightings, mark) => {
     if (!entry || !entry.hidden_at || !entry.removed_by) return 'missing' as const
-    return entry.merged_into ? 'merged' as const : null
+    if (entry.merged_into) return 'merged' as const
+    return expectedMark === undefined || mark === expectedMark ? null : 'conflict' as const
   })
 
 // Takes a sighting off its record. A record keeps at least one, so its last is moved or edited instead.

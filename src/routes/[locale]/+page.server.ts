@@ -6,6 +6,7 @@ import { tileGlyphs } from '$lib/server/glyphs'
 import { tileCuts } from '$lib/server/tile-cuts'
 import { expandQueryVariants, isVariantExpandableQuery, VARIANT_SEARCH_MAX } from '$lib/server/variants'
 import { parseRecordCode, recordCode } from '$lib/code'
+import { underHidden } from '$lib/server/retire'
 import { orderOf, pageSizeOf, seedOf } from '$lib/order'
 import { BROWSE_PREFS_COOKIE, cleanExcludeTags, parseBrowsePrefs, parseYearBound } from '$lib/browse-prefs'
 import { exactTagMatches, extractHashTags } from '$lib/tag-search'
@@ -94,7 +95,7 @@ export const load: PageServerLoad = async (event) => {
     taxonomy(db),
     creatorCounts(db),
     counts(db),
-    coded ? db.prepare('SELECT e.id FROM entries e LEFT JOIN entries m ON m.id = e.merged_into WHERE e.id = ? AND (e.hidden_at IS NULL OR e.removed_by IS NOT NULL) AND (m.id IS NULL OR m.hidden_at IS NULL OR m.removed_by IS NOT NULL)').bind(coded).first<{ id: number }>() : null,
+    coded ? db.prepare(`SELECT id FROM entries e WHERE id = ? AND NOT ${underHidden('e.id')}`).bind(coded).first<{ id: number }>() : null,
   ])
   const resolveTag = (value: string) => tags.find(item => item.name === value || item.label === value || item.aliases.includes(value))?.name ?? value
   const contains = [...new Set(rawContains.map(resolveTag))]
