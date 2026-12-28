@@ -142,7 +142,7 @@
       const place = inSighting('input[name="place"]')
       return place ? { target: place, marks: [place] } : null
     }
-    if (error === 'evidence') {
+    if (error === 'evidence' || error === 'compositionLink') {
       const url = inSighting('input[name="url"]'), pictures = inSighting('[data-pictures]')
       const target = url ?? pictures
       return target ? { target, marks: [url, pictures].filter((item): item is HTMLElement => Boolean(item)) } : null

@@ -1,5 +1,6 @@
 import { error } from '@sveltejs/kit'
 import { parseSightingRef } from '$lib/cites'
+import { isCompositionLink } from '$lib/composition-link'
 import { detectBatchCycles } from '$lib/entry-links'
 import { quotations, QUOTATIONS_MAX } from '../quotations'
 import { sampledSightings } from './source-sightings'
@@ -155,6 +156,12 @@ export function heldPictures(vias: readonly Via[], current: readonly Via[], stat
 }
 // Whether a sighting names a web address, as its source or in its chain, or pictures a source it was found in.
 export const citesEvidence = (fields: Pick<SightingFields, 'url' | 'vias'>) => Boolean(fields.url) || fields.vias.some(via => via.url || via.pictures?.length)
+// Whether a sighting of a new record says where the character is used: a link other than the composition page of
+// an IDS site, a picture of a source it was found in, or the quoted words of a named person.
+export const namesSource = (fields: Pick<SightingFields, 'url' | 'author' | 'quotes' | 'vias'>) =>
+  [fields, ...fields.vias].some(({ url }) => url && !isCompositionLink(url))
+  || Boolean(fields.author && fields.quotes)
+  || fields.vias.some(via => via.pictures?.length || (via.author && via.quote))
 // The rows of vias a form sends, in the order of the page.
 export function viaRows(form: FormData): Via[] {
   const columns = VIA_INPUTS.map(name => form.getAll(name))

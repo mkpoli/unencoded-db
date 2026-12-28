@@ -4,7 +4,7 @@ import { mapSightings, newClaim } from '$lib/claims'
 import { recordCode } from '$lib/code'
 import { readNewTag } from '$lib/tags'
 import { ADD_SIGHTINGS_MAX } from '$lib/limits'
-import { citesEvidence, type Cite, type SightingFields, createEntry, readEntryFields, readSightingFields, validateBatchCites, validateCiteTargets } from '$lib/server/entries'
+import { citesEvidence, type Cite, type SightingFields, createEntry, namesSource, readEntryFields, readSightingFields, validateBatchCites, validateCiteTargets } from '$lib/server/entries'
 import { chargeWrites, env, guardWrite, ipHash } from '$lib/server/guard'
 import { archiveCited } from '$lib/server/archive'
 import { loadAtlasPrefill } from '$lib/server/atlas-prefill'
@@ -32,7 +32,8 @@ export const load: PageServerLoad = async (event) => {
 const filled = (form: FormData, fields: SightingFields) => Object.values({ ...fields, vias: fields.vias.length, cites: fields.cites?.length ?? 0 }).some(Boolean) || [...form.getAll('image'), ...form.getAll('via_image')].some(file => file instanceof File && file.size > 0)
 
 export const actions: Actions = {
-  // A record and the sightings it starts with. Each sighting needs a picture or a link, and all of them are read and checked before a picture is stored or a row written; the record
+  // A record and the sightings it starts with. Each sighting needs a picture or a link, and one of them has to be more than a link to the composition
+  // page of an IDS site. All of them are read and checked before a picture is stored or a row written; the record
   // and its sightings are then saved together by `createEntry`, which gives each claim the ids of the
   // sightings it names. A sighting left empty is passed over.
   //
@@ -91,6 +92,7 @@ export const actions: Actions = {
       cited.push({ fields, files: shots.files })
       pictures.push(images)
     }
+    if (!cited.some(({ fields }, index) => pictures[index].length || namesSource(fields))) return reject(400, 'compositionLink', 1)
     if (!(await chargeWrites(event, 'ADDS', sections.length - 1))) return reject(429, 'slow')
 
     const drafts = []

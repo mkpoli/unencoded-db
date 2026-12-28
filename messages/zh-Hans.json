@@ -331,6 +331,7 @@
   "form.as": "将以{name}的名义和今天的日期记录。",
   "form.terms": "你的文字以CC BY-SA 4.0许可发布。请只上传可作为证据引用的材料。",
   "error.evidence": "请添加图片或链接。",
+  "error.compositionLink": "此链接会打开组字工具。请添加该字在实际使用中的图片，或指向出现该字的书籍、页面或帖子的链接。",
   "error.sightingLimit": "此记录已达到200项证据的上限。",
   "error.sightingsMax": "新记录最多可附{max}项证据。",
   "error.image": "无法保存此文件。请使用小于15 MB的JPEG、PNG或WebP图片。",

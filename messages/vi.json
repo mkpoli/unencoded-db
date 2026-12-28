@@ -331,6 +331,7 @@
   "form.as": "Được ghi dưới tên {name} với ngày hôm nay.",
   "form.terms": "Văn bản của bạn được chia sẻ theo giấy phép CC BY-SA 4.0. Chỉ tải lên tài liệu được phép trích dẫn làm bằng chứng.",
   "error.evidence": "Thêm hình ảnh hoặc liên kết.",
+  "error.compositionLink": "Liên kết này mở một công cụ ghép chữ. Vui lòng thêm hình ảnh cho thấy chữ này được sử dụng trong thực tế, hoặc liên kết đến sách, trang hay bài đăng có chữ đó.",
   "error.sightingLimit": "Mục từ này đã đạt giới hạn 200 bằng chứng.",
   "error.sightingsMax": "Mỗi mục từ mới nhận tối đa {max} bằng chứng.",
   "error.image": "Không thể lưu tệp này. Hãy dùng ảnh JPEG, PNG hoặc WebP dưới 15 MB.",

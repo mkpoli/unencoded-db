@@ -1523,3 +1523,16 @@ test('evidence is not moved to a record that shows the same picture and box alre
   expect(await call('move_sighting', { ...move, sighting: 2 })).toMatchObject({ failed: false, value: { moved: true } })
   expect(raw.query('SELECT entry_id FROM sightings WHERE id = 2').get()).toEqual({ entry_id: 2 })
 })
+
+test('add_record refuses a record whose only source is a composition page', async () => {
+  const { call, count } = fixture()
+  const composed = { place: 'zi.tools', url: 'https://zi.tools/?secondary=ids&seq=%E2%BF%B0%E6%AD%BB%E6%89%81' }
+  const agent = { harness: 'Test' }
+  expect(await call('add_record', { ids: ['⿰死扁'], sightings: [composed], agent })).toMatchObject({ failed: true, value: expect.stringContaining('composition tool') })
+  expect(count('entries')).toBe(0)
+  expect((await call('add_record', { ids: ['⿰死扁'], sightings: [{ ...composed, author: 'Someone', quotes: [{ text: 'seen on a sign' }] }], agent })).failed).toBe(false)
+  expect((await call('add_record', { ids: ['⿰虎扁'], sightings: [{ ...composed, vias: [{ author: 'Someone', quote: 'seen on a sign' }] }], agent })).failed).toBe(false)
+  expect((await call('add_record', { ids: ['⿰山東'], sightings: [composed, sighting], agent })).failed).toBe(false)
+  expect((await call('add_sighting', { record: '1', ...composed, agent })).failed).toBe(false)
+  expect(count('entries')).toBe(3)
+})
