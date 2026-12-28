@@ -78,6 +78,10 @@ test('a new record needs a place the character was published in', () => {
   expect(refused({ title: '某字典', author: '甲' })).toBeNull()
   expect(refused({ url: 'https://example.test/post' })).toBeNull()
   expect(refused({}, true)).toBeNull()
+  // A picture of the source it was found in is evidence, and shows no place it was published in.
+  const made = [newClaim('ids', '⿰死扁'), newClaim('tag', '自造字')], sited = [seen({ ...answer, url: null, location: '某寺' })]
+  expect(evidenceError(sited, [true], made)).toBeNull()
+  expect(evidenceError(sited, [true], made, [false])?.error).toBe('selfMade')
   const cite = { kind: 'quotes' as const, sighting: null, url: 'https://rare.glyphatlas.org/en/R+0001', title: null, author: null, publisher: null, report_date: null, container: null, source_kind: null, publication_kind: null, volume: null, number: null, quote: null, note: null }
   expect(refused({ url: 'https://example.test/post', cites: [cite] })).toBe('ownLink')
 })
@@ -107,6 +111,18 @@ test('a tag given on the evidence of a merged record leaves with it', async () =
   await mergeEntry(db, other, id, who, null)
   const { rev } = (await getEntry(db, id))!.entry
   await expect(send(recordActions.edit, { ids: '⿰死扁', tags_present: '1', tag: '自造字', rev: String(rev) })).rejects.toMatchObject({ status: 303 })
+  expect(await tagged()).toBe(true)
+  expect(await unmergeEntry(db, other, who)).toBe(true)
+  expect(await tagged()).toBe(false)
+})
+
+test('a record whose own proof was cleared is tagged no longer once the other record leaves', async () => {
+  const { db, id, send, tagged } = await fixture(seen(answer))
+  const who = { actor: (await createPerson(db)).id, ip: null }
+  await expect(send(recordActions.edit, { ids: '⿰死扁', tags_present: '1', tag: '自造字', rev: '1' })).rejects.toMatchObject({ status: 303 })
+  const other = await createEntry(db, { description: null, radical: null, strokes: null, claims: [newClaim('ids', '⿱死扁'), newClaim('tag', '自造字')] }, seen({ ...answer, url: 'https://example.test/other' }), [], who)
+  await mergeEntry(db, other, id, who, null)
+  await expect(send(editActions.default, { ...post, rev: '1' }, '1')).rejects.toMatchObject({ status: 303 })
   expect(await tagged()).toBe(true)
   expect(await unmergeEntry(db, other, who)).toBe(true)
   expect(await tagged()).toBe(false)

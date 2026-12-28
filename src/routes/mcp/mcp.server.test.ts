@@ -1569,8 +1569,11 @@ test('add_record refuses a record whose only source is a composition page', asyn
   const agent = { harness: 'Test' }
   expect(await call('add_record', { ids: ['⿰死扁'], sightings: [composed], agent })).toMatchObject({ failed: true, value: expect.stringContaining('composition tool') })
   expect(count('entries')).toBe(0)
-  expect((await call('add_record', { ids: ['⿰死扁'], sightings: [{ ...composed, author: 'Someone', quotes: [{ text: 'seen on a sign' }] }], agent })).failed).toBe(false)
-  expect((await call('add_record', { ids: ['⿰虎扁'], sightings: [{ ...composed, vias: [{ author: 'Someone', quote: 'seen on a sign' }] }], agent })).failed).toBe(false)
+  // Words nobody else can find are no publication; a message says the group it was sent to.
+  const message = { author: 'Someone', container: 'A group', publisher: 'QQ' }
+  expect((await call('add_record', { ids: ['⿰死扁'], sightings: [{ ...composed, author: 'Someone', quotes: [{ text: 'I made it' }] }], agent })).failed).toBe(true)
+  expect((await call('add_record', { ids: ['⿰死扁'], sightings: [{ ...composed, ...message }], agent })).failed).toBe(false)
+  expect((await call('add_record', { ids: ['⿰虎扁'], sightings: [{ ...composed, vias: [{ ...message, quote: 'seen on a sign' }] }], agent })).failed).toBe(false)
   expect((await call('add_record', { ids: ['⿰山東'], sightings: [composed, sighting], agent })).failed).toBe(false)
   expect((await call('add_sighting', { record: '1', ...composed, agent })).failed).toBe(false)
   expect(count('entries')).toBe(3)

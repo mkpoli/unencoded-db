@@ -716,13 +716,14 @@ async function addRecord(event: RequestEvent, input: Json) {
     const keepSeedVias = sighting.vias === undefined && seedViaPictures.size > 0
     const vias = keepSeedVias ? [] : viaPictureItems(items(merged.vias).map(record), form)
     const preview = readSightingFields(form)
-    const pictured = Boolean(seedMedia?.length || items(merged.pictures).length || vias.some(row => row?.length) || keepSeedVias)
+    const shown = Boolean(seedMedia?.length || items(merged.pictures).length)
+    const pictured = shown || vias.some(row => row?.length) || Boolean(keepSeedVias)
     if (!pictured && !citesEvidence(preview)) {
       throw new Refusal(`Sighting ${index + 1}: ${said('evidence')}`)
     }
-    stated.push({ form, vias, pictures: merged.pictures, cites: preview.cites, preview, pictured, seedMedia, seedViaPictures, keepSeedVias, seedVias: merged.vias })
+    stated.push({ form, vias, pictures: merged.pictures, cites: preview.cites, preview, pictured, shown, seedMedia, seedViaPictures, keepSeedVias, seedVias: merged.vias })
   }
-  const unsourced = evidenceError(stated.map(item => item.preview), stated.map(item => item.pictured), entry.claims)
+  const unsourced = evidenceError(stated.map(item => item.preview), stated.map(item => item.pictured), entry.claims, stated.map(item => item.shown))
   if (unsourced) throw new Refusal(said(unsourced.error))
   const badBatchCite = validateBatchCites(stated.map(item => ({ cites: item.cites })))
   if (badBatchCite) throw new Refusal(`Sighting ${badBatchCite.sighting}: ${said(badBatchCite.error)}`)

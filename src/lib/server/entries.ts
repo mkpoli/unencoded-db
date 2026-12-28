@@ -181,13 +181,14 @@ export function provesSelfMade(fields: SightingFields, pictured = false) {
 export const isSelfMade = (claims: readonly Claim[]) => claims.some(claim => claim.kind === 'tag' && claim.value === SELF_MADE_TAG)
 
 type EvidenceError = 'compositionLink' | 'ownLink' | 'selfMade'
-/** Why the evidence of a new record does not carry it, or null. `pictured` says whether each sighting has a picture.
+/** Why the evidence of a new record does not carry it, or null. `pictured` says whether each sighting has a picture,
+ * and `own` whether one is its own rather than of a source it was found in.
  * A record tagged as self-made says of one sighting where the character was published and who took it up. */
-export function evidenceError(sightings: readonly SightingFields[], pictured: readonly boolean[], claims: readonly Claim[]): { error: EvidenceError; sighting: number } | null {
-  const own = sightings.findIndex(fields => citesThisSite(fields))
-  if (own >= 0) return { error: 'ownLink', sighting: own + 1 }
+export function evidenceError(sightings: readonly SightingFields[], pictured: readonly boolean[], claims: readonly Claim[], own = pictured): { error: EvidenceError; sighting: number } | null {
+  const here = sightings.findIndex(fields => citesThisSite(fields))
+  if (here >= 0) return { error: 'ownLink', sighting: here + 1 }
   if (!sightings.some((fields, index) => pictured[index] || namesSource(fields))) return { error: 'compositionLink', sighting: 1 }
-  if (!isSelfMade(claims) || sightings.some((fields, index) => provesSelfMade(fields, pictured[index]))) return null
+  if (!isSelfMade(claims) || sightings.some((fields, index) => provesSelfMade(fields, own[index]))) return null
   const begun = sightings.findIndex(fields => fields.reaction_by || fields.reaction_where)
   return { error: 'selfMade', sighting: Math.max(begun, 0) + 1 }
 }
@@ -2064,9 +2065,9 @@ export async function unmergeEntry(db: D1Database, id: number, who: Who, expecte
     // A field the duplicate filled is emptied again unless it has been rewritten since.
     const filled = listed(merge?.filled ?? null)
     const emptied = Object.fromEntries(FILLED_FIELDS.flatMap(field => filled.includes(field) && entry[field] === target[field] ? [[field, null]] : []))
-    // Tagged as self-made on the evidence that goes back, the record is tagged no longer.
+    // Shown as self-made only by the evidence that goes back, the record is tagged so no longer.
     const shown = await sightingRows(db, into)
-    if (losesProof(claims, shown, shown.filter(sighting => !gone.has(sighting.id))) && !(merge && isSelfMade(await claimsBefore(db, into, merge.id))))
+    if (losesProof(claims, shown, shown.filter(sighting => !gone.has(sighting.id))))
       claims = claims.filter(claim => claim.kind !== 'tag' || claim.value !== SELF_MADE_TAG)
     const fields = { ...snapshotOf(target, ENTRY_FIELDS), ...emptied, claims } as EntryFields
     const rev = target.rev + 1, at = now()
