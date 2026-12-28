@@ -7,6 +7,7 @@ import {
   HOMOGRAPH_GROUP_MAX,
   HOMOGRAPH_PAGE,
   HOMOGRAPH_SIGHTINGS,
+  HOMOGRAPH_TARGETS,
   encodedEntriesStatement,
   homographClaimsStatement,
   homographEntriesStatement,
@@ -345,4 +346,25 @@ test('hidden records count toward the relation limit', async () => {
   await setHidden(db, { entry: hidden }, true, who, null)
   expect((await homographRelationsStatement(db, 1).all()).results).toEqual([])
   expect((await homographRelationsStatement(db, 2).all()).results).toHaveLength(1)
+})
+
+test('a code point in either case, or a sequence with a variation selector, names the same character', async () => {
+  const { db, who, open } = await fixture()
+  const add = (...claims: Claim[]) => createEntry(db, fields(claims), seen(), [], who)
+  const encoded = await add(newClaim('encoding', 'U+53bc', { charset: 'unicode' }))
+  const named = await add(newClaim('ids', '⿱ム大'), homograph('厼'))
+  const coded = await add(newClaim('ids', '⿱厶大'), homograph(recordCode(encoded)))
+  const variant = await add(newClaim('ids', '邊\u{E0100}'))
+  const literal = await add(newClaim('ids', '⿰亻邊'), homograph('邊\u{E0100}'))
+  const spelled = await add(newClaim('ids', '⿰口邊'), homograph('U+908A U+E0100'))
+  const { groups } = await open()
+  expect(groups.map(group => group.records.map(record => record.id))).toEqual([[variant, literal, spelled], [encoded, named, coded]])
+})
+
+test('a description many records share is read only so far', async () => {
+  const { db, who, open } = await fixture()
+  for (let index = 0; index < HOMOGRAPH_TARGETS + 5; index++) await createEntry(db, fields([newClaim('ids', '⿰山東')]), seen(), [], who)
+  await createEntry(db, fields([newClaim('ids', '⿱山東'), homograph('⿰山東')]), seen(), [], who)
+  const { groups: [group] } = await open()
+  expect(group.records.length + group.rest.length).toBe(HOMOGRAPH_TARGETS + 1)
 })

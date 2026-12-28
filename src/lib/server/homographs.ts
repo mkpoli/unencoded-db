@@ -11,6 +11,8 @@ export const HOMOGRAPH_SIGHTINGS = 3
 // Groups are only complete when every homograph relation is known, so all of them are read; the newest
 // ones win if there are ever more than this.
 export const HOMOGRAPH_RELATIONS = 5000
+// The records read for one character or description a relation names. A common one may stand on thousands.
+export const HOMOGRAPH_TARGETS = 60
 
 export type HomographCursor = { entry: number; id: number }
 export type HomographReading = { value: string; doculect: string | null }
@@ -82,7 +84,7 @@ export const liveRecordsStatement = (db: D1Database, ids: readonly number[]) =>
 export const encodedEntriesStatement = (db: D1Database, codes: readonly string[]) =>
   db.prepare(`SELECT c.entry_id, c.value
     FROM json_each(?) j
-    CROSS JOIN claims c INDEXED BY claims_by_value ON c.kind = 'encoding' AND c.value = j.value
+    CROSS JOIN claims c ON c.id IN (SELECT id FROM claims INDEXED BY claims_by_value WHERE kind = 'encoding' AND value = j.value LIMIT ${HOMOGRAPH_TARGETS})
     CROSS JOIN entries e ON e.id = c.entry_id
     WHERE json_extract(c.data, '$.charset') = 'unicode'
       AND e.merged_into IS NULL AND e.hidden_at IS NULL`)
@@ -91,7 +93,7 @@ export const encodedEntriesStatement = (db: D1Database, codes: readonly string[]
 export const idsEntriesStatement = (db: D1Database, idsValues: readonly string[]) =>
   db.prepare(`SELECT c.entry_id, c.value
     FROM json_each(?) j
-    CROSS JOIN claims c INDEXED BY claims_by_value ON c.kind = 'ids' AND c.value = j.value
+    CROSS JOIN claims c ON c.id IN (SELECT id FROM claims INDEXED BY claims_by_value WHERE kind = 'ids' AND value = j.value LIMIT ${HOMOGRAPH_TARGETS})
     CROSS JOIN entries e ON e.id = c.entry_id
     WHERE e.merged_into IS NULL AND e.hidden_at IS NULL`)
     .bind(JSON.stringify(idsValues))
@@ -135,11 +137,11 @@ function classifyTarget(raw: string): Target | null {
   const fromCode = codePointCharacters(raw)
   const candidate = fromCode || raw.normalize('NFC').trim()
   if (isEncodedCharacter(candidate)) return { kind: 'char', char: candidate }
-  const ids = cleanIds(raw)
+  const ids = cleanIds(fromCode || raw)
   return ids ? { kind: 'ids', ids } : null
 }
 
-const codeSpellings = (char: string) => { const upper = codePoints(char); return [upper, upper.toLowerCase()] }
+const codeSpellings = (char: string) => { const upper = codePoints(char); return [...new Set([upper, upper.toLowerCase(), upper.replace(/[0-9A-F]+(?= |$)/g, hex => hex.toLowerCase())])] }
 
 class UnionFind {
   private parent = new Map<string, string>()
