@@ -22,6 +22,6 @@
     font-size: 13px; line-height: 1.5; box-shadow: 0 6px 20px rgb(0 0 0 / 14%);
   }
   @supports (position-area: bottom) {
-    .reason { inset: auto; margin: 6px 0 0; position-area: bottom span-right; position-try-fallbacks: flip-inline, flip-block, flip-block flip-inline; position-try-order: most-inline-size }
+    .reason { inset: auto; margin: 6px 12px; position-area: bottom span-all; justify-self: anchor-center; position-try-fallbacks: flip-block }
   }
 </style>
