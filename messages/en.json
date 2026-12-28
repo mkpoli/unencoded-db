@@ -331,6 +331,7 @@
   "form.as": "Recorded under {name} with today's date.",
   "form.terms": "Your text is released under CC BY-SA 4.0. Upload only what may be quoted as evidence.",
   "error.evidence": "Add a picture or a link.",
+  "error.compositionLink": "This link opens a composition tool. Add a picture of the character in use, or a link to the book, page or post where it appears.",
   "error.sightingLimit": "This record has reached its limit of 200 pieces of evidence.",
   "error.sightingsMax": "A new record takes up to {max} pieces of evidence.",
   "error.image": "This file could not be stored. Use a JPEG, PNG or WebP image under 15 MB.",

@@ -33,6 +33,8 @@ Without client credentials, the site offers anonymous contributions. Signing in 
 
 ## Evidence attribution
 
+A new record needs a picture or a link. A link to the start page or a composition page of an IDS site (zi.tools, ids.mkpo.li) counts only beside the quoted words of a named person.
+
 A contributor can open a prefilled record form, review the citation and submit it under their own identity. Archive copies carry the same contributor or delegated agent as the citation that triggered them. Background jobs do not create records or import evidence.
 
 ## IRG Working Set citation sync
