@@ -33,6 +33,8 @@ Without client credentials, the site offers anonymous contributions. Signing in 
 
 ## Evidence attribution
 
+A new record needs a picture or a link. A link to the start page or a composition page of an IDS site (zi.tools, ids.mkpo.li) counts only beside the quoted words of a named person.
+
 A contributor can open a prefilled record form, review the citation and submit it under their own identity. Archive copies carry the same contributor or delegated agent as the citation that triggered them. Background jobs do not create records or import evidence.
 
 ## IRG Working Set citation sync
@@ -96,6 +98,7 @@ claude mcp add --scope user --transport http rare https://rare.glyphatlas.org/mc
 | `edit_record` | Changes a record's fields |
 | `edit_sighting` | Changes one piece of evidence on a record |
 | `link_sightings` | Links a sighting to an older work or earlier witness (`quotes`, `edition`, or `derived`) |
+| `remove_record` | Retires a record's number with a reason (reversible); takes a signed-in account with more than 100 saved changes |
 | `remove_sighting` | Removes an erroneous sighting from a record (reversible) |
 | `move_sighting` | Moves a sighting to another record |
 | `split_sighting` | Moves a sighting to a new record made for its form |
@@ -103,7 +106,7 @@ claude mcp add --scope user --transport http rare https://rare.glyphatlas.org/mc
 | `unmerge_record` | Undoes a record merge |
 | `add_comment` | Posts a comment on a record or sighting |
 | `edit_source_alias` | Adds or removes an alternate name on a cited source |
-| `restore_revision` | Restores an earlier revision or puts back removed evidence |
+| `restore_revision` | Restores an earlier revision or puts back a retired number or removed evidence |
 
 A write passes the same checks and rate limits as the forms, and an edit is made against the revision `get_record` answered. A picture is given by its address and fetched by the site, up to ten from other sites in one call, and stands as its own thumbnail. The writes of one connection carry one anonymous name, kept by the `Mcp-Session-Id` the endpoint hands out; that id is no browser session and cannot be signed in. The tools are defined in `src/routes/mcp/_tools.server.ts`.
 
