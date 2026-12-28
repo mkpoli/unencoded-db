@@ -22,7 +22,7 @@
             <form method="POST" action="?/endHold"><input type="hidden" name="hold" value={hold.id} /><button class="button small">{t('hold.end')}</button></form>
           {/if}
         </div>
-        {#if hold.records.length}<div class="line">{#each hold.records as id (id)}<span class="named"><a class="text-link" href={href(`/${recordCode(id)}`)}>{recordCode(id)}</a>{#if hold.sourced.includes(id)} <span class="muted small">{t('warning.cleared')}</span>{/if}</span>{/each}</div>{/if}
+        {#if hold.records.length}<div class="line">{#each hold.records as id (id)}<span class="named"><a class="text-link" href={href(`/${recordCode(id)}`)}>{recordCode(id)}</a>{#if hold.sourced.includes(id)}<span class="muted small">{t('warning.cleared')}</span>{/if}</span>{/each}</div>{/if}
         <p>{hold.note}</p>
       </li>
     {/each}
@@ -33,6 +33,7 @@
   ol { list-style: none; margin: 0; padding: 0 }
   li { display: grid; gap: 4px; padding-block: 12px; border-block-end: 1px solid var(--line) }
   .line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px }
+  .named { display: inline-flex; align-items: baseline; gap: 6px }
   .ready { color: var(--accent); background: var(--accent-light) }
   p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere }
 </style>
