@@ -935,6 +935,7 @@ async function editSourceTo(event: RequestEvent, input: Json) {
     if (result.code === 'tooMany') throw new Refusal(`Source ${sourceId} has more than ${SHARED_SYNC_MAX} sightings; edit individual sightings instead.`)
     if (result.code === 'blank') throw new Refusal('A source citation cannot be blank.')
     if (result.code === 'unchanged') return { source: sourceId, updated: [] }
+    if (result.code === 'ownLink' || result.code === 'selfMade') throw new Refusal(said(result.code))
     throw new Refusal(`Source ${sourceId} was not found.`)
   }
   notifyIndexNow(event, {
@@ -1037,6 +1038,7 @@ async function removeSightingFrom(event: RequestEvent, input: Json) {
   const person = await agentWriter(event, DB, agentSaid(input))
   const result = await removeSighting(DB, id, sighting.id, rev, { actor: person.id, ip: await ipHash(event) }, summaryOf(input))
   if (result === 'only') throw new Refusal('Cannot remove the only remaining sighting of a record.')
+  if (result === 'selfMade') throw new Refusal(said(result))
   if (result === 'conflict') throw changed((await getSighting(DB, sighting.id))?.rev ?? rev)
   if (result === 'merged') throw new Refusal(said('merged'))
   if (result !== 'done') throw new Refusal(said('missing'))
@@ -1057,7 +1059,7 @@ async function leaving(event: RequestEvent, input: Json) {
   if (standsAlone(found.sightings, sighting.id)) throw new Refusal(ONLY)
   return { id, sighting, rev }
 }
-const stayed = async (db: D1Database, id: number, rev: number, code: 'only' | 'same' | 'crowded' | 'conflict' | 'merged' | 'missing') =>
+const stayed = async (db: D1Database, id: number, rev: number, code: Extract<Awaited<ReturnType<typeof splitSighting>>, string> | 'same') =>
   code === 'conflict' ? changed((await getSighting(db, id))?.rev ?? rev) : new Refusal(code === 'only' ? ONLY : said(code))
 
 // The marks of evidence that is to move, each once: a box it holds twice already does not hold it back.
@@ -1406,7 +1408,7 @@ async function restoreRevisionTo(event: RequestEvent, input: Json) {
     if (!sighting.media.length && !sighting.vias.some(via => via.pictures?.length) && !citesEvidence(fields) && !fields.place) throw new Refusal(said('evidence'))
     const person = await agentWriter(event, DB, agentSaid(input))
     const result = await restoreSighting(DB, id, sighting.id, baseRev, fields, { actor: person.id, ip: await ipHash(event) }, old.rev, revisionId)
-    if (!result.ok) throw result.code === 'conflict' ? changed((await getSighting(DB, sighting.id))?.rev ?? baseRev) : new Refusal(said('missing'))
+    if (!result.ok) throw result.code === 'conflict' ? changed((await getSighting(DB, sighting.id))?.rev ?? baseRev) : new Refusal(said(result.code))
     notifyIndexNow(event, { entries: [id], sources: citedBy(sighting) })
     return { record: shown(event, id), sighting: sighting.id, rev: result.rev }
   }
@@ -1418,7 +1420,7 @@ async function restoreRevisionTo(event: RequestEvent, input: Json) {
   if (!old || !fields) throw new Refusal('That record revision cannot be restored.')
   const person = await agentWriter(event, DB, agentSaid(input))
   const result = await editEntry(DB, id, baseRev, fields, { actor: person.id, ip: await ipHash(event) }, `r${old.rev}`, 'revert', revisionId)
-  if (!result.ok) throw result.code === 'conflict' ? changed((await getEntry(DB, id))?.entry.rev ?? baseRev) : new Refusal(said('missing'))
+  if (!result.ok) throw result.code === 'conflict' ? changed((await getEntry(DB, id))?.entry.rev ?? baseRev) : new Refusal(said(result.code))
   notifyIndexNow(event, { entries: [id] })
   return { record: shown(event, id), rev: result.rev }
 }

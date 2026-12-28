@@ -71,7 +71,7 @@ export const actions: Actions = {
       if (!sighting.media.length && !sighting.vias.some(via => via.pictures?.length) && !citesEvidence(fields) && !fields.place) return fail(400, { error: 'evidence' })
       const person = await writer(event, db)
       const result = await restoreSighting(db, id, sighting.id, baseRev, fields, { actor: person.id, ip: await ipHash(event) }, old.rev, revisionId)
-      if (!result.ok) return fail(result.code === 'conflict' ? 409 : 404, { error: result.code })
+      if (!result.ok) return fail(result.code === 'conflict' ? 409 : result.code === 'missing' || result.code === 'merged' ? 404 : 400, { error: result.code })
       notifyIndexNow(event, { entries: [id], sources: citedBy(sighting) })
       redirect(303, `/${event.params.locale}/${recordCode(id)}/history`)
     }
@@ -82,7 +82,7 @@ export const actions: Actions = {
     if (!old || !fields) error(404)
     const person = await writer(event, db)
     const result = await editEntry(db, id, baseRev, fields, { actor: person.id, ip: await ipHash(event) }, `r${old.rev}`, 'revert', revisionId)
-    if (!result.ok) return fail(result.code === 'conflict' ? 409 : 404, { error: result.code })
+    if (!result.ok) return fail(result.code === 'conflict' ? 409 : result.code === 'selfMade' ? 400 : 404, { error: result.code })
     notifyIndexNow(event, { entries: [id] })
     redirect(303, `/${event.params.locale}/${recordCode(id)}/history`)
   },

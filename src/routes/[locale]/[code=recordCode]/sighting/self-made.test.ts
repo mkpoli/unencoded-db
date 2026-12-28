@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import { newClaim } from '$lib/claims'
 import { recordCode } from '$lib/code'
-import { createEntry, getEntry, provesSelfMade, type SightingFields } from '$lib/server/entries'
+import { addSighting, createEntry, editSource, evidenceError, getEntry, mergeEntry, provesSelfMade, removeSighting, restoreSighting, splitSighting, unmergeEntry, type EntryFields, type SightingFields } from '$lib/server/entries'
 import { createPerson } from '$lib/server/people'
 import { openTestDb } from '$lib/server/testdb'
 import { actions as recordActions } from '../+page.server'
@@ -68,4 +68,46 @@ test('what shows a self-made character', () => {
   expect(proves({ location: '某寺' })).toBe(false)
   expect(proves({}, true)).toBe(false)
   expect(proves({ title: 'My draft', author: '甲', source_kind: 'personal' }, true)).toBe(false)
+})
+
+test('a new record needs a place the character was published in', () => {
+  const refused = (over: Partial<SightingFields>, pictured = false) => evidenceError([seen({ url: null, ...over })], [pictured], [])?.error ?? null
+  const tool = 'https://zi.tools/secondary=⿰山東'
+  expect(refused({ url: tool, author: '甲', quotes: 'I made it', source_kind: 'personal' })).toBe('compositionLink')
+  expect(refused({ author: '甲', quotes: 'I made it' })).toBe('compositionLink')
+  expect(refused({ title: '某字典', author: '甲' })).toBeNull()
+  expect(refused({ url: 'https://example.test/post' })).toBeNull()
+  expect(refused({}, true)).toBeNull()
+  const cite = { kind: 'quotes' as const, sighting: null, url: 'https://rare.glyphatlas.org/en/R+0001', title: null, author: null, publisher: null, report_date: null, container: null, source_kind: null, publication_kind: null, volume: null, number: null, quote: null, note: null }
+  expect(refused({ url: 'https://example.test/post', cites: [cite] })).toBe('ownLink')
+})
+
+test('the last evidence that shows a self-made character stays with its record', async () => {
+  const { db, id, send, tagged } = await fixture(seen(answer))
+  const who = { actor: (await createPerson(db)).id, ip: null }
+  await expect(send(recordActions.edit, { ids: '⿰死扁', tags_present: '1', tag: '自造字', rev: '1' })).rejects.toMatchObject({ status: 303 })
+  await addSighting(db, id, seen({ place: 'Another post', url: 'https://example.test/other' }), [], who)
+  const form = (value: string): EntryFields => ({ description: null, radical: null, strokes: null, claims: [newClaim('ids', value)] })
+
+  expect(await removeSighting(db, id, 1, 1, who, null)).toBe('selfMade')
+  expect(await splitSighting(db, id, 1, 1, form('⿱死扁'), who, null)).toBe('selfMade')
+  const live = (await getEntry(db, id))!.sightings.find(sighting => sighting.id === 1)!
+  expect(await restoreSighting(db, id, 1, 1, { ...live, reaction_by: null, reaction_where: null }, who, 1)).toEqual({ ok: false, code: 'selfMade' })
+  expect(await restoreSighting(db, id, 1, 1, { ...live, url: 'https://rare.glyphatlas.org/en/R+0001' }, who, 1)).toEqual({ ok: false, code: 'ownLink' })
+  expect(await editSource(db, live.source_id!, { ...live, url: 'https://rare.glyphatlas.org/en/R+0001' }, who, null)).toEqual({ ok: false, code: 'ownLink' })
+  expect(await tagged()).toBe(true)
+  // Evidence that shows nothing of it leaves.
+  expect(await removeSighting(db, id, 2, 1, who, null)).toBe('done')
+})
+
+test('a tag given on the evidence of a merged record leaves with it', async () => {
+  const { db, id, send, tagged } = await fixture()
+  const who = { actor: (await createPerson(db)).id, ip: null }
+  const other = await createEntry(db, { description: null, radical: null, strokes: null, claims: [newClaim('ids', '⿱死扁')] }, seen({ ...answer, url: 'https://example.test/other' }), [], who)
+  await mergeEntry(db, other, id, who, null)
+  const { rev } = (await getEntry(db, id))!.entry
+  await expect(send(recordActions.edit, { ids: '⿰死扁', tags_present: '1', tag: '自造字', rev: String(rev) })).rejects.toMatchObject({ status: 303 })
+  expect(await tagged()).toBe(true)
+  expect(await unmergeEntry(db, other, who)).toBe(true)
+  expect(await tagged()).toBe(false)
 })

@@ -158,21 +158,19 @@ export function heldPictures(vias: readonly Via[], current: readonly Via[], stat
 // Whether a sighting names a web address, as its source or in its chain, or pictures a source it was found in.
 export const citesEvidence = (fields: Pick<SightingFields, 'url' | 'vias'>) => Boolean(fields.url) || fields.vias.some(via => via.url || via.pictures?.length)
 /** Whether a sighting cites a page of this site, which is no evidence, that `held`, the one it replaces, did not. */
-export const citesThisSite = (fields: Pick<SightingFields, 'url' | 'vias'>, held?: Pick<SightingFields, 'url' | 'vias'>) => {
-  const known = held ? [held, ...held.vias].map(({ url }) => url) : []
-  return [fields, ...fields.vias].some(({ url }) => url && isOwnLink(url) && !known.includes(url))
+export const citesThisSite = (fields: Pick<SightingFields, 'url' | 'vias' | 'cites'>, held?: Pick<SightingFields, 'url' | 'vias' | 'cites'>) => {
+  const known = held ? [held, ...held.vias, ...(held.cites ?? [])].map(({ url }) => url) : []
+  return [fields, ...fields.vias, ...(fields.cites ?? [])].some(({ url }) => url && isOwnLink(url) && !known.includes(url))
 }
-// Whether a sighting of a new record says where the character is used: a link other than the composition page of
-// an IDS site, a picture of a source it was found in, or the quoted words of a named person.
-const namesSource = (fields: Pick<SightingFields, 'url' | 'author' | 'quotes' | 'vias'>) =>
-  [fields, ...fields.vias].some(({ url }) => url && !isCompositionLink(url))
-  || Boolean(fields.author && fields.quotes)
-  || fields.vias.some(via => via.pictures?.length || (via.author && via.quote))
-
 // A public place someone else can find: a link, a titled or named publication, or a photographed place on the map.
 const isPlaceLink = (url: string | null) => Boolean(url && !isCompositionLink(url) && !isOwnLink(url))
 const isPublic = (cited: Pick<SightingFields, 'url' | 'title' | 'author' | 'publisher' | 'container' | 'source_kind'>) =>
   cited.source_kind !== 'personal' && (isPlaceLink(cited.url) || Boolean((cited.title || cited.container) && (cited.author || cited.publisher || (cited.title && cited.container))))
+
+// Whether a sighting of a new record says where the character was published: a link, a named publication, or a
+// picture of a source it was found in. A private message, a composition tool and a claim without a place are not.
+const namesSource = (fields: SightingFields) =>
+  [fields, ...fields.vias].some(cited => isPlaceLink(cited.url) || isPublic(cited)) || fields.vias.some(via => via.pictures?.length)
 
 /** Whether a sighting shows a self-made character published in a public place and taken up by somebody else. */
 export function provesSelfMade(fields: SightingFields, pictured = false) {
@@ -204,9 +202,12 @@ export function sightingError(fields: SightingFields, pictured: boolean, record:
   if (!replaces || !isSelfMade(record.claims) || !provesSelfMade(replaces, replaces.media.length > 0)) return null
   return record.sightings.some(other => other.id !== replaces.id && !other.hidden_at && provesSelfMade(other, other.media.length > 0)) ? null : 'selfMade'
 }
+const showsSelfMade = (sightings: readonly Shown[]) => sightings.some(sighting => !sighting.hidden_at && provesSelfMade(sighting, sighting.media.length > 0))
+/** Whether a change takes from a self-made record the last evidence that shows it. */
+const losesProof = (claims: readonly Claim[], before: readonly Shown[], after: readonly Shown[]) => isSelfMade(claims) && showsSelfMade(before) && !showsSelfMade(after)
 /** Whether an edit tags a record as self-made without evidence that shows it. */
 export const tagsUnproven = (before: readonly Claim[], after: readonly Claim[], sightings: readonly Shown[]) =>
-  isSelfMade(after) && !isSelfMade(before) && !sightings.some(sighting => !sighting.hidden_at && provesSelfMade(sighting, sighting.media.length > 0))
+  isSelfMade(after) && !isSelfMade(before) && !showsSelfMade(sightings)
 
 // The rows of vias a form sends, in the order of the page.
 export function viaRows(form: FormData): Via[] {
@@ -1052,8 +1053,8 @@ export async function createEntry(db: D1Database, fields: EntryFields, sighting:
   })
 }
 
-export type EditResult = { ok: true; rev: number } | { ok: false; code: 'missing' | 'conflict' | 'merged' }
-export type SightingEditResult = EditResult | { ok: false; code: CiteError }
+export type EditResult = { ok: true; rev: number } | { ok: false; code: 'missing' | 'conflict' | 'merged' | 'selfMade' }
+export type SightingEditResult = EditResult | { ok: false; code: CiteError | 'ownLink' }
 
 const generation = '(SELECT generation FROM date_index_state)'
 const markSql = `SELECT COALESCE(MAX(id), 0) + ${generation} AS mark FROM revisions WHERE entry_id = ?`
@@ -1092,6 +1093,7 @@ export async function editEntry(db: D1Database, id: number, baseRev: number, fie
     const sightings = await sightingRows(db, id)
     const claims = ownClaims(fields.claims, sightings)
     const current = await claimRows(db, id)
+    if (tagsUnproven(current, claims, sightings)) return { ok: false, code: 'selfMade' }
     const next = { ...fields, claims }
     const index = await reindex(db, id, { ...entry, ...snapshotOf(fields, ENTRY_FIELDS), rev } as Entry, claims, sightings)
     try {
@@ -1117,7 +1119,7 @@ export async function editEntry(db: D1Database, id: number, baseRev: number, fie
   }
 }
 
-export type RelateResult = { ok: true } | { ok: false; code: 'self' | 'missing' | 'merged' | 'conflict' | 'relatedCharacters' }
+export type RelateResult = { ok: true } | { ok: false; code: 'self' | 'missing' | 'merged' | 'conflict' | 'relatedCharacters' | 'selfMade' }
 
 /** States on one record how it relates to another, which keeps the two apart. Stated already, it is not stated again. */
 export async function relateEntry(db: D1Database, id: number, to: number, data: { relationship: RelationKind; difference?: string }, who: Who, summary: string | null): Promise<RelateResult> {
@@ -1361,7 +1363,7 @@ export type LinkedSighting = { id: number; entry_id: number; rev: number; ids: s
 export type SyncedSighting = { id: number; entry_id: number; rev: number }
 export type SourceEditResult =
   | { ok: true; sourceId: number; updated: SyncedSighting[]; skipped: number }
-  | { ok: false; code: 'missing' | 'blank' | 'tooMany' | 'unchanged'; count?: number }
+  | { ok: false; code: 'missing' | 'blank' | 'tooMany' | 'unchanged' | 'ownLink' | 'selfMade'; count?: number }
 
 // Visible sightings on live records that share this sighting's source or any of its pictures.
 // Inner subqueries cap scanned index rows so hidden/merged rows cannot cause unbounded reads.
@@ -1512,6 +1514,7 @@ export async function editSource(
   const [oldHash, newHash] = await Promise.all([citationHash(source), citationHash(citation)])
   if (!newHash) return { ok: false, code: 'blank' }
   if (oldHash === newHash) return { ok: false, code: 'unchanged' }
+  if (citation.url && citation.url !== source.url && isOwnLink(citation.url)) return { ok: false, code: 'ownLink' }
 
   const scanCap = (SHARED_SYNC_MAX + 1) * 4
   const { results: rawRows } = await db.prepare(`
@@ -1531,7 +1534,7 @@ export async function editSource(
   if (results.length > SHARED_SYNC_MAX) return { ok: false, code: 'tooMany', count: results.length }
 
   const updated: SyncedSighting[] = []
-  let skipped = 0
+  let skipped = 0, unproven = false
   for (const row of results) {
     let saved: SyncedSighting | null = null
     for (let attempt = 0; attempt < 3; attempt++) {
@@ -1550,11 +1553,13 @@ export async function editSource(
         saved = { id: row.id, entry_id: live.entry_id, rev: result.rev }
         break
       }
+      if (result.code === 'selfMade') unproven = true
       if (result.code !== 'conflict') break
     }
     if (saved) updated.push(saved)
     else skipped++
   }
+  if (!updated.length && unproven) return { ok: false, code: 'selfMade' }
   const nextSource = await db.prepare('SELECT id FROM sources WHERE hash = ?').bind(newHash).first<{ id: number }>()
   const nextId = nextSource?.id ?? sourceId
   if (nextId !== sourceId && updated.length > 0) {
@@ -1570,7 +1575,7 @@ export async function restoreSighting(db: D1Database, entryId: number, sightingI
   return writeSighting(db, sightingId, baseRev, fields, null, who, `r${sourceRev}`, entryId, true, from)
 }
 
-export type LinkResult = { ok: true; rev: number; entry_id: number; cited_entry_id: number | null } | { ok: false; code: 'missing' | 'conflict' | 'merged' | 'full' | CiteError }
+export type LinkResult = { ok: true; rev: number; entry_id: number; cited_entry_id: number | null } | { ok: false; code: 'missing' | 'conflict' | 'merged' | 'full' | 'ownLink' | 'selfMade' | CiteError }
 
 // Patches one cite edge on a sighting against its live state, matching by target sighting or named source
 // hash so concurrent edits on other fields never cause stale-rev conflicts.
@@ -1842,6 +1847,9 @@ async function writeSighting(db: D1Database, id: number, baseRev: number, sent: 
     const rev = current.rev + 1
     const kept = media ?? current.media
     const fields = restore ? { ...sent, vias: heldPictures(sent.vias, current.vias) } : sent
+    if (citesThisSite(fields, current)) return { ok: false, code: 'ownLink' }
+    const claims = await claimRows(db, current.entry_id)
+    if (losesProof(claims, sightings, sightings.map(sighting => sighting.id === id ? { ...sighting, ...fields, media: kept } : sighting))) return { ok: false, code: 'selfMade' }
     const rawCites = await rawCitesOfSighting(db, id)
     if (!restore) {
       const heldTargets = new Set(rawCites.map(cite => cite.sighting).filter((target): target is number => target !== null))
@@ -1859,7 +1867,7 @@ async function writeSighting(db: D1Database, id: number, baseRev: number, sent: 
           return !blankCitation(cite) ? [{ ...cite, sighting: null }] : []
         })
       : fields.cites
-    const index = await reindex(db, current.entry_id, entry, await claimRows(db, current.entry_id), sightings.map(s => s.id === id ? { ...s, ...fields, cites: visibleEditedCites, media: kept } : s), dates.book)
+    const index = await reindex(db, current.entry_id, entry, claims, sightings.map(s => s.id === id ? { ...s, ...fields, cites: visibleEditedCites, media: kept } : s), dates.book)
     const rawCiteSources = await db.prepare('SELECT DISTINCT source_id FROM sighting_cites WHERE sighting_id = ? AND source_id IS NOT NULL').bind(id).all<{ source_id: number }>()
     const oldSources = [current.source_id, ...current.vias.map(via => via.id), ...rawCiteSources.results.map(row => row.source_id)]
     try {
@@ -2052,10 +2060,14 @@ export async function unmergeEntry(db: D1Database, id: number, who: Who, expecte
     const before = merge && dropped.size ? (await claimsBefore(db, into, merge.id)).filter(claim => dropped.has(claim.key)) : []
     const gone = new Set(back.map(row => row.id))
     const { results: held } = await db.prepare('SELECT id FROM sightings WHERE entry_id = ?').bind(into).all<{ id: number }>()
-    const claims = restoreClaims(parted, before, new Set(held.map(row => row.id).filter(sighting => !gone.has(sighting))))
+    let claims = restoreClaims(parted, before, new Set(held.map(row => row.id).filter(sighting => !gone.has(sighting))))
     // A field the duplicate filled is emptied again unless it has been rewritten since.
     const filled = listed(merge?.filled ?? null)
     const emptied = Object.fromEntries(FILLED_FIELDS.flatMap(field => filled.includes(field) && entry[field] === target[field] ? [[field, null]] : []))
+    // Tagged as self-made on the evidence that goes back, the record is tagged no longer.
+    const shown = await sightingRows(db, into)
+    if (losesProof(claims, shown, shown.filter(sighting => !gone.has(sighting.id))) && !(merge && isSelfMade(await claimsBefore(db, into, merge.id))))
+      claims = claims.filter(claim => claim.kind !== 'tag' || claim.value !== SELF_MADE_TAG)
     const fields = { ...snapshotOf(target, ENTRY_FIELDS), ...emptied, claims } as EntryFields
     const rev = target.rev + 1, at = now()
     try {
@@ -2093,7 +2105,7 @@ export function standsAlone(sightings: readonly Pick<Sighting, 'id' | 'first_ent
   return !sightings.some(other => other.id !== id && !other.hidden_at && other.first_entry === sighting?.first_entry)
 }
 
-export type MoveResult = 'done' | 'missing' | 'merged' | 'conflict' | 'only' | 'same' | 'crowded'
+export type MoveResult = 'done' | 'missing' | 'merged' | 'conflict' | 'only' | 'same' | 'crowded' | 'selfMade'
 
 // Moves a sighting to another record, with its history, its comments, its reports and the claims that rest
 // on it alone. Both records say so in their journal. It is the other record's own from then on, so undoing
@@ -2102,13 +2114,13 @@ export type MoveResult = 'done' | 'missing' | 'merged' | 'conflict' | 'only' | '
 export async function moveSighting(db: D1Database, from: number, id: number, baseRev: number, into: number, who: Who, summary: string | null): Promise<MoveResult> {
   if (from === into) return 'same'
   const result = await relocate(db, from, id, baseRev, into, who, summary)
-  return typeof result === 'string' ? result : 'done'
+  return typeof result === 'string' ? result as MoveResult : 'done'
 }
 
 /** Moves a sighting to a record made for it in the same write, and answers that record. A record is made
  * only for a form no live record states: one that does is answered as `{ described }`, where the evidence
  * belongs. Tags are given on the record's page. */
-export async function splitSighting(db: D1Database, from: number, id: number, baseRev: number, fields: EntryFields, who: Who, summary: string | null): Promise<{ id: number } | { described: number } | Exclude<MoveResult, 'done' | 'same'>> {
+export async function splitSighting(db: D1Database, from: number, id: number, baseRev: number, fields: EntryFields, who: Who, summary: string | null): Promise<{ id: number } | { described: number } | EvidenceError | Exclude<MoveResult, 'done' | 'same'>> {
   const described = await describedBy(db, fields.claims)
   if (described !== null) return { described }
   return relocate(db, from, id, baseRev, { ...fields, claims: mapSightings(fields.claims.filter(claim => claim.kind !== 'tag'), () => null) }, who, summary)
@@ -2127,7 +2139,7 @@ export async function describedBy(db: D1Database, claims: readonly Claim[]) {
 
 const nextEntry = async (db: D1Database) => ((await db.prepare(`SELECT ${ENTRY_SEQ} AS seq`).first<{ seq: number | null }>())?.seq ?? 0) + 1
 
-async function relocate(db: D1Database, from: number, id: number, baseRev: number, to: number | EntryFields, who: Who, summary: string | null): Promise<{ id: number } | Exclude<MoveResult, 'done' | 'same'>> {
+async function relocate(db: D1Database, from: number, id: number, baseRev: number, to: number | EntryFields, who: Who, summary: string | null): Promise<{ id: number } | EvidenceError | Exclude<MoveResult, 'done' | 'same'>> {
   for (let attempt = 0; ; attempt++) {
     // A new record takes the next number. Another one made meanwhile has it, and the write starts over.
     const made = typeof to === 'number' ? null : to
@@ -2143,6 +2155,9 @@ async function relocate(db: D1Database, from: number, id: number, baseRev: numbe
     if (sighting.rev !== baseRev) return 'conflict'
     if (standsAlone(leaving, id)) return 'only'
     if (staying.length >= SIGHTINGS_MAX) return 'crowded'
+    if (losesProof(await claimRows(db, from), leaving, leaving.filter(item => item.id !== id))) return 'selfMade'
+    const unsourced = made && evidenceError([sighting], [sighting.media.length > 0], made.claims)
+    if (unsourced) return unsourced.error
     if (made) await ensureTags(db, [...valuesOf(made.claims, 'tag'), ...partScriptsOf(primaryIdsOf(made.claims), compositionOf(made.claims))], who)
     const past = (entry: number, way: 'from' | 'to') => db.prepare(`SELECT json_extract(snapshot, '$.moved') AS moved FROM revisions WHERE entry_id = ? AND kind IN ('create','edit') AND json_extract(snapshot, '$.moved.sighting') = ? AND json_extract(snapshot, '$.moved.${way}') IS NOT NULL ORDER BY id DESC LIMIT 1`).bind(entry, id)
     const [came, went] = (await db.batch<{ moved: string }>([past(from, 'from'), past(into, 'to')])).map(({ results }) => results[0] ? JSON.parse(results[0].moved) as Partial<Brought> & { first?: number } : null)
@@ -2203,7 +2218,7 @@ async function relocate(db: D1Database, from: number, id: number, baseRev: numbe
 }
 
 type Visibility = { hidden: boolean; removed?: boolean; reason?: RetireReason }
-export type RemoveResult = 'done' | 'missing' | 'merged' | 'conflict' | 'only'
+export type RemoveResult = 'done' | 'missing' | 'merged' | 'conflict' | 'only' | 'selfMade'
 export type RetireResult = 'done' | 'missing' | 'merged' | 'conflict' | 'reason'
 
 // Hides a record or a sighting, or shows it again. `refuse` reads what the change would be made to, and
@@ -2299,11 +2314,13 @@ export const putBackEntry = (db: D1Database, id: number, who: Who, expected?: nu
 
 // Takes a sighting off its record. A record keeps at least one, so its last is moved or edited instead.
 export const removeSighting = (db: D1Database, entryId: number, id: number, baseRev: number, who: Who, summary: string | null): Promise<RemoveResult> =>
-  setVisible(db, { entry: entryId, sighting: id }, { hidden: true, removed: true }, who, summary, (entry, sighting, sightings) => {
+  setVisible(db, { entry: entryId, sighting: id }, { hidden: true, removed: true }, who, summary, async (entry, sighting, sightings) => {
     if (!entry || entry.hidden_at || !sighting || sighting.hidden_at) return 'missing' as const
     if (entry.merged_into) return 'merged' as const
     if (sighting.rev !== baseRev) return 'conflict' as const
-    return sightings.some(other => other.id !== id && !other.hidden_at) ? null : 'only' as const
+    const left = sightings.filter(other => other.id !== id && !other.hidden_at)
+    if (!left.length) return 'only' as const
+    return losesProof(await claimRows(db, entryId), sightings, left) ? 'selfMade' as const : null
   })
 
 /** Puts a removed sighting back on its record. One a moderator hid stays hidden. */

@@ -6,9 +6,9 @@
 
   const SECTIONS = [
     { name: 'evidence', points: ['rules.evidence.1', 'rules.evidence.2', 'rules.evidence.3'] },
-    { name: 'selfMade', points: ['rules.selfMade.1', 'rules.selfMade.2', 'rules.selfMade.3'] },
+    { name: 'selfMade', points: ['rules.selfMade.0', 'rules.selfMade.1', 'rules.selfMade.2', 'rules.selfMade.3'] },
     { name: 'weak', points: ['rules.weak.1', 'rules.weak.2'] },
-    { name: 'retired', points: ['rules.retired.1', 'rules.retired.2', 'rules.retired.3', 'rules.retired.4'] },
+    { name: 'retired', points: ['rules.retired.1', 'rules.retired.2', 'rules.retired.3', 'rules.retired.4', 'rules.retired.5'] },
   ] as const
   const WHO = ['anyone', 'over', 'own', 'moderator'] as const
 </script>

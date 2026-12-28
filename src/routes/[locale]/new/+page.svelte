@@ -288,7 +288,7 @@
           <SightingFields
             bind:this={fieldRefs[item.key]}
             values={item.seen}
-            made={index === (form?.sighting || 1) - 1 && valuesOf(claims, 'tag').includes(SELF_MADE_TAG)}
+            made={form?.error === 'selfMade' && index === (form.sighting || 1) - 1 && valuesOf(claims, 'tag').includes(SELF_MADE_TAG)}
             batchSiblings={sightings.length > 1 ? sightings.flatMap((other, otherIndex) => other.key === item.key ? [] : [{ place: otherIndex + 1, label: t('add.sighting', { n: otherIndex + 1 }), ...sightingDates[other.key] }]) : []}
             onphotos={files => lists[item.key]?.offer(files)}
             onsource={id => sightingSources[item.key] = id}

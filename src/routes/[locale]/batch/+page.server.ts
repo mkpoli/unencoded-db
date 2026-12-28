@@ -2,7 +2,7 @@ import { fail, redirect } from '@sveltejs/kit'
 import { valuesOf } from '$lib/claims'
 import { recordCode } from '$lib/code'
 import { BATCH_ROWS_MAX } from '$lib/limits'
-import { addSighting, citesEvidence, createEntry, getEntryRow, evidenceError, readBoxes, readEntryFields, readSightingFields, SightingLimitError, SIGHTINGS_MAX, validateCiteTargets, type StoredImage } from '$lib/server/entries'
+import { addSighting, citesEvidence, createEntry, evidenceError, getEntry, readBoxes, readEntryFields, readSightingFields, sightingError, SightingLimitError, SIGHTINGS_MAX, tagSelfMade, validateCiteTargets, type StoredImage } from '$lib/server/entries'
 import { SELF_MADE_TAG } from '$lib/scripts'
 import { chargeWrites, env, guardWrite, ipHash } from '$lib/server/guard'
 import { archiveCited } from '$lib/server/archive'
@@ -115,6 +115,8 @@ export const actions: Actions = {
       ownPictures: ReadImage[]
     }
 
+    // Marked as self-made, the shared evidence tags the records the rows add to as well.
+    const made = form.has('self_made')
     const rows: PlannedRow[] = []
     const targetCounts = new Map<number, number>()
     for (const row of chosen) {
@@ -125,11 +127,14 @@ export const actions: Actions = {
       if (targetText) {
         targetId = recordNamed(targetText)
         if (!targetId) return reject(400, 'batchRecord', values, row.index + 1)
-        const existing = await getEntryRow(DB, targetId)
-        if (!existing || existing.hidden_at || existing.merged_into) return reject(400, 'batchRecord', values, row.index + 1)
+        const found = await getEntry(DB, targetId)
+        const existing = found?.entry
+        if (!found || !existing || existing.hidden_at || existing.merged_into) return reject(400, 'batchRecord', values, row.index + 1)
         const nextCount = (targetCounts.get(targetId) ?? existing.sightings) + 1
         if (nextCount > SIGHTINGS_MAX) return reject(400, 'sightingLimit', values, row.index + 1)
         targetCounts.set(targetId, nextCount)
+        const refused = sightingError(cited, hasSharedPicture || row.picture, found, undefined, made)
+        if (refused) return reject(400, refused, values, row.index + 1)
       } else {
         const entry = new FormData()
         entry.set('ids', row.ids)
@@ -236,6 +241,7 @@ export const actions: Actions = {
           }
           throw cause
         }
+        if (made) await tagSelfMade(DB, row.targetId, who)
         first ||= row.targetId
         touched.push(row.targetId)
       } else {
