@@ -52,6 +52,7 @@ let commander = ''
 let harness = ''
 let model = ''
 let dryRun = false
+let remoteWrites = false
 let delayMs = 250
 
 for (let i = 0; i < args.length; i++) {
@@ -83,6 +84,17 @@ if (mode === 'remote') {
     usage('--remote requires https:// (http:// is allowed only for loopback hosts)')
   }
   if (!token) usage('--remote requires a moderator MCP_TOKEN')
+  remoteWrites = !dryRun && !loopback
+  requirePublishLock()
+}
+
+/** The `bunx` wrapper checks the D1 publish lock for wrangler only; these writes reach D1 through the site. */
+function requirePublishLock() {
+  if (!remoteWrites) return
+  const command = Bun.which('d1-publish')
+  if (command && Bun.spawnSync([command, 'check']).exitCode === 0) return
+  console.error(command ? 'D1 publishing is locked; nothing more was sent.' : 'd1-publish is required for remote writes.')
+  process.exit(77)
 }
 
 const unihanDir = join(import.meta.dir, '../static/unihan')
@@ -150,6 +162,8 @@ if (mode === 'local') {
   const target = entryId !== undefined ? 1 : totalLimit
   while (totalScanned < target) {
     const limit = Math.min(batchSize, target - totalScanned)
+    if (entryId === undefined && remoteWrites) console.error(`Next batch: --after ${cursor}`)
+    requirePublishLock()
     let batch: OrtBatchResult
     try {
       const response = await fetch(endpoint, {
