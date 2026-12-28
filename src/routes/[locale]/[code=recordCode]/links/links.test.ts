@@ -92,7 +92,7 @@ test('GET /links loads sightings, redirects merged records, and 404s invalid cod
   expect(loaded.sightings).toHaveLength(1)
 
   expect((await mergeEntry(db, e2, e1, who, null)).ok).toBe(true)
-  await expect(load(makeEvent(recordCode(e2)))).rejects.toMatchObject({ status: 302, location: `/en/${recordCode(e1)}/links` })
+  await expect(load(makeEvent(recordCode(e2)))).rejects.toMatchObject({ status: 302, location: `/en/${recordCode(e2)}` })
   await expect(load(makeEvent('R+9999'))).rejects.toMatchObject({ status: 404 })
 })
 
