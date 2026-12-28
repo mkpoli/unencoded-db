@@ -1,4 +1,5 @@
 <script lang="ts">
+  import HoldNotice from '$lib/components/HoldNotice.svelte'
   import '../app.css'
   import { afterNavigate } from '$app/navigation'
   import { page } from '$app/state'
@@ -179,7 +180,10 @@
   </div>
 </header>
 
-<main>{@render children()}</main>
+<main>
+  {#if data.hold}<HoldNotice hold={data.hold} />{/if}
+  {@render children()}
+</main>
 
 <footer class="site-footer">
   <p>

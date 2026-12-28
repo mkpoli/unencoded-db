@@ -1,6 +1,7 @@
 import { error, fail, redirect, type RequestEvent } from '@sveltejs/kit'
 import { openReports, resolveReport, setHidden } from '$lib/server/entries'
 import { env, guardWrite, ipHash } from '$lib/server/guard'
+import { holdsPage } from '$lib/server/hold'
 import { notifyIndexNow } from '$lib/server/indexnow'
 import { warningsPage } from '$lib/server/warning'
 import { positiveId } from '../../_submission.server'
@@ -27,19 +28,23 @@ export const load: PageServerLoad = async event => {
   const entryBefore = cursor('entriesBefore')
   const sightingBefore = cursor('sightingsBefore')
   const warningsBefore = cursor('warningsBefore')
+  const holdsBefore = cursor('holdsBefore')
   const db = env(event).DB
-  const [reports, entries, sightings, warnings] = await Promise.all([
+  const [reports, entries, sightings, warnings, holds] = await Promise.all([
     openReports(db, reportsAfter ?? 0),
     db.prepare(`SELECT id, ids, hidden_at, removed_by IS NOT NULL AS removed FROM entries WHERE hidden_at IS NOT NULL AND id < ? ORDER BY id DESC LIMIT ${HIDDEN_PAGE + 1}`).bind(entryBefore ?? Number.MAX_SAFE_INTEGER).all<{ id: number; ids: string | null; hidden_at: string; removed: number }>(),
     db.prepare(`SELECT s.id, s.entry_id, s.place, s.hidden_at, s.removed_by IS NOT NULL AS removed, e.ids FROM sightings s JOIN entries e ON e.id = s.entry_id WHERE s.hidden_at IS NOT NULL AND s.id < ? ORDER BY s.id DESC LIMIT ${HIDDEN_PAGE + 1}`).bind(sightingBefore ?? Number.MAX_SAFE_INTEGER).all<{ id: number; entry_id: number; place: string; hidden_at: string; removed: number; ids: string | null }>(),
     warningsPage(db, { before: warningsBefore }),
+    holdsPage(db, { before: holdsBefore }),
   ])
   return {
     reports: reports.reports,
     nextReports: reports.next,
-    cursors: { reportsAfter, entriesBefore: entryBefore, sightingsBefore: sightingBefore, warningsBefore },
+    cursors: { reportsAfter, entriesBefore: entryBefore, sightingsBefore: sightingBefore, warningsBefore, holdsBefore },
     warnings: warnings.warnings,
     nextWarnings: warnings.next,
+    holds: holds.holds,
+    nextHolds: holds.next,
     hiddenEntries: entries.results.slice(0, HIDDEN_PAGE),
     hiddenSightings: sightings.results.slice(0, HIDDEN_PAGE),
     nextEntries: entries.results.length > HIDDEN_PAGE ? entries.results[HIDDEN_PAGE - 1].id : null,

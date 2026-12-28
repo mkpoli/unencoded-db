@@ -1,4 +1,5 @@
 import { error, type RequestEvent } from '@sveltejs/kit'
+import { addressHeld, holdOf } from './hold'
 import { hashHex } from './image'
 
 const address = (event: RequestEvent) => { try { return event.getClientAddress() } catch { return 'local' } }
@@ -46,7 +47,7 @@ export function writeLimitFor(event: RequestEvent): WriteLimit | null {
     case '/[locale]/[code=recordCode]/sighting/[sighting]/edit': return action === 'default' ? 'EDITS' : null
     case '/[locale]/[code=recordCode]/duplicate': return action === 'merge' || action === 'apart' ? 'EDITS' : null
     case '/[locale]/[code=recordCode]/history': return ['restore', 'redact', 'thank', 'putBack', 'unmerge'].includes(action) ? 'EDITS' : null
-    case '/[locale]/u/[id]': return action === 'merge' || action === 'warn' ? 'EDITS' : null
+    case '/[locale]/u/[id]': return ['merge', 'warn', 'hold', 'endHold'].includes(action) ? 'EDITS' : null
     case '/[locale]/moderate': return ['restoreEntry', 'restoreSighting', 'hide', 'unhide', 'resolve'].includes(action) ? 'EDITS' : null
     default: return null
   }
@@ -57,7 +58,7 @@ export function moderationAction(event: RequestEvent) {
   if (event.route?.id === '/[locale]/moderate') return true
   const route = event.route?.id
   if (route !== '/[locale]/[code=recordCode]' && route !== '/[locale]/u/[id]') return false
-  for (const [key] of event.url.searchParams) if (key.startsWith('/')) return route === '/[locale]/u/[id]' ? key === '/merge' || key === '/warn' : key === '/hideComment' || key === '/unhideComment'
+  for (const [key] of event.url.searchParams) if (key.startsWith('/')) return route === '/[locale]/u/[id]' ? ['/merge', '/warn', '/hold', '/endHold'].includes(key) : key === '/hideComment' || key === '/unhideComment'
   return false
 }
 
@@ -70,9 +71,30 @@ export async function guardWrite(event: RequestEvent, limit: WriteLimit, moderat
   if (checked.get(event)?.has(limit)) return
   const limiter = bindings[limit]
   if (limiter && !(await limiter.limit({ key: address(event) })).success) error(429, 'slow')
+  if (!moderation && changesRecords(event)) await guardHold(event)
   const limits = checked.get(event) ?? new Set<WriteLimit>()
   limits.add(limit)
   checked.set(event, limits)
+}
+
+// What a person who is held may still do: answer, report, thank, and look after their own page. The agent endpoint
+// says for itself which of its tools change records.
+const STAYS_OPEN = new Set(['/mcp', '/oauth/register', '/oauth/token', '/oauth/revoke', '/[locale]/oauth/authorize', '/[locale]/me', '/[locale]/notifications', '/api/favourites', '/api/report', '/api/pdf-page', '/[locale]/[code=recordCode]/report'])
+function changesRecords(event: RequestEvent) {
+  const route = event.route?.id ?? ''
+  if (STAYS_OPEN.has(route)) return false
+  const action = [...event.url.searchParams.keys()].find(key => key.startsWith('/'))
+  return !(route === '/[locale]/[code=recordCode]' && action === '/comment') && !(route === '/[locale]/[code=recordCode]/history' && action === '/thank')
+}
+
+/** Refuses a person whose adding and editing is paused or stopped, and asks a new visitor at the address of one without
+ * an account to sign in. */
+export async function guardHold(event: RequestEvent) {
+  const db = env(event).DB, person = event.locals.person
+  if (person?.moderator) return
+  const hold = await holdOf(db, person)
+  if (hold) error(403, hold.kind === 'stop' ? 'stopped' : 'held')
+  if (!person?.atlas && await addressHeld(db, await ipHash(event), person)) error(403, 'signin')
 }
 
 // Takes `extra` more of the limiter's allowance for a request that saves several records. The request itself

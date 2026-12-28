@@ -23,10 +23,11 @@ import { candidates } from '$lib/server/candidates'
 import { addComment, cleanComment, commentsOf, setCommentHidden } from '$lib/server/comments'
 import { createTag, implyTag, moveTag, noteTag, renameTag, tagList, taxonomy, unimplyTag } from '$lib/server/tags'
 import { exactTagMatches, extractHashTags } from '$lib/tag-search'
+import { holdOf } from '$lib/server/hold'
 import { forgetRefusals, heed, openWarning, recordRefusal } from '$lib/server/warning'
 import { isUnsourced, type Warning } from '$lib/warning'
 import { addSighting, CITATION_FIELDS, citesEvidence, citesThisSite, CiteValidationError, createEntry, describedBy, editEntry, editSighting, editSource, ENTRY_HISTORY_PAGE, getEntry, getEntryRow, getSighting, sightingError, tagsUnproven, getVisibleSource, heldPictures, history, linkedSightings, linkSightings, list, mediaVisible, mergeEntry, mergedInto, moveSighting, namedVias, openReports, preserveHiddenCites, putBackEntry, putBackSighting, rawCitesOfSighting, readBoxes, readCitationFields, readEntryFields, readSightingFields, redactRevision, removeEntry, removeSighting, resolveReport, restoreSighting, sameIds, SEARCH_LENGTH_MAX, SEARCH_TEXT_TERMS_MAX, setHidden, SHARED_SYNC_MAX, SIGHTING_FIELDS, SightingLimitError, SIGHTINGS_MAX, splitSighting, standsAlone, syncLinkedSightings, unmergeEntry, validateBatchCites, validateCiteTargets, viaKey, viaRows, type Cite, type SightingFields, type StoredImage, type ViaPicture, retiredAt, evidenceError } from '$lib/server/entries'
-import { chargeWrites, env, guardWrite, ipHash } from '$lib/server/guard'
+import { chargeWrites, env, guardHold, guardWrite, ipHash } from '$lib/server/guard'
 import { archiveCited } from '$lib/server/archive'
 import { checkInk, checkQuotes, checkReadings, checkRepeats, type MarkedPicture, type View } from '$lib/server/entry-check'
 import { citedBy, notifyIndexNow } from '$lib/server/indexnow'
@@ -117,12 +118,20 @@ const shown = (event: RequestEvent, id: number) => ({ id, code: recordCode(id), 
 
 export const isModerator = (event: RequestEvent) => Boolean(event.locals.person?.moderator && !event.locals.person.banned)
 
-async function guard(event: RequestEvent, limit: 'ADDS' | 'EDITS', moderation = false) {
+async function guard(event: RequestEvent, limit: 'ADDS' | 'EDITS', moderation = false, changes = !moderation) {
   if (moderation && !isModerator(event)) {
     throw new Refusal(event.locals.person?.banned ? said('banned') : 'This action requires moderator permission.')
   }
-  try { await guardWrite(event, limit, moderation) } catch (cause) {
+  try {
+    await guardWrite(event, limit, moderation)
+    if (changes) await guardHold(event)
+  } catch (cause) {
     if (!isHttpError(cause)) throw cause
+    if (cause.body.message === 'signin') throw new Refusal(said('signin'))
+    if (cause.body.message === 'held' || cause.body.message === 'stopped') {
+      const hold = await holdOf(env(event).DB, event.locals.person)
+      throw new Refusal([said(cause.body.message), hold?.until && `Until ${hold.until}.`, hold?.note, hold?.records.length && `Records: ${hold.records.map(id => recordCode(id)).join(', ')}.`, `The rules: ${event.url.origin}/en/rules`].filter(Boolean).join(' '))
+    }
     if (cause.status === 403 && moderation && !event.locals.person?.banned) {
       throw new Refusal('This action requires moderator permission.')
     }
@@ -1173,7 +1182,7 @@ async function unmergeRecord(event: RequestEvent, input: Json) {
 }
 
 async function addCommentTo(event: RequestEvent, input: Json) {
-  await guard(event, 'EDITS')
+  await guard(event, 'EDITS', false, false)
   const { id, found } = await openRecord(event, input.record)
   let about: number | null = null
   if (input.sighting !== undefined && input.sighting !== null) {

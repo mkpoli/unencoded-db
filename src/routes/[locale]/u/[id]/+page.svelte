@@ -1,6 +1,7 @@
 <script lang="ts">
   import AgentBadge from '$lib/components/AgentBadge.svelte'
   import HistoryList from '$lib/components/HistoryList.svelte'
+  import HoldList from '$lib/components/HoldList.svelte'
   import WarningList from '$lib/components/WarningList.svelte'
   import { WARNING_NOTE_MAX } from '$lib/warning'
   import Seo from '$lib/components/Seo.svelte'
@@ -68,6 +69,21 @@
           <div class="field"><label for="warn-note">{t('warning.note')}</label><textarea id="warn-note" class="input" name="note" rows="3" maxlength={WARNING_NOTE_MAX}>{form && 'warn' in form ? form.note : ''}</textarea></div>
           {#if form && 'warn' in form}<p class="notice bad" role="alert">{t('warning.unknown')}</p>{/if}
           <div><button class="button">{t('warning.send')}</button></div>
+        </form>
+      </details>
+    </section>
+  {/if}
+  {#if data.holds}
+    <section class="warned">
+      <h2>{t('hold.list')}</h2>
+      <HoldList holds={data.holds} admin={data.admin} />
+      <details open={Boolean(form && 'hold' in form)}>
+        <summary>{t('hold.give')}</summary>
+        <form class="merge" method="POST" action="?/hold">
+          <div class="field"><label for="hold-records">{t('nav.browse')}</label><input id="hold-records" class="input" name="records" required autocomplete="off" placeholder="R+0006, R+0007" value={form && 'hold' in form ? form.records : ''} /></div>
+          <div class="field"><label for="hold-note">{t('hold.reason')}</label><textarea id="hold-note" class="input" name="note" rows="3" required maxlength={WARNING_NOTE_MAX}>{form && 'hold' in form ? form.note : ''}</textarea></div>
+          {#if form && 'hold' in form && form.hold}<p class="notice bad" role="alert">{t(({ records: 'warning.unknown', note: 'hold.noReason', moderator: 'hold.moderator', warning: 'hold.warnFirst', held: 'hold.already', missing: 'error.notFound' } as const)[form.hold])}</p>{/if}
+          <div class="row"><button class="button" name="kind" value="pause">{t('hold.pause')}</button>{#if data.admin}<button class="button danger" name="kind" value="stop">{t('hold.stop')}</button>{/if}</div>
         </form>
       </details>
     </section>
