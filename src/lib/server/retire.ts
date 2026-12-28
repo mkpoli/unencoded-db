@@ -42,6 +42,9 @@ export async function unmergeable(db: D1Database, person: Person | null | undefi
 export const underHidden = (id: string) => `EXISTS (WITH RECURSIVE above(id) AS (SELECT ${id} UNION SELECT a.merged_into FROM above JOIN entries a ON a.id = above.id WHERE a.merged_into IS NOT NULL)
   SELECT 1 FROM above JOIN entries a ON a.id = above.id WHERE a.hidden_at IS NOT NULL AND a.removed_by IS NULL)`
 
+/** Whether a merged record's way on leads to one a moderator hid. */
+export const leadsToHidden = async (db: D1Database, id: number) => Boolean((await db.prepare(`SELECT ${underHidden('?1')} AS hidden`).bind(id).first<{ hidden: number }>())!.hidden)
+
 // `into_stands` says whether the record joined is in use itself, so that the merge can be undone.
 type Retirement = { kind: RetiredKind; into_id: number | null; into_stands: number; at: string | null; reason: RetireReason; note: string | null; by_id: string | null; by_name: string | null; by_agent: string | null; by_model: string | null }
 type Stored<T> = T & { reason: string | null; redacted: number }

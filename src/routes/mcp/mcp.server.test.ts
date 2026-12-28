@@ -1545,3 +1545,18 @@ test('add_record refuses a record whose only source is a composition page', asyn
   expect((await call('add_sighting', { record: '1', ...composed, agent })).failed).toBe(false)
   expect(count('entries')).toBe(3)
 })
+
+test('a merged number says nothing once a moderator has hidden the record at the end of its way', async () => {
+  const { call, raw } = fixture()
+  const agent = { harness: 'Test' }
+  for (const ids of ['⿰死扁', '⿰虎扁', '⿰山東']) expect((await call('add_record', { ids: [ids], sightings: [sighting], agent })).failed).toBe(false)
+  raw.exec('UPDATE entries SET merged_into = id - 1 WHERE id > 1')
+  expect((await call('get_record', { record: 3 })).value).toMatchObject({ merged_into: { id: 2 } })
+  raw.exec("UPDATE entries SET hidden_at = '2026-01-01' WHERE id = 1")
+  for (const record of [2, 3]) {
+    const missing = { failed: true, value: (await call('get_record', { record: 99 })).value }
+    expect(await call('get_record', { record })).toMatchObject(missing)
+    expect(await call('get_history', { record })).toMatchObject(missing)
+    expect(await call('add_comment', { record, body: 'x', agent })).toMatchObject(missing)
+  }
+})

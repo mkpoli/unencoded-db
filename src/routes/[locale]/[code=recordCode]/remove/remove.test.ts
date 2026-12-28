@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { newClaim, type Claim } from '$lib/claims'
 import { recordCode } from '$lib/code'
 import { createPerson, resolveAgentActor, type Person } from '$lib/server/people'
-import { addSighting, createEntry, getEntry, globalHistory, globalScope, list, mediaVisible, mergeEntry, openReports, putBackEntry, redactRevision, removeEntry, report, revisionMark, setHidden, type SightingFields, unmergeEntry } from '$lib/server/entries'
+import { addSighting, createEntry, getEntry, globalHistory, globalScope, list, mediaVisible, mergeEntry, openReports, putBackEntry, redactRevision, removeEntry, report, retiredAt, setHidden, type SightingFields, unmergeEntry } from '$lib/server/entries'
 import { feedPage } from '$lib/server/revisions'
 import { notificationsOf, unreadCount } from '$lib/server/notifications'
 import { openTestDb } from '$lib/server/testdb'
@@ -332,16 +332,37 @@ test('leave to undo a removal or a merge holds for that one alone', async () => 
   const { db, id, who, moderator } = await fixture()
   const next = await createEntry(db, { radical: null, strokes: null, claims: [], description: null }, seen('Shelf'), [], who)
   await removeEntry(db, id, 1, who, 'none', null)
-  let mark = await revisionMark(db, id)
+  let read = await retiredAt(db, id)
   await putBackEntry(db, id, moderator)
   await removeEntry(db, id, 1, moderator, 'invalid', null)
-  expect(await putBackEntry(db, id, who, mark)).toBe('conflict')
-  expect(await putBackEntry(db, id, moderator, await revisionMark(db, id))).toBe('done')
+  expect(await putBackEntry(db, id, who, read)).toBe('conflict')
+  expect(await putBackEntry(db, id, moderator, await retiredAt(db, id))).toBe('done')
 
   await mergeEntry(db, next, id, who, null)
-  mark = await revisionMark(db, next)
+  read = await retiredAt(db, next)
   await unmergeEntry(db, next, moderator)
   await mergeEntry(db, next, id, moderator, null)
-  expect(await unmergeEntry(db, next, who, mark)).toBe(false)
+  expect(await unmergeEntry(db, next, who, read)).toBe(false)
   expect((await getEntry(db, next))!.entry.merged_into).toBe(id)
+})
+
+test('redacting the words of a merge leaves those of another merge of the same two', async () => {
+  const { db, raw, id, who, moderator } = await fixture()
+  const next = await createEntry(db, { radical: null, strokes: null, claims: [], description: null }, seen('Shelf'), [], who)
+  for (const words of ['first', 'second']) {
+    await mergeEntry(db, next, id, who, words)
+    await unmergeEntry(db, next, who)
+  }
+  const told = raw.query("SELECT id, entry_id FROM revisions WHERE kind = 'merge' ORDER BY id").all() as { id: number; entry_id: number }[]
+  const words = () => (raw.query("SELECT summary FROM revisions WHERE kind = 'merge' ORDER BY id").all() as { summary: string | null }[]).map(row => row.summary)
+  expect(told.map(row => row.entry_id)).toEqual([next, id, next, id])
+  // As left by an earlier redaction, which took the words from one journal only.
+  raw.exec(`UPDATE revisions SET summary = NULL, redacted_at = 'x' WHERE id = ${told[0].id}`)
+  expect(await redactRevision(db, id, told[1].id, moderator, null)).toBe(true)
+  expect(words()).toEqual([null, null, 'second', 'second'])
+  // The record that stayed keeps its state, so its own row can still be redacted.
+  raw.exec(`UPDATE entries SET rev = rev + 1 WHERE id = ${next}`)
+  expect(await redactRevision(db, next, told[2].id, moderator, null)).toBe(true)
+  expect(words()).toEqual([null, null, null, null])
+  expect(raw.query('SELECT redacted_at FROM revisions WHERE id = ?').get(told[3].id)).toEqual({ redacted_at: null })
 })

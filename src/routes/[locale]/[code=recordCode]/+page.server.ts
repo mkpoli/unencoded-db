@@ -5,7 +5,7 @@ import { error, fail, redirect, type RequestEvent } from '@sveltejs/kit'
 import { addComment, cleanComment, commentsOf, setCommentHidden } from '$lib/server/comments'
 import { isDescription } from 'ids-input'
 import { cleanIds, encodedCharacter } from '$lib/ids'
-import { earliestSighting, editEntry, evidenceOrder, getEntry, putBackEntry, radicalCounts, readEntryFields, revisionMark } from '$lib/server/entries'
+import { earliestSighting, editEntry, evidenceOrder, getEntry, putBackEntry, radicalCounts, readEntryFields, retiredAt } from '$lib/server/entries'
 import { readNewTag } from '$lib/tags'
 import { encodingsOf, newClaim, shapeCodeClaimsOf, valuesOf } from '$lib/claims'
 import { resolveShapeCodes, type ResolvedShapeCode } from '$lib/server/shape-codes'
@@ -120,12 +120,12 @@ export const actions: Actions = {
     const id = recordIdParam(event.params.code)
     if (!id) error(404)
     const { DB } = env(event)
-    const mark = await revisionMark(DB, id)
+    const retired = await retiredAt(DB, id)
     const found = await getEntry(DB, id)
     if (!found || !found.entry.hidden_at || !found.entry.removed_by || found.entry.merged_into) error(404)
     if (!mayPutBack(await retiring(DB, event.locals.person, found.entry.removed_by))) error(403)
     const person = await writer(event, DB)
-    if (await putBackEntry(DB, id, { actor: person.id, ip: await ipHash(event) }, mark) !== 'done') error(409)
+    if (await putBackEntry(DB, id, { actor: person.id, ip: await ipHash(event) }, retired) !== 'done') error(409)
     notifyIndexNow(event, { entries: [id] })
     redirect(303, `/${event.params.locale}/${recordCode(id)}`)
   },

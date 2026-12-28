@@ -1,6 +1,6 @@
 import { error, fail, redirect } from '@sveltejs/kit'
 import { recordCode } from '$lib/code'
-import { editEntry, citesEvidence, ENTRY_HISTORY_PAGE, getEntry, getEntryRow, history, mergedInto, putBackEntry, putBackSighting, redactRevision, restoreSighting, revisionMark, unmergeEntry } from '$lib/server/entries'
+import { editEntry, citesEvidence, ENTRY_HISTORY_PAGE, getEntry, getEntryRow, history, mergedInto, putBackEntry, putBackSighting, redactRevision, restoreSighting, unmergeEntry, retiredAt } from '$lib/server/entries'
 import { env, guardWrite, ipHash } from '$lib/server/guard'
 import { citedBy, notifyIndexNow } from '$lib/server/indexnow'
 import { thank, thankable, thankedOf } from '$lib/server/notifications'
@@ -94,11 +94,11 @@ export const actions: Actions = {
     const from = positiveId(String(form.get('from') ?? ''))
     if (!id || !from) error(404)
     const db = env(event).DB
-    const mark = await revisionMark(db, from)
+    const retired = await retiredAt(db, from)
     if ((await getEntryRow(db, from))?.merged_into !== id) return fail(409, { error: 'conflict' })
     if (!mayPutBack(await mayUnmerge(db, event.locals.person, from))) error(403)
     const person = await writer(event, db)
-    if (!await unmergeEntry(db, from, { actor: person.id, ip: await ipHash(event) }, mark)) return fail(409, { error: 'conflict' })
+    if (!await unmergeEntry(db, from, { actor: person.id, ip: await ipHash(event) }, retired)) return fail(409, { error: 'conflict' })
     notifyIndexNow(event, { entries: [id, from] })
     redirect(303, `/${event.params.locale}/${recordCode(id)}/history`)
   },
@@ -109,14 +109,14 @@ export const actions: Actions = {
     const form = await event.request.formData()
     if (!id) error(404)
     const db = env(event).DB
-    const mark = await revisionMark(db, id)
+    const retired = await retiredAt(db, id)
     const found = await getEntry(db, id)
     if (!found || found.entry.merged_into) error(404)
     if (!form.has('sighting')) {
       if (!found.entry.hidden_at || !found.entry.removed_by) error(404)
       if (!mayPutBack(await retiring(db, event.locals.person, found.entry.removed_by))) error(403)
       const person = await writer(event, db)
-      if (await putBackEntry(db, id, { actor: person.id, ip: await ipHash(event) }, mark) !== 'done') error(409)
+      if (await putBackEntry(db, id, { actor: person.id, ip: await ipHash(event) }, retired) !== 'done') error(409)
       notifyIndexNow(event, { entries: [id] })
       redirect(303, `/${event.params.locale}/${recordCode(id)}`)
     }
