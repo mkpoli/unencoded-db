@@ -1,16 +1,21 @@
 import { expect, test } from 'bun:test'
 import { recordCode } from '$lib/code'
-import { getEntry } from '$lib/server/entries'
+import { getEntry, openReports } from '$lib/server/entries'
+import { createPerson } from '$lib/server/people'
+import { retirementOf } from '$lib/server/retire'
 import { openTestDb } from '$lib/server/testdb'
 import { actions as createActions } from '../../new/+page.server'
 import { actions as historyActions, load as historyLoad } from '../history/+page.server'
+import { actions as reportActions } from '../report/+page.server'
 import { actions, load } from './+page.server'
 
 async function fixture() {
   const { db, raw } = openTestDb()
-  const event = (form = new FormData(), query = '', id = '1', page = 'duplicate') => ({
+  const made = await createPerson(db, 'editor')
+  const who = { id: made.id, name: made.name, atlas: true, moderator: false, banned: false }
+  const event = (form = new FormData(), query = '', id = '1', page = 'duplicate', person: unknown = who) => ({
     request: { formData: async () => form }, url: new URL(`https://example.test/en/${recordCode(Number(id))}/${page}${query}`),
-    params: { locale: 'en', code: recordCode(Number(id)) }, locals: { person: null }, platform: { env: { DB: db } },
+    params: { locale: 'en', code: recordCode(Number(id)) }, locals: { person }, platform: { env: { DB: db } },
     cookies: { set() {} }, getClientAddress: () => '127.0.0.1',
   }) as any
   // The same form saved twice, and a record of another form.
@@ -18,7 +23,8 @@ async function fixture() {
     const create = new FormData(); create.set('url', 'https://example.test/source'); create.set('ids', ids)
     await expect(createActions.default(event(create))).rejects.toMatchObject({ status: 303 })
   }
-  return { db, raw, event }
+  raw.run('UPDATE people SET changes = 200 WHERE id = ?', [who.id])
+  return { db, raw, event, who }
 }
 const of = (value: string, summary = '') => { const form = new FormData(); form.set('of', value); form.set('summary', summary); return form }
 
@@ -39,7 +45,7 @@ test('the later record joins the earlier one from either page, and the history u
   await expect(actions.merge(event(of('2', 'saved twice'), '', '1'))).rejects.toMatchObject({ status: 303, location: '/en/R+0001' })
   expect(raw.query('SELECT id, merged_into FROM entries ORDER BY id').all()).toEqual([{ id: 1, merged_into: null }, { id: 2, merged_into: 1 }, { id: 3, merged_into: null }])
   expect(raw.query("SELECT entry_id, summary FROM revisions WHERE kind = 'merge' ORDER BY entry_id").all()).toEqual([{ entry_id: 1, summary: 'saved twice' }, { entry_id: 2, summary: 'saved twice' }])
-  await expect(load(event(undefined, '', '2'))).rejects.toMatchObject({ status: 302, location: '/en/R+0001' })
+  await expect(load(event(undefined, '', '2'))).rejects.toMatchObject({ status: 302, location: '/en/R+0002' })
   const listed = await historyLoad(event(undefined, '', '1', 'history')) as any
   expect(listed.duplicates).toEqual([2])
   expect(listed.rows[0]).toMatchObject({ kind: 'merge', merge: { from: 2 } })
@@ -99,4 +105,36 @@ test('a record is kept apart from another live record only, by a relation the si
   raw.exec("UPDATE entries SET hidden_at = 'now' WHERE id = 1")
   expect(await actions.apart(event(apart('1', 'glyph'), '', '3'))).toMatchObject({ status: 404, data: { error: 'missing' } })
   expect(raw.query("SELECT count(*) AS n FROM claims WHERE kind = 'relation'").get()).toEqual({ n: 0 })
+})
+
+test('merging takes more than 100 saved changes, and undoing it that or having merged it', async () => {
+  const { db, raw, event, who } = await fixture()
+  const changes = (n: number) => raw.run('UPDATE people SET changes = ? WHERE id = ?', [n, who.id])
+  const undo = () => { const form = new FormData(); form.set('from', '2'); return form }
+  const other = await createPerson(db, 'other')
+  const newer = { id: other.id, name: other.name, atlas: true, moderator: false, banned: false }
+  changes(100)
+  expect(await load(event(undefined, '?of=1', '2'))).toMatchObject({ standing: { may: false, changes: 100 } })
+  await expect(actions.merge(event(of('1'), '', '2'))).rejects.toMatchObject({ status: 403 })
+  await expect(actions.merge(event(of('1'), '', '2', 'duplicate', null))).rejects.toMatchObject({ status: 403 })
+  // Anyone proposes it instead.
+  const proposal = new FormData(); proposal.set('merge_with', '1')
+  expect(await reportActions.default(event(proposal, '', '2', 'report', null))).toMatchObject({ sent: true, mergeWith: 1 })
+  expect((await openReports(db)).reports[0]).toMatchObject({ entry_id: 2, merge_with: 1, removal: null })
+  for (const named of ['2', '99']) {
+    proposal.set('merge_with', named)
+    expect(await reportActions.default(event(proposal, '', '2', 'report'))).toMatchObject({ status: 400, data: { error: 'missing' } })
+  }
+  changes(101)
+  await expect(actions.merge(event(of('1'), '', '2'))).rejects.toMatchObject({ status: 303 })
+  // Whoever merged it parts it again below the count; another below it does not, and one above it does.
+  changes(5)
+  expect(await historyLoad(event(undefined, '', '1', 'history'))).toMatchObject({ duplicates: [2], locked: null })
+  expect(await historyLoad(event(undefined, '', '1', 'history', newer))).toMatchObject({ duplicates: [], locked: { ids: [2] } })
+  await expect(historyActions.unmerge(event(undo(), '', '1', 'history', newer))).rejects.toMatchObject({ status: 403 })
+  await expect(historyActions.unmerge(event(undo(), '', '1', 'history', null))).rejects.toMatchObject({ status: 403 })
+  // The merged number keeps its own history.
+  expect(await historyLoad(event(undefined, '', '2', 'history'))).toMatchObject({ merged: true, rows: [{ kind: 'merge' }, { kind: 'create' }] })
+  await expect(historyActions.unmerge(event(undo(), '', '1', 'history'))).rejects.toMatchObject({ status: 303 })
+  expect(await retirementOf(db, 2)).toBeNull()
 })

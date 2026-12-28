@@ -6,6 +6,7 @@ import { citedBy, notifyIndexNow } from '$lib/server/indexnow'
 import { thank, thankable, thankedOf } from '$lib/server/notifications'
 import { tagList } from '$lib/server/tags'
 import { writer } from '$lib/server/people'
+import { mayPutBack, mayUnmerge, retirementOf, retiring, unmergeable } from '$lib/server/retire'
 import { attachPreviousSnapshots, entrySnapshot, revisionDates, revisionFields, sightingSnapshot } from '$lib/server/revisions'
 import { positiveId, recordIdParam } from '../../../_submission.server'
 import type { Actions, PageServerLoad } from './$types'
@@ -16,7 +17,8 @@ export const load: PageServerLoad = async (event) => {
   const db = env(event).DB
   const found = await getEntry(db, id)
   if (!found || (found.entry.hidden_at && !found.entry.removed_by)) error(404)
-  if (found.entry.merged_into) redirect(302, `/${event.params.locale}/${recordCode(found.entry.merged_into)}`)
+  const merged = Boolean(found.entry.merged_into)
+  if (merged && !await retirementOf(db, id)) error(404)
   const removedEntry = Boolean(found.entry.hidden_at && found.entry.removed_by)
   const visibleSightings = new Map(found.sightings.filter(sighting => !sighting.hidden_at).map(sighting => [sighting.id, sighting.rev]))
   // Removed evidence keeps its history, with a way back; what a moderator hid shows nothing.
@@ -36,8 +38,10 @@ export const load: PageServerLoad = async (event) => {
       removed: removedEntry || (sighting_id !== null && removedRevs.has(sighting_id)),
     }))
   const rows = await attachPreviousSnapshots(db, mapped, { contiguous: true, hasOlder: next !== null })
+  const standing = removedEntry ? await retiring(db, viewer, found.entry.removed_by) : null
+  const joined = await unmergeable(db, viewer, removedEntry ? [] : duplicates)
   const thanked = viewer ? await thankedOf(db, viewer.id, rows.map(row => row.id)) : []
-  return { id, rev: found.entry.rev, updated_at: found.entry.updated_at, removedEntry, rows, duplicates, removed: removedEntry ? [] : removed.map(({ id, title, place }) => ({ id, name: title || place })), thanked, dates: await revisionDates(db, rows), next, tags: tags.map(({ name, label, type }) => ({ name, label, type })) }
+  return { id, rev: found.entry.rev, updated_at: found.entry.updated_at, merged, removedEntry, standing, mayPutBack: standing !== null && mayPutBack(standing), rows, duplicates: joined.ids, locked: joined.ids.length < duplicates.length ? { ids: duplicates.filter(id => !joined.ids.includes(id)), standing: joined.standing } : null, removed: removedEntry ? [] : removed.map(({ id, title, place }) => ({ id, name: title || place })), thanked, dates: await revisionDates(db, rows), next, tags: tags.map(({ name, label, type }) => ({ name, label, type })) }
 }
 
 export const actions: Actions = {
@@ -89,12 +93,13 @@ export const actions: Actions = {
     if (!id || !from) error(404)
     const db = env(event).DB
     if ((await getEntryRow(db, from))?.merged_into !== id) return fail(409, { error: 'conflict' })
+    if (!mayPutBack(await mayUnmerge(db, event.locals.person, from))) error(403)
     const person = await writer(event, db)
     if (!await unmergeEntry(db, from, { actor: person.id, ip: await ipHash(event) })) return fail(409, { error: 'conflict' })
     notifyIndexNow(event, { entries: [id, from] })
     redirect(303, `/${event.params.locale}/${recordCode(id)}/history`)
   },
-  // Anyone puts a removed record or removed evidence back.
+  // Anyone puts removed evidence back; a retired number takes the standing that retiring it does.
   putBack: async event => {
     await guardWrite(event, 'EDITS')
     const id = recordIdParam(event.params.code)
@@ -105,6 +110,7 @@ export const actions: Actions = {
     if (!found || found.entry.merged_into) error(404)
     if (!form.has('sighting')) {
       if (!found.entry.hidden_at || !found.entry.removed_by) error(404)
+      if (!mayPutBack(await retiring(db, event.locals.person, found.entry.removed_by))) error(403)
       const person = await writer(event, db)
       if (await putBackEntry(db, id, { actor: person.id, ip: await ipHash(event) }) !== 'done') error(404)
       notifyIndexNow(event, { entries: [id] })

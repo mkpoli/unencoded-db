@@ -900,7 +900,7 @@ test('edit_tag renames, moves, and updates implies/parent tags via MCP', async (
 })
 
 test('remove_sighting, merge_records, unmerge_record, get_history, and restore_revision work via MCP', async () => {
-  const { call } = fixture()
+  const { raw, call } = fixture()
   await call('add_record', { ids: ['⿰山東'], description: 'First', sightings: [{ place: 'p. 1', url: 'https://example.test/1' }] })
   const added = await call('add_sighting', { record: 1, place: 'p. 2', url: 'https://example.test/2' })
   const secondId = added.value.sighting as number
@@ -941,6 +941,8 @@ test('remove_sighting, merge_records, unmerge_record, get_history, and restore_r
 
   // Merge two records (always higher into lower) and undo the merge.
   await call('add_record', { ids: ['⿰山東'], sightings: [{ place: 'p. 3', url: 'https://example.test/3' }] })
+  expect(await call('merge_records', { record: 2, duplicate_of: 1, agent: { harness: 'Test' } })).toMatchObject({ failed: true, value: expect.stringContaining('more than 100') })
+  raw.run("UPDATE people SET changes = 101 WHERE id = 'testcmd00001'")
   expect(await call('merge_records', { record: 1, duplicate_of: 2, summary: 'Same glyph', agent: { harness: 'Test' } })).toMatchObject({
     failed: false,
     value: { merged: { id: 2 }, into: { id: 1 } },
@@ -953,11 +955,16 @@ test('remove_sighting, merge_records, unmerge_record, get_history, and restore_r
   })
 
   // Remove a whole record and put it back via restore_revision.
-  expect(await call('remove_record', { record: 2, rev: 1, summary: 'Unsourced screenshot', agent: { harness: 'Test' } })).toMatchObject({
+  raw.run("UPDATE people SET changes = 100 WHERE id = 'testcmd00001'")
+  expect(await call('remove_record', { record: 2, rev: 1, summary: 'Unsourced screenshot', agent: { harness: 'Test' } })).toMatchObject({ failed: true, value: expect.stringContaining('This account has 100') })
+  raw.run("UPDATE people SET changes = 101 WHERE id = 'testcmd00001'")
+  expect(await call('remove_record', { record: 2, rev: 1, agent: { harness: 'Test' } })).toMatchObject({ failed: true, value: expect.stringContaining('summary') })
+  expect(await call('remove_record', { record: 2, rev: 1, reason: 'weak', summary: 'x', agent: { harness: 'Test' } })).toMatchObject({ failed: true, value: expect.stringContaining('reason') })
+  expect(await call('remove_record', { record: 2, rev: 1, reason: 'none', summary: 'Unsourced screenshot', agent: { harness: 'Test' } })).toMatchObject({
     failed: false,
     value: { record: { id: 2 }, removed: true },
   })
-  expect(await call('get_record', { record: 2 })).toMatchObject({ failed: false, value: { id: 2, removed: true } })
+  expect(await call('get_record', { record: 2 })).toMatchObject({ failed: false, value: { id: 2, removed: true, removed_by: 'Test Commander', reason: 'none', summary: 'Unsourced screenshot' } })
   const removedHist = (await call('get_history', { record: 2 })).value
   expect(removedHist.record_removed).toBe(true)
   expect(removedHist.rows[0]).toMatchObject({ kind: 'remove_record', summary: 'Unsourced screenshot' })
@@ -1017,6 +1024,7 @@ test('move_sighting and split_sighting check as their pages do and stand under t
   for (const row of written) expect(row).toMatchObject({ agent: 1, person: 1, agent_model: 'M 2', merged_into: 'testcmd00001' })
   expect(written.filter(row => row.entry_id === 3)).toMatchObject([{ summary: 'Another form' }])
 
+  raw.run("UPDATE people SET changes = 200 WHERE id = 'testcmd00001'")
   expect(await call('merge_records', { record: 3, duplicate_of: 1, agent })).toMatchObject({ failed: false })
   // Evidence that came with the merged record is all that record had.
   expect(await call('move_sighting', { ...move, to: 2 })).toMatchObject({ failed: true, value: expect.stringContaining('merged record') })
@@ -1113,7 +1121,8 @@ test('moderator MCP tools are advertised and callable only by unbanned moderator
 
   // Merged records are refused by set_hidden so duplicates stay reachable for unmerge.
   await unpaused.call('add_record', { ids: ['⿰山東'], sightings: [{ place: 'p. 2', url: 'https://example.test/2' }] })
-  await unpaused.call('merge_records', { record: 1, duplicate_of: 2, agent: { harness: 'Test' } })
+  unpaused.raw.run("UPDATE people SET changes = 200 WHERE id = 'testcmd00001'")
+  expect((await unpaused.call('merge_records', { record: 1, duplicate_of: 2, agent: { harness: 'Test' } })).failed).toBe(false)
   expect(await callMod('set_hidden', { record: 2, hidden: true, agent: { harness: 'Mod' } })).toMatchObject({ failed: true, value: expect.stringContaining('merged') })
 
   // Moderator tools still work under WRITES_PAUSED=1.

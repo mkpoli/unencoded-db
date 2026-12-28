@@ -88,13 +88,13 @@ export const load: PageServerLoad = async (event) => {
   const searchError = searchProblem(query)
   // A record's code typed whole, R+0022 or 天天玄玄, opens the record it names.
   const coded = placed === null && number === 1 ? parseRecordCode(query) : null
-  // A merged record opens the one it was merged into, and neither may be hidden.
+  // A retired number opens too, and says so. What a moderator hid does not.
   const creator = creatorTag(requestedCreator)?.slice(2) ?? null
   const [{ tags, groups }, creators, totals, named] = await Promise.all([
     taxonomy(db),
     creatorCounts(db),
     counts(db),
-    coded ? db.prepare('SELECT COALESCE(m.id, e.id) AS id FROM entries e LEFT JOIN entries m ON m.id = e.merged_into WHERE e.id = ? AND e.hidden_at IS NULL AND (e.merged_into IS NULL OR m.hidden_at IS NULL)').bind(coded).first<{ id: number }>() : null,
+    coded ? db.prepare('SELECT e.id FROM entries e LEFT JOIN entries m ON m.id = e.merged_into WHERE e.id = ? AND (e.hidden_at IS NULL OR e.removed_by IS NOT NULL) AND (m.id IS NULL OR m.hidden_at IS NULL OR m.removed_by IS NOT NULL)').bind(coded).first<{ id: number }>() : null,
   ])
   const resolveTag = (value: string) => tags.find(item => item.name === value || item.label === value || item.aliases.includes(value))?.name ?? value
   const contains = [...new Set(rawContains.map(resolveTag))]

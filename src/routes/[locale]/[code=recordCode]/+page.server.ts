@@ -14,6 +14,7 @@ import { env, guardWrite, ipHash } from '$lib/server/guard'
 import { notifyIndexNow } from '$lib/server/indexnow'
 import { writer } from '$lib/server/people'
 import { relatedRecords } from '$lib/server/related-records'
+import { mayPutBack, retirementOf, retiring } from '$lib/server/retire'
 import { archivesOfSources } from '$lib/server/source-archives'
 import { irgSourcesFor } from '$lib/server/unihan'
 import { positiveId, recordIdParam } from '../../_submission.server'
@@ -25,15 +26,15 @@ export const load: PageServerLoad = async (event) => {
   const db = env(event).DB
   const found = await getEntry(db, id)
   if (!found || (found.entry.hidden_at && !found.entry.removed_by)) error(404)
-  if (found.entry.merged_into) redirect(302, `/${event.params.locale}/${recordCode(found.entry.merged_into)}`)
-  if (found.entry.hidden_at && found.entry.removed_by) {
-    const removal = await db.prepare(`SELECT r.at, CASE WHEN r.redacted_at IS NULL THEN r.summary END AS summary, r.redacted_at IS NOT NULL AS redacted, COALESCE(m.id, p.id) AS by_id, COALESCE(m.name, p.name) AS by_name
-      FROM revisions r JOIN people p ON p.id = r.actor LEFT JOIN people m ON m.id = p.merged_into
-      WHERE r.entry_id = ? AND r.sighting_id IS NULL AND r.kind = 'hide' ORDER BY r.id DESC LIMIT 1`)
-      .bind(id).first<{ at: string; summary: string | null; redacted: number; by_id: string; by_name: string }>()
+  if (found.entry.merged_into || found.entry.hidden_at) {
+    const removal = await retirementOf(db, id)
+    if (!removal) error(404)
+    const standing = await retiring(db, event.locals.person, removal.kind === 'merged' ? removal.by_id : found.entry.removed_by)
     return {
       removed: true,
-      removal: removal ? { ...removal, redacted: Boolean(removal.redacted) } : null,
+      removal,
+      standing,
+      mayPutBack: mayPutBack(standing),
       dates: new Map<string, never>(),
       archives: new Map<number, never>(),
       idsAdd: null,
@@ -72,7 +73,7 @@ export const load: PageServerLoad = async (event) => {
     .filter(encoding => encoding.charset === 'unicode')
     .map(encoding => encodedCharacter(encoding.code))
     .filter(Boolean)
-  const [comments, related, irgSources] = await Promise.all([
+  const [comments, related, irgSources, standing] = await Promise.all([
     commentsOf(env(event).DB, id, Boolean(event.locals.person?.moderator)),
     relatedRecords(env(event).DB, id, found.claims),
     irgSourcesFor(unicodeChars, {
@@ -80,9 +81,10 @@ export const load: PageServerLoad = async (event) => {
       fetch: event.fetch,
       origin: event.url.origin,
     }),
+    retiring(db, event.locals.person),
   ])
   const derivedShapeCodes = resolveShapeCodes(valuesOf(found.claims, 'ids'), shapeCodeClaimsOf(found.claims))
-  return { removed: false, removal: null, dates, archives, idsAdd, related, about, comments, irgSources, derivedShapeCodes, entry: found.entry, claims: found.claims, sightings, filed, ...(await taxonomy(env(event).DB)), earliest: earliest && { year: earliest.text, kind: earliest.kind, sighting: earliest.sighting.id } }
+  return { removed: false, removal: null, standing, mayPutBack: false, dates, archives, idsAdd, related, about, comments, irgSources, derivedShapeCodes, entry: found.entry, claims: found.claims, sightings, filed, ...(await taxonomy(env(event).DB)), earliest: earliest && { year: earliest.text, kind: earliest.kind, sighting: earliest.sighting.id } }
 }
 
 async function commentVisibility(event: RequestEvent, hidden: boolean) {
@@ -120,6 +122,7 @@ export const actions: Actions = {
     const { DB } = env(event)
     const found = await getEntry(DB, id)
     if (!found || !found.entry.hidden_at || !found.entry.removed_by || found.entry.merged_into) error(404)
+    if (!mayPutBack(await retiring(DB, event.locals.person, found.entry.removed_by))) error(403)
     const person = await writer(event, DB)
     if (await putBackEntry(DB, id, { actor: person.id, ip: await ipHash(event) }) !== 'done') error(404)
     notifyIndexNow(event, { entries: [id] })
