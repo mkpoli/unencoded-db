@@ -19,4 +19,4 @@ CREATE TABLE refusals (
   at TEXT NOT NULL,
   PRIMARY KEY (person, ids)
 ) WITHOUT ROWID;
-CREATE INDEX entries_retired_by_creator ON entries(created_by) WHERE removed_by IS NOT NULL AND hidden_at IS NOT NULL;
+CREATE INDEX entries_retired_by_creator ON entries(created_by, hidden_at) WHERE removed_by IS NOT NULL AND hidden_at IS NOT NULL;

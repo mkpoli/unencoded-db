@@ -120,7 +120,7 @@ export const actions: Actions = {
 
     // Marked as self-made, the shared evidence tags the records the rows add to as well.
     const made = form.has('self_made')
-    const idsOf = (fields: NonNullable<PlannedRow['fields']>) => valuesOf(fields.claims, 'ids')[0]
+    const idsOf = (fields: NonNullable<PlannedRow['fields']>) => valuesOf(fields.claims, 'ids')
     const unsourcedAt = async (error: string, index: number, fields: PlannedRow['fields']) => {
       if (fields && isUnsourced(error)) await recordRefusal(DB, await writer(event, DB), idsOf(fields))
       return reject(400, error, values, index + 1, await openWarning(DB, event.locals.person))

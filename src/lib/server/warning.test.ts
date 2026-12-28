@@ -18,36 +18,36 @@ async function world() {
 
 test('three characters refused for want of a source bring one warning; the same one again counts once', async () => {
   const { db, maker } = await world()
-  for (const ids of ['⿰一一', '⿰一一', '⿰一二']) await recordRefusal(db, maker, ids)
+  for (const ids of ['⿰一一', '⿰一一', '⿰一二']) await recordRefusal(db, maker, [ids])
   expect(await openWarning(db, maker)).toBeNull()
-  await recordRefusal(db, maker, '⿰一三')
+  await recordRefusal(db, maker, ['⿰一三'])
   const open = (await openWarning(db, maker))!
   expect(open.records.map(record => record.ids).sort()).toEqual(['⿰一一', '⿰一二', '⿰一三'].sort())
-  await recordRefusal(db, maker, '⿰一人')
+  await recordRefusal(db, maker, ['⿰一人'])
   expect((await warningsPage(db)).warnings).toHaveLength(1)
 })
 
 test('a named character saved with its source passes and clears the warning', async () => {
   const { db, maker } = await world()
-  for (const ids of ['⿰一一', '⿰一二', '⿰一三']) await recordRefusal(db, maker, ids)
-  expect(await heed(db, maker, null, ['⿰人人'])).not.toBeNull()
-  expect(await heed(db, maker, null, ['⿰一二'])).toBeNull()
-  await forgetRefusals(db, maker, ['⿰一二'])
+  for (const ids of ['⿰一一', '⿰一二', '⿰一三']) await recordRefusal(db, maker, [ids])
+  expect(await heed(db, maker, null, [['⿰人人']])).not.toBeNull()
+  expect(await heed(db, maker, null, [['⿰一二']])).toBeNull()
+  await forgetRefusals(db, maker, [['⿰人人', '⿰一二']])
   expect(await openWarning(db, maker)).toBeNull()
   expect((await warningsPage(db)).warnings[0].cleared_at).toBeTruthy()
-  await recordRefusal(db, maker, '⿰人人')
+  await recordRefusal(db, maker, ['⿰人人'])
   expect((await openWarning(db, maker))!.records).toHaveLength(3)
 })
 
 test('a warning is confirmed once, by its own number, and what it named does not count again', async () => {
   const { db, maker } = await world()
-  for (const ids of ['⿰一一', '⿰一二', '⿰一三']) await recordRefusal(db, maker, ids)
+  for (const ids of ['⿰一一', '⿰一二', '⿰一三']) await recordRefusal(db, maker, [ids])
   const open = (await openWarning(db, maker))!
   expect(await heed(db, maker, '999')).toMatchObject({ id: open.id })
   expect(await heed(db, maker, String(open.id))).toBeNull()
   expect(await openWarning(db, maker)).toBeNull()
   await new Promise(done => setTimeout(done, 5))
-  await recordRefusal(db, maker, '⿰人一')
+  await recordRefusal(db, maker, ['⿰人一'])
   expect(await openWarning(db, maker)).toBeNull()
 })
 
@@ -66,9 +66,9 @@ test('records others retired for want of a source count while they stay retired'
 
 test('what is older than the days that count brings no warning', async () => {
   const { db, raw, maker } = await world()
-  await recordRefusal(db, maker, '⿰一一'); await recordRefusal(db, maker, '⿰一二')
+  await recordRefusal(db, maker, ['⿰一一']); await recordRefusal(db, maker, ['⿰一二'])
   raw.run("UPDATE refusals SET at = '2020-01-01T00:00:00.000Z'")
-  await recordRefusal(db, maker, '⿰一三')
+  await recordRefusal(db, maker, ['⿰一三'])
   expect(await openWarning(db, maker)).toBeNull()
 })
 
@@ -80,4 +80,40 @@ test('a warning by hand stands until confirmed and follows the person who joins 
   expect(await joinPerson(db, maker.id, other.id, {} as never)).toBeFalsy()
   expect(await openWarning(db, other)).toMatchObject({ records: [{ id }] })
   expect((await warningsPage(db, { person: other.id })).warnings[0]).toMatchObject({ by_name: moderator.name, confirmed_at: null })
+})
+
+test('one character retired and then refused counts once', async () => {
+  const { db, maker, entry, retire } = await world()
+  await retire(await entry('⿰一一'))
+  for (const ids of ['⿰一一', '⿰一二']) await recordRefusal(db, maker, [ids])
+  expect(await openWarning(db, maker)).toBeNull()
+  await recordRefusal(db, maker, ['⿰一三'])
+  expect((await openWarning(db, maker))!.records).toHaveLength(3)
+})
+
+test('trying the named characters again before confirming brings no second warning', async () => {
+  const { db, maker } = await world()
+  for (const ids of ['⿰一一', '⿰一二', '⿰一三', '⿰一一', '⿰一二', '⿰一三']) await recordRefusal(db, maker, [ids])
+  expect(await heed(db, maker, String((await openWarning(db, maker))!.id))).toBeNull()
+  await new Promise(done => setTimeout(done, 5))
+  await recordRefusal(db, maker, ['⿰人一'])
+  expect(await openWarning(db, maker)).toBeNull()
+})
+
+test('a retired character recorded anew with its source passes and settles', async () => {
+  const { db, maker, entry, retire } = await world()
+  for (const ids of ['⿰一一', '⿰一二', '⿰一三']) await retire(await entry(ids))
+  expect(await openWarning(db, maker)).not.toBeNull()
+  expect(await heed(db, maker, null, [['⿰一二']])).toBeNull()
+  await entry('⿰一二')
+  expect(await openWarning(db, maker)).toBeNull()
+})
+
+test('a settled warning does not hide one a moderator sent after it', async () => {
+  const { db, maker, moderator, entry, retire } = await world()
+  const ids = [await entry('⿰一一'), await entry('⿰一二'), await entry('⿰一三')]
+  for (const id of ids) await retire(id)
+  await warn(db, maker.id, moderator, 'By hand', [ids[0]])
+  expect(await putBackEntry(db, ids[1], { actor: moderator.id, ip: null })).toBe('done')
+  expect(await openWarning(db, maker)).toMatchObject({ note: 'By hand' })
 })

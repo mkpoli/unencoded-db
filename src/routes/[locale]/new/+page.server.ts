@@ -76,7 +76,7 @@ export const actions: Actions = {
     const sightings = sections.map(section => remapSightingDrafts(section.fields))
     // `sighting` numbers the one an error is about; 0 names none.
     const reject = (status: 400 | 429, error: string, sighting = 0, warning: Warning | null = null) => fail(status, { error, sighting, warning, values: { ...entry, sightings } })
-    const ids = valuesOf(claims, 'ids')[0]
+    const ids = valuesOf(claims, 'ids')
     // Refused for want of a source: kept, since a third one within days brings a warning.
     const unsourcedAt = async (error: string, sighting: number) => {
       if (isUnsourced(error)) await recordRefusal(DB, await writer(event, DB), ids)

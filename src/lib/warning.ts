@@ -6,8 +6,9 @@ export const SOURCELESS = ['none', 'self', 'invalid'] as const
 export const isSourceless = (reason: string) => SOURCELESS.some(item => item === reason)
 export const WARNING_NOTE_MAX = 500
 
-/** A record by its id, or the description of a new one the site refused. */
-export type WarnedRecord = { id: number; ids?: undefined } | { id?: undefined; ids: string }
+/** A record by its id, with its description when it is read for the person warned, or the description of a new one the
+ * site refused. */
+export type WarnedRecord = { id: number; ids?: string | null } | { id?: undefined; ids: string }
 export type Warning = { id: number; at: string; note: string | null; records: WarnedRecord[] }
 
 /** The errors that refuse a new record for want of a source. */

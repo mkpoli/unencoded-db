@@ -14,8 +14,10 @@
     <ul>
       {#each warning.records as record, index (index)}
         <li>
-          {#if record.id}<a class="text-link" href={href(`/${recordCode(record.id)}`)}>{recordCode(record.id)}</a><span class="muted small">{t('warning.retired')}</span>
-          {:else}<span class="ids" lang="zh-Hant">{record.ids || t('warning.undescribed')}</span><span class="muted small">{t('warning.refused')}</span>{#if record.ids}<a class="text-link" href={href(`/new?atlas_ids=${encodeURIComponent(record.ids)}`)}>{t('warning.source')}</a>{/if}{/if}
+          {#if record.id}<a class="text-link" href={href(`/${recordCode(record.id)}`)}>{recordCode(record.id)}</a>{/if}
+          {#if record.ids || !record.id}<span class="ids" lang="zh-Hant">{record.ids || t('warning.undescribed')}</span>{/if}
+          <span class="muted small">{t(record.id ? 'warning.retired' : 'warning.refused')}</span>
+          {#if record.ids}<a class="text-link" href={href(`/new?atlas_ids=${encodeURIComponent(record.ids)}`)}>{t('warning.source')}</a>{/if}
         </li>
       {/each}
     </ul>
