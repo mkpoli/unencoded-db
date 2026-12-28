@@ -782,6 +782,8 @@ async function addSightingTo(event: RequestEvent, input: Json) {
   // A number retired for want of a source takes one, and comes back with it.
   const { id, found } = await openRecord(event, input.record, true), retired = Boolean(found.entry.hidden_at)
   const { DB, MEDIA } = env(event)
+  const mark = retired ? await lacksSource(DB, found.entry) : null
+  if (retired && mark === null) throw new Refusal(said('missing'))
   if (found.sightings.length >= SIGHTINGS_MAX) throw new Refusal(said('sightingLimit'))
   const { merged, seedMedia, seedViaPictures } = await resolveFromSighting(DB, input)
   const form = sightingForm(merged)
@@ -814,7 +816,7 @@ async function addSightingTo(event: RequestEvent, input: Json) {
     throw cause
   }
   if (!sighting) throw new Refusal(said('missing'))
-  const proposed = retired && await restore(DB, found.entry, event.locals.person, who) === 'proposed'
+  const proposed = mark !== null && await restore(DB, found.entry, event.locals.person, who, mark) === 'proposed'
   if (!proposed) notifyIndexNow(event, { entries: [id] })
   archiveCited(event, person.id, [fields])
   const warnings = [...(proposed ? ['The number is retired. The source is saved and a moderator decides whether the number returns.'] : []), ...marks, ...checkQuotes(found.claims, [fields]), ...await citeDateWarnings(DB, [fields])]

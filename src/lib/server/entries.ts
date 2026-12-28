@@ -2319,7 +2319,7 @@ export async function putBackEntry(db: D1Database, id: number, who: Who, expecte
     if (entry.merged_into) return 'merged' as const
     return expected === undefined || await retiredAt(db, id) === expected ? null : 'conflict' as const
   })
-  if (result === 'done') await db.prepare('UPDATE reports SET resolved_at = ?, resolved_by = ? WHERE entry_id = ? AND put_back = 1 AND resolved_at IS NULL').bind(now(), who.actor, id).run()
+  if (result === 'done') await db.prepare('UPDATE reports SET resolved_at = ?, resolved_by = ? WHERE entry_id = ? AND put_back = 1 AND resolved_at IS NULL AND EXISTS (SELECT 1 FROM entries WHERE id = reports.entry_id AND hidden_at IS NULL)').bind(now(), who.actor, id).run()
   return result
 }
 

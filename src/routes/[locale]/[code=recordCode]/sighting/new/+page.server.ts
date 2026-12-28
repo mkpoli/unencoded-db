@@ -18,13 +18,15 @@ export const load: PageServerLoad = async (event) => {
   const { DB } = env(event)
   const found = await getEntry(DB, id)
   if (!found || found.entry.merged_into || (found.entry.hidden_at && !await lacksSource(DB, found.entry))) error(404)
-  const fulfillId = positiveId(event.url.searchParams.get('fulfills'))
+  // What a retired record holds is not shown here either.
+  const retired = Boolean(found.entry.hidden_at)
+  const fulfillId = retired ? null : positiveId(event.url.searchParams.get('fulfills'))
   const [loaded, fulfill] = await Promise.all([
     loadSightingSeed(DB, event.url.searchParams.get('sighting')),
     fulfillId ? loadFulfillTarget(DB, id, fulfillId) : Promise.resolve(null),
   ])
   const seed = loaded && loaded.entry !== id ? loaded : null
-  const siblings = found.sightings.filter(s => !s.hidden_at).map(({ id, title, place, report_date, original_date }) => ({ id, title, place, report_date, original_date }))
+  const siblings = found.sightings.filter(s => !s.hidden_at && !retired).map(({ id, title, place, report_date, original_date }) => ({ id, title, place, report_date, original_date }))
   return { id, ids: found.entry.ids, seed, fulfill, siblings }
 }
 
@@ -38,7 +40,8 @@ export const actions: Actions = {
     if (!found || found.entry.merged_into) error(404)
     // A number retired for want of a source takes one, and comes back with it.
     const retired = Boolean(found.entry.hidden_at)
-    if (retired && !await lacksSource(DB, found.entry)) error(404)
+    const mark = retired ? await lacksSource(DB, found.entry) : null
+    if (retired && mark === null) error(404)
     const form = await event.request.formData()
     // The pictures of the chain of the sighting the form started from may be kept, while it can be seen.
     const seed = await loadSightingSeed(DB, String(form.get('seed') ?? ''))
@@ -70,7 +73,7 @@ export const actions: Actions = {
       throw cause
     }
     if (!sighting) return fail(404, { error: 'missing', values, fulfillChecked })
-    const back = !retired || await restore(DB, found.entry, person, who) === 'back'
+    const back = mark === null || await restore(DB, found.entry, person, who, mark) === 'back'
     if (made && back) await tagSelfMade(DB, id, who)
     if (back) notifyIndexNow(event, { entries: [id], ...(fulfillSourceId ? { sources: [fulfillSourceId] } : {}) })
     archiveCited(event, person.id, [fields])

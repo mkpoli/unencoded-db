@@ -154,10 +154,10 @@ test('a source added to a retired number clears it, and brings the number back o
   const source = { place: 'B', url: 'https://example.test/b', vias: [] } as never
   const add = async (id: number, person: Person) => {
     const row = (await getEntryRow(db, id))!
-    expect(await lacksSource(db, row)).toBe(true)
+    expect(await lacksSource(db, row)).toBeTruthy()
     await new Promise(done => setTimeout(done, 5))
     expect(await addSighting(db, id, source, [], { actor: person.id, ip: null }, { toRetired: true })).toBeTruthy()
-    return restore(db, row, person, { actor: person.id, ip: null })
+    return restore(db, row, person, { actor: person.id, ip: null }, (await lacksSource(db, row))!)
   }
   expect(await addSighting(db, ids[0], source, [], { actor: maker.id, ip: null })).toBeNull()
   expect(await add(ids[0], maker)).toBe('proposed')
@@ -185,9 +185,9 @@ test('whoever retired a number does not undo a later retirement by somebody else
   const { db, maker, moderator, entry, retire } = await world()
   const id = await entry('⿰一一')
   await retire(id, 'none', maker.id)
-  const seen = (await getEntryRow(db, id))!
+  const seen = (await getEntryRow(db, id))!, mark = (await lacksSource(db, seen))!
   await putBackEntry(db, id, { actor: moderator.id, ip: null })
   await retire(id, 'none', moderator.id)
-  expect(await restore(db, seen, maker, { actor: maker.id, ip: null })).toBe('proposed')
+  expect(await restore(db, seen, maker, { actor: maker.id, ip: null }, mark)).toBe('proposed')
   expect((await getEntryRow(db, id))!.hidden_at).toBeTruthy()
 })
