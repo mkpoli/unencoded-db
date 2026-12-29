@@ -197,6 +197,7 @@
         {/if}
         {#if sharedBad}<p class="notice bad small">{t(sharedBad)}</p>{/if}
       </div>
+      <div class="field"><label for="import-name">{t('field.importName')}</label><input id="import-name" class="input" name="import_name" value={values && 'import_name' in values ? values.import_name : ''} maxlength="200" /></div>
       <SightingFields {values} made={form?.values?.tags?.includes(SELF_MADE_TAG) ?? false} onready={working => found = working} />
     </section>
     <details class="panel filing">

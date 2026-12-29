@@ -21,6 +21,8 @@ export const SOCIAL_PAGES = {
   'record-history': { path: '/[code=recordCode]/history', title: 'entry.history', publicTitle: true },
   duplicate: { path: '/[code=recordCode]/duplicate', title: 'duplicate.title' },
   duplicates: { path: '/duplicates', title: 'duplicates.title', publicTitle: true },
+  imports: { path: '/imports', title: 'imports.title', publicTitle: true },
+  'import-detail': { path: '/imports/[id]', title: 'imports.title', publicTitle: true },
   homographs: { path: '/homographs', title: 'homographs.title', publicTitle: true },
   retired: { path: '/retired', title: 'retired.title', publicTitle: true },
   rules: { path: '/rules', title: 'rules.title', publicTitle: true },

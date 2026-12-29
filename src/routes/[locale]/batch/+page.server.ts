@@ -7,6 +7,7 @@ import { SELF_MADE_TAG } from '$lib/scripts'
 import { chargeWrites, env, guardWrite, ipHash } from '$lib/server/guard'
 import { archiveCited } from '$lib/server/archive'
 import { MAX_IMAGE, MAX_THUMB, prepareImage, storeImage } from '$lib/server/image'
+import { cleanImportName, findOrCreateImport } from '$lib/server/imports'
 import { notifyIndexNow } from '$lib/server/indexnow'
 import { writer } from '$lib/server/people'
 import { taxonomy } from '$lib/server/tags'
@@ -48,6 +49,7 @@ export const actions: Actions = {
     }
     const seed = await loadBatchSightingSeed(DB, String(form.get('seed') ?? ''))
     const { fields: base, error: baseError } = readEntryFields(sharedFiling, tags), shared = readSightingFields(form)
+    const rawImportName = String(form.get('import_name') ?? ''), importName = cleanImportName(rawImportName)
     const ids = form.getAll('ids').map(String)
     const records = form.getAll('row_record').map(String)
     const notes = form.getAll('row_note').map(String)
@@ -65,7 +67,7 @@ export const actions: Actions = {
     }))
     const sharedTags = [...new Set([...valuesOf(base.claims, 'tag'), ...(form.has('self_made') ? [SELF_MADE_TAG] : [])])]
     const sharedCollections = valuesOf(base.claims, 'collection')
-    const values = { tags: sharedTags, collections: sharedCollections, ...shared, rows: typed }
+    const values = { tags: sharedTags, collections: sharedCollections, import_name: rawImportName, ...shared, rows: typed }
     if (baseError) return reject(400, baseError, values)
     const shots = await readViaPictures(form, seed?.values.vias)
     if (shots.error) return reject(400, shots.error, values)
@@ -247,6 +249,8 @@ export const actions: Actions = {
     await storeImages(MEDIA, shots.files)
     const person = await writer(event, DB)
     const who = { actor: person.id, ip: await ipHash(event) }
+    // The import holds the records this batch makes, so a batch that only adds evidence names none.
+    const batchImport = importName && rows.some(row => row.targetId === null) ? await findOrCreateImport(DB, importName, who) : null
     let first = 0
     const touched: number[] = []
     const failed: { row: number; error: 'batchRecord' | 'sightingLimit'; input: (typeof typed)[number] }[] = []
@@ -270,7 +274,7 @@ export const actions: Actions = {
         first ||= row.targetId
         touched.push(row.targetId)
       } else {
-        const id = await createEntry(DB, row.fields!, sightingFields, rowMedia[i], who)
+        const id = await createEntry(DB, row.fields!, sightingFields, rowMedia[i], who, [], batchImport?.id ?? null)
         first ||= id
         touched.push(id)
       }
@@ -290,6 +294,6 @@ export const actions: Actions = {
         values: { ...values, rows: failed.map(item => item.input) },
       })
     }
-    redirect(303, `/${event.params.locale}/${recordCode(first)}`)
+    redirect(303, `/${event.params.locale}/${batchImport ? `imports/${batchImport.id}` : recordCode(first)}`)
   },
 }

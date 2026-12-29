@@ -69,7 +69,7 @@ export type SightingFields = { place: string; url: string | null; title: string 
 export type StoredImage = { image_key: string; image_type: string; image_w: number; image_h: number; thumb_key: string; box: string | null }  // `box` is a JSON array of [x, y, width, height], or null
 export type ViaPicture = Omit<StoredImage, 'box'>
 export type YearKind = 'report' | 'original'
-export type Entry = Omit<EntryFields, 'claims' | 'glyph'> & { glyph: string | null; status: Status | null; status_of: string | null; id: number; rev: number; ids: string | null; layout: string | null; cover_key: string | null; cover_place: string | null; sightings: number; types: string | null; first_year: string | null; first_year_kind: YearKind | null; marks: string | null; merged_into: number | null; hidden_at: string | null; removed_by: string | null; created_by: string; created_at: string; updated_at: string }
+export type Entry = Omit<EntryFields, 'claims' | 'glyph'> & { glyph: string | null; status: Status | null; status_of: string | null; id: number; rev: number; ids: string | null; layout: string | null; cover_key: string | null; cover_place: string | null; sightings: number; types: string | null; first_year: string | null; first_year_kind: YearKind | null; marks: string | null; import_id: number | null; reviewed_at: string | null; reviewed_by: string | null; review_rev: number; merged_into: number | null; hidden_at: string | null; removed_by: string | null; created_by: string; created_at: string; updated_at: string }
 export type Sighting = Omit<SightingFields, 'vias' | 'cites'> & { id: number; entry_id: number; first_entry: number; rev: number; source_id: number | null; vias: (Via & { id: number })[]; cites: ResolvedCite[]; cited_by: InboundCite[]; media: StoredImage[]; hidden_at: string | null; removed_by: string | null; created_by: string; created_at: string; updated_at: string; by_id?: string; by_name?: string; by_agent?: string | null; by_model?: string | null }
 
 // What an entry has one of. What it has several of is in `claims`.
@@ -524,11 +524,12 @@ export function parseMarks(raw: string | null | undefined): string[] {
 
 // A record's tag rows (`t:`) are written by `tagRows` from the tags and implications as its batch finds
 // them, and are left out here.
-export function facetTags(entry: Pick<Entry, 'status' | 'ids' | 'cover_key' | 'radical' | 'first_year'>, hasSource: boolean, claims: readonly Claim[] = [], provenance: { hasUnseenCite?: boolean; allDerived?: boolean } = {}) {
+export function facetTags(entry: Pick<Entry, 'status' | 'ids' | 'cover_key' | 'radical' | 'first_year'> & Partial<Pick<Entry, 'import_id' | 'reviewed_at'>>, hasSource: boolean, claims: readonly Claim[] = [], provenance: { hasUnseenCite?: boolean; allDerived?: boolean } = {}) {
   const filters = entry.status ? [`f:${entry.status}`] : []
   if (!entry.cover_key) filters.push('n:image')
   if (!entry.ids) filters.push('n:ids')
   if (!hasSource) filters.push('n:source')
+  if (entry.import_id != null && !entry.reviewed_at) filters.push('n:review')
   if (provenance.hasUnseenCite) filters.push('n:unseen')
   if (provenance.allDerived) filters.push('n:derived')
   const own = new Set<string>()
@@ -782,7 +783,7 @@ const summaryValues = (claims: readonly Claim[], summary: ReturnType<typeof summ
 
 // Brings a record's tags, counts, full-text row and summary up to date. It answers the statements, to run with the
 // write they belong to.
-async function reindex(db: D1Database, id: number, entry: Entry, claims: readonly Claim[], sightings: SightingState[], prepared?: DateBook, comments?: readonly string[]) {
+export async function reindex(db: D1Database, id: number, entry: Entry, claims: readonly Claim[], sightings: SightingState[], prepared?: DateBook, comments?: readonly string[]) {
   const dates = await readDates(db, sightingDates(sightings))
   for (const [text, reading] of prepared ?? []) dates.set(text, reading)
   const summary = summarize(sightings, dates)
@@ -996,11 +997,25 @@ export function recountStatement(db: D1Database, entry: number | string, also: (
 }
 const recount = recountStatement
 
+// Moves one bulk import's counts of live and pending records inside the write that changes them.
+export function adjustImportCounts(db: D1Database, importId: number, totalDelta: number, pendingDelta: number) {
+  return db.prepare('UPDATE imports SET total = MAX(0, total + ?), pending = MAX(0, pending + ?) WHERE id = ?')
+    .bind(totalDelta, pendingDelta, importId)
+}
+
+// Counts one bulk import's records again from its partial indexes, for maintenance.
+export function recountImport(db: D1Database, importId: number) {
+  return db.prepare(`UPDATE imports SET
+    total = (SELECT count(*) FROM entries INDEXED BY entries_by_import WHERE import_id = ?1 AND import_id IS NOT NULL AND merged_into IS NULL AND hidden_at IS NULL),
+    pending = (SELECT count(*) FROM entries INDEXED BY entries_import_pending WHERE import_id = ?1 AND import_id IS NOT NULL AND reviewed_at IS NULL AND merged_into IS NULL AND hidden_at IS NULL)
+    WHERE id = ?1`).bind(importId)
+}
+
 // `more` are further sightings the record starts with. They go in the same batch as the record and its
 // first sighting, so all of them are saved or none is. The sightings have no ids before this write, so a
 // claim of `fields` names the ones that support it by their place among them: 1 is `sighting`, 2 the
 // first of `more`.
-export async function createEntry(db: D1Database, fields: EntryFields, sighting: SightingFields, media: StoredImage[], who: Who, more: SightingDraft[] = []) {
+export async function createEntry(db: D1Database, fields: EntryFields, sighting: SightingFields, media: StoredImage[], who: Who, more: SightingDraft[] = [], importId: number | null = null) {
   return withDateIndex(db, async guard => {
     const at = now()
     const drafts = [{ fields: sighting, media }, ...more]
@@ -1015,14 +1030,14 @@ export async function createEntry(db: D1Database, fields: EntryFields, sighting:
     const sources = await Promise.all(drafts.map(draft => sourceOf(db, draft.fields, dates.book)))
     const summary = summarize(drafts.map(draft => ({ ...draft.fields, media: draft.media })), dates.book)
     await ensureTags(db, [...valuesOf(claims, 'tag'), ...partScriptsOf(primaryIdsOf(claims), compositionOf(claims))], who)
-    const tags = [...new Set(tagsOf({ ...fields, merged_into: null, hidden_at: null } as unknown as Entry, claims, summary))]
+    const tags = [...new Set(tagsOf({ ...fields, import_id: importId, reviewed_at: null, merged_into: null, hidden_at: null } as unknown as Entry, claims, summary))]
     const fts = ftsDocument(fields, claims, summary.visible)
     const hasDraftCites = sources.some(source => source.cites.some(cite => cite.draft != null))
     const hasAnyCites = sources.some(source => source.cites.length > 0)
     // AUTOINCREMENT sequences are read inside the same transaction as the inserts.
     const results = await db.batch<{ id: number }>([
-      db.prepare(`INSERT INTO entries(${ENTRY_FIELDS.join(', ')}, created_by, created_at, updated_at) VALUES(${ENTRY_FIELDS.map(() => '?').join(', ')}, ?, ?, ?) RETURNING id`)
-        .bind(...ENTRY_FIELDS.map(field => fields[field] ?? null), who.actor, at, at),
+      db.prepare(`INSERT INTO entries(${ENTRY_FIELDS.join(', ')}, import_id, created_by, created_at, updated_at) VALUES(${ENTRY_FIELDS.map(() => '?').join(', ')}, ?, ?, ?, ?) RETURNING id`)
+        .bind(...ENTRY_FIELDS.map(field => fields[field] ?? null), importId, who.actor, at, at),
       guard,
       ...dates.save,
       insertClaims(db, ENTRY_SEQ, claims),
@@ -1049,6 +1064,7 @@ export async function createEntry(db: D1Database, fields: EntryFields, sighting:
       ...formRows(db, ENTRY_SEQ, formsOf(claims)),
       ...shapeCodeRows(db, ENTRY_SEQ, shapeCodesOf(claims)),
       recount(db, ENTRY_SEQ),
+      ...(importId !== null ? [adjustImportCounts(db, importId, 1, 1)] : []),
       ...(hasAnyCites ? sourceCitationsRefreshStatements(db, ENTRY_SEQ) : []),
       ...dates.reindex,
     ])
@@ -1060,7 +1076,7 @@ export type EditResult = { ok: true; rev: number } | { ok: false; code: 'missing
 export type SightingEditResult = EditResult | { ok: false; code: CiteError | 'ownLink' }
 
 const generation = '(SELECT generation FROM date_index_state)'
-const markSql = `SELECT COALESCE(MAX(id), 0) + ${generation} AS mark FROM revisions WHERE entry_id = ?`
+const markSql = `SELECT COALESCE((SELECT MAX(id) FROM revisions WHERE entry_id = p.id), 0) + ${generation} + COALESCE((SELECT review_rev FROM entries WHERE id = p.id), 0) AS mark FROM (SELECT ? AS id) p`
 export const revisionMark = async (db: D1Database, id: number) => (await db.prepare(markSql).bind(id).first<{ mark: number }>())!.mark
 // Create and refresh have no edited revision to guard. Compare the date index inside their write batch.
 async function withDateIndex<T>(db: D1Database, write: (guard: D1PreparedStatement) => Promise<T>): Promise<T> {
@@ -1076,8 +1092,8 @@ async function withDateIndex<T>(db: D1Database, write: (guard: D1PreparedStateme
 }
 // A row of an unknown kind breaks the journal's CHECK, which undoes the whole batch.
 const abort = "'conflict', 0, '{}'"
-const checkMark = (db: D1Database, id: number, mark: number, who: Who) => db.prepare(`INSERT INTO revisions(entry_id, kind, rev, snapshot, actor, at) SELECT ?, ${abort}, ?, ? WHERE (${markSql}) != ?`).bind(id, who.actor, now(), id, mark)
-const checkChanged = (db: D1Database, id: number, who: Who) => db.prepare(`INSERT INTO revisions(entry_id, kind, rev, snapshot, actor, at) SELECT ?, ${abort}, ?, ? WHERE changes() = 0`).bind(id, who.actor, now())
+export const checkMark = (db: D1Database, id: number, mark: number, who: Who) => db.prepare(`INSERT INTO revisions(entry_id, kind, rev, snapshot, actor, at) SELECT ?, ${abort}, ?, ? WHERE (${markSql}) != ?`).bind(id, who.actor, now(), id, mark)
+export const checkChanged = (db: D1Database, id: number, who: Who) => db.prepare(`INSERT INTO revisions(entry_id, kind, rev, snapshot, actor, at) SELECT ?, ${abort}, ?, ? WHERE changes() = 0`).bind(id, who.actor, now())
 
 // A redaction writes to the journal, so one made after the mark is read stops the batch; this catches
 // one made before it. `from` is the revision a restore copies.
@@ -2000,6 +2016,7 @@ export async function mergeEntry(db: D1Database, from: number, into: number, who
         insertClaims(db, into, joined.claims),
         revision(db, who, { entry: from, kind: 'merge', rev: source.rev, snapshot: JSON.stringify({ into }), summary }),
         revision(db, who, { entry: into, kind: 'merge', rev, snapshot: JSON.stringify({ ...JSON.parse(entrySnapshot(fields)), from, added: joined.added, scoped: joined.scoped, filled, dropped: between.dropped.map(claim => claim.key) }), summary }),
+        ...(source.import_id !== null ? [adjustImportCounts(db, source.import_id, -1, source.reviewed_at ? 0 : -1)] : []),
       ])
     } catch (error) {
       if (attempt < 4 && ((await revisionMark(db, from)) !== marks[0] || (await revisionMark(db, into)) !== marks[1])) continue
@@ -2041,11 +2058,13 @@ export const retiredAt = async (db: D1Database, id: number) =>
 // `expected` is the merge whoever allowed the change read, from `retiredAt`: one made since is another.
 export async function unmergeEntry(db: D1Database, id: number, who: Who, expected?: number | null) {
   for (let attempt = 0; ; attempt++) {
+    // The mark is read before the row, so a change to the row in between stops the batch.
+    const own = await revisionMark(db, id)
     const entry = await getEntryRow(db, id)
     if (!entry?.merged_into) return false
     const into = entry.merged_into
-    const marks = [await revisionMark(db, id), await revisionMark(db, into)]
     if (expected !== undefined && await retiredAt(db, id) !== expected) return false
+    const marks = [own, await revisionMark(db, into)]
     const target = await getEntryRow(db, into)
     // A hidden record keeps what it holds out of sight, the duplicates that joined it too.
     if (!target || target.merged_into || target.hidden_at || entry.hidden_at) return false
@@ -2090,6 +2109,7 @@ export async function unmergeEntry(db: D1Database, id: number, who: Who, expecte
         insertClaims(db, into, claims),
         revision(db, who, { entry: id, kind: 'unmerge', rev: entry.rev, snapshot: JSON.stringify({ into }) }),
         revision(db, who, { entry: into, kind: 'unmerge', rev, snapshot: JSON.stringify({ ...JSON.parse(entrySnapshot(fields)), from: id }) }),
+        ...(entry.import_id !== null ? [adjustImportCounts(db, entry.import_id, 1, entry.reviewed_at ? 0 : 1)] : []),
       ])
     } catch (error) {
       if (attempt < 4 && ((await revisionMark(db, id)) !== marks[0] || (await revisionMark(db, into)) !== marks[1])) continue
@@ -2149,7 +2169,7 @@ async function relocate(db: D1Database, from: number, id: number, baseRev: numbe
     const into = typeof to === 'number' ? to : await nextEntry(db)
     const marks = [await revisionMark(db, from), await revisionMark(db, into)]
     const source = await getEntryRow(db, from)
-    const target = made ? { ...snapshotOf(made, ENTRY_FIELDS), id: into, rev: 0, merged_into: null, hidden_at: null } as unknown as Entry : await getEntryRow(db, into)
+    const target = made ? { ...snapshotOf(made, ENTRY_FIELDS), id: into, rev: 0, import_id: null, reviewed_at: null, reviewed_by: null, review_rev: 0, merged_into: null, hidden_at: null } as unknown as Entry : await getEntryRow(db, into)
     if (!source || source.hidden_at || !target || target.hidden_at) return 'missing'
     if (source.merged_into || target.merged_into) return 'merged'
     const [leaving, staying] = [await sightingRows(db, from), made ? [] : await sightingRows(db, into)]
@@ -2278,6 +2298,9 @@ async function setVisible<R>(db: D1Database, target: { entry: number; sighting?:
         ...index,
         recount(db, target.entry),
         ...sourceCitationsRefreshStatements(db, target.entry),
+        ...(!sighting && entry.import_id !== null && !entry.merged_into && Boolean(entry.hidden_at) !== hidden
+          ? [adjustImportCounts(db, entry.import_id, hidden ? -1 : 1, entry.reviewed_at ? 0 : hidden ? -1 : 1)]
+          : []),
       ])
       return 'done'
     } catch (error) {
@@ -2343,10 +2366,18 @@ export const putBackSighting = (db: D1Database, entryId: number, id: number, who
 
 /** Brings one record's tags, counts and summary up to date from what it holds. */
 export async function refresh(db: D1Database, id: number) {
-  await withDateIndex(db, async guard => {
-    const entry = await getEntryRow(db, id)
-    if (entry) await db.batch([guard, ...await reindex(db, id, entry, await claimRows(db, id), await sightingRows(db, id)), recount(db, id), ...sourceCitationsRefreshStatements(db, id)])
-  })
+  for (let attempt = 0; ; attempt++) {
+    const mark = await revisionMark(db, id)
+    try {
+      await withDateIndex(db, async guard => {
+        const entry = await getEntryRow(db, id)
+        if (entry) await db.batch([guard, checkMark(db, id, mark, { actor: entry.created_by, ip: null }), ...await reindex(db, id, entry, await claimRows(db, id), await sightingRows(db, id)), recount(db, id), ...sourceCitationsRefreshStatements(db, id)])
+      })
+      return
+    } catch (error) {
+      if (attempt >= 4 || await revisionMark(db, id) === mark) throw error
+    }
+  }
 }
 
 // Evidence that moved while its form was open is reported where it is now.
@@ -2538,7 +2569,7 @@ export async function sightingSiblings(db: D1Database, entryId: number, excludeI
 }
 
 // A record's sightings, each with its citation, pictures, vias, and provenance cites.
-async function sightingRows(db: D1Database, id: number, who = false, unhidingEntry = false) {
+export async function sightingRows(db: D1Database, id: number, who = false, unhidingEntry = false) {
   const [rows, media, vias, cites, citedBy] = await db.batch<unknown>([
     db.prepare(`SELECT s.*, ${CITATION_COLUMNS}${who ? `, ${WHO_COLUMNS}` : ''} FROM sightings s ${CITATION} ${who ? WHO('s.created_by') : ''} WHERE s.entry_id = ? ORDER BY s.id LIMIT ${SIGHTINGS_MAX}`).bind(id),
     db.prepare(MEDIA_OF_ENTRY).bind(id),
@@ -2562,7 +2593,7 @@ async function sightingRows(db: D1Database, id: number, who = false, unhidingEnt
 const sightingRow = (db: D1Database, id: number) => db.prepare('SELECT id, entry_id, rev, hidden_at FROM sightings WHERE id = ?').bind(id).first<Pick<Sighting, 'id' | 'entry_id' | 'rev' | 'hidden_at'>>()
 
 export async function getEntry(db: D1Database, id: number) {
-  const entry = await db.prepare(`SELECT e.*, ${WHO_COLUMNS} FROM entries e ${WHO('e.created_by')} WHERE e.id = ?`).bind(id).first<Entry & { by_id: string; by_name: string; by_agent: string | null; by_model: string | null }>()
+  const entry = await db.prepare(`SELECT e.*, ${WHO_COLUMNS}, i.name AS import_name, COALESCE(rm.id, rp.id) AS reviewed_by_id, COALESCE(rm.name, rp.name) AS reviewed_by_name FROM entries e ${WHO('e.created_by')} LEFT JOIN imports i ON i.id = e.import_id LEFT JOIN people rp ON rp.id = e.reviewed_by LEFT JOIN people rm ON rm.id = rp.merged_into WHERE e.id = ?`).bind(id).first<Entry & { by_id: string; by_name: string; by_agent: string | null; by_model: string | null; import_name: string | null; reviewed_by_id: string | null; reviewed_by_name: string | null }>()
   if (!entry) return null
   return { entry, claims: await claimRows(db, id), sightings: await sightingRows(db, id, true) }
 }
@@ -2953,7 +2984,7 @@ function listRead(plan: Plan, range = plan.keys[0] ?? 'all') {
   return { tag: range, tests, values: [...words.values, ...keys, ...plan.exclude, ...yearValues], searching: tests.length > 0 }
 }
 
-export const TILE_COLUMNS = 'e.id, e.ids, e.layout, e.glyph, e.cover_key, e.sightings, e.status, e.status_of, e.types, e.first_year, e.first_year_kind, e.marks'
+export const TILE_COLUMNS = 'e.id, e.ids, e.layout, e.glyph, e.cover_key, e.sightings, e.status, e.status_of, e.types, e.first_year, e.first_year_kind, e.marks, e.import_id, e.reviewed_at'
 
 // Where each order reads its range, and the place a cursor names in it: the record alone for the orders
 // by record, the count and the record for the orders by count. Null names a cursor that is not one.
@@ -3009,9 +3040,9 @@ export function listStatement(db: D1Database, listing: Listing, range?: string, 
     .bind(...read.values, read.tag, ...(ranks ?? cursor), (read.searching ? SEARCH_WINDOW : listing.limit ?? PAGE) + 1 - taken)
 }
 
-export type TileRow = Pick<Entry, 'id' | 'ids' | 'layout' | 'glyph' | 'cover_key' | 'sightings' | 'status' | 'status_of' | 'types' | 'first_year' | 'first_year_kind' | 'marks'>
-export type Tile = Pick<Entry, 'id' | 'ids' | 'layout' | 'glyph' | 'cover_key' | 'sightings' | 'status' | 'status_of'> & { types: SightingType[]; firstYear: string | null; firstYearKind: YearKind | null; marks: string[] }
-export const toTile = ({ types, first_year, first_year_kind, marks, ...row }: TileRow): Tile => ({ ...row, types: parseSightingTypes(types), firstYear: first_year, firstYearKind: first_year_kind, marks: parseMarks(marks) })
+export type TileRow = Pick<Entry, 'id' | 'ids' | 'layout' | 'glyph' | 'cover_key' | 'sightings' | 'status' | 'status_of' | 'types' | 'first_year' | 'first_year_kind' | 'marks' | 'import_id' | 'reviewed_at'>
+export type Tile = Pick<Entry, 'id' | 'ids' | 'layout' | 'glyph' | 'cover_key' | 'sightings' | 'status' | 'status_of'> & { types: SightingType[]; firstYear: string | null; firstYearKind: YearKind | null; marks: string[]; awaitingReview: boolean }
+export const toTile = ({ types, first_year, first_year_kind, marks, import_id, reviewed_at, ...row }: TileRow): Tile => ({ ...row, types: parseSightingTypes(types), firstYear: first_year, firstYearKind: first_year_kind, marks: parseMarks(marks), awaitingReview: import_id !== null && reviewed_at === null })
 
 /** One page of a listing. A search whose shortest range is at most TOTAL_READ rows is read whole from that range, so
  * its first page holds its first records; a broader one is tested a window at a time and may need further reads. */
@@ -3908,7 +3939,8 @@ const EXPORT_EVIDENCE = `CASE WHEN s.id IS NULL THEN NULL ELSE json_object(${EXP
 // together with the agent and model names when created by an agent.
 const EXPORT_AUTHOR = `(SELECT COALESCE(am.name, ap.name) FROM people ap LEFT JOIN people am ON am.id = ap.merged_into WHERE ap.id = e.created_by) AS created_by_name, (SELECT CASE WHEN ap.agent = 1 THEN ap.name END FROM people ap WHERE ap.id = e.created_by) AS created_by_agent, (SELECT CASE WHEN ap.agent = 1 THEN NULLIF(ap.agent_model, '') END FROM people ap WHERE ap.id = e.created_by) AS created_by_model`
 type ExportRow = Entry & { evidence_json: string | null; created_by_name: string | null; created_by_agent: string | null; created_by_model: string | null }
-export type ExportEntry = Entry & { claims: Claim[]; evidence: Sighting[]; created_by_name: string | null; created_by_agent: string | null; created_by_model: string | null }
+type ReviewState = 'import_id' | 'reviewed_at' | 'reviewed_by' | 'review_rev'
+export type ExportEntry = Omit<Entry, ReviewState> & { claims: Claim[]; evidence: Sighting[]; created_by_name: string | null; created_by_agent: string | null; created_by_model: string | null }
 export async function exportPage(db: D1Database, after: number, limit: number, sightingAfter: number | null = null) {
   const rows: ExportRow[] = []
   if (sightingAfter !== null) {
@@ -3921,7 +3953,8 @@ export async function exportPage(db: D1Database, after: number, limit: number, s
   }
   const page: ExportEntry[] = []
   let lastSighting: number | null = null
-  for (const { evidence_json, ...entry } of rows.slice(0, limit)) {
+  // The review of an import is work in progress on the site and stays out of the dataset.
+  for (const { evidence_json, import_id, reviewed_at, reviewed_by, review_rev, ...entry } of rows.slice(0, limit)) {
     let item = page.at(-1)
     if (!item || item.id !== entry.id) page.push(item = { ...entry, claims: [], evidence: [] })
     const sighting = evidence_json === null ? null : JSON.parse(evidence_json) as Sighting

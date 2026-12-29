@@ -28,6 +28,7 @@ import { forgetRefusals, heed, openWarning, recordRefusal } from '$lib/server/wa
 import { isUnsourced, type Warning } from '$lib/warning'
 import { addSighting, CITATION_FIELDS, citesEvidence, citesThisSite, CiteValidationError, createEntry, describedBy, editEntry, editSighting, editSource, ENTRY_HISTORY_PAGE, getEntry, getEntryRow, getSighting, sightingError, tagsUnproven, getVisibleSource, heldPictures, history, linkedSightings, linkSightings, list, mediaVisible, mergeEntry, mergedInto, moveSighting, namedVias, openReports, preserveHiddenCites, putBackEntry, putBackSighting, rawCitesOfSighting, readBoxes, readCitationFields, readEntryFields, readSightingFields, redactRevision, removeEntry, removeSighting, resolveReport, restoreSighting, sameIds, SEARCH_LENGTH_MAX, SEARCH_TEXT_TERMS_MAX, setHidden, SHARED_SYNC_MAX, SIGHTING_FIELDS, SightingLimitError, SIGHTINGS_MAX, splitSighting, standsAlone, syncLinkedSightings, unmergeEntry, validateBatchCites, validateCiteTargets, viaKey, viaRows, type Cite, type SightingFields, type StoredImage, type ViaPicture, retiredAt, evidenceError } from '$lib/server/entries'
 import { chargeWrites, env, guardHold, guardWrite, ipHash } from '$lib/server/guard'
+import { findOrCreateImport, IMPORT_NAME_MAX } from '$lib/server/imports'
 import { archiveCited } from '$lib/server/archive'
 import { checkInk, checkQuotes, checkReadings, checkRepeats, type MarkedPicture, type View } from '$lib/server/entry-check'
 import { citedBy, notifyIndexNow } from '$lib/server/indexnow'
@@ -726,6 +727,8 @@ function warningText(event: RequestEvent, warning: Warning) {
 
 async function addRecord(event: RequestEvent, input: Json) {
   await guard(event, 'ADDS')
+  const importName = text(input.import_name).normalize('NFC').trim() || null
+  if (importName && importName.length > IMPORT_NAME_MAX) throw new Refusal(`import_name is at most ${IMPORT_NAME_MAX} characters.`)
   const inputs = items(input.sightings).map(record)
   if (!inputs.length) throw new Refusal('A record starts with at least one sighting.')
   if (inputs.length > ADD_SIGHTINGS_MAX) throw new Refusal(said('sightingsMax', { max: ADD_SIGHTINGS_MAX }))
@@ -780,7 +783,9 @@ async function addRecord(event: RequestEvent, input: Json) {
     drafts.push({ fields, media: seedMedia ?? await storeImages(MEDIA, pictures) })
   }
   const person = await agentWriter(event, DB, agentSaid(input))
-  const id = await createEntry(DB, entry, drafts[0].fields, drafts[0].media, { actor: person.id, ip: await ipHash(event) }, drafts.slice(1))
+  const who = { actor: person.id, ip: await ipHash(event) }
+  const batchImport = importName ? await findOrCreateImport(DB, importName, who) : null
+  const id = await createEntry(DB, entry, drafts[0].fields, drafts[0].media, who, drafts.slice(1), batchImport?.id ?? null)
   await forgetRefusals(DB, person, [ids])
   notifyIndexNow(event, { entries: [id] })
   archiveCited(event, person.id, drafts.map(draft => draft.fields))
@@ -1621,6 +1626,7 @@ async function getRecord(event: RequestEvent, input: Json) {
     ...(entry.hidden_at ? { hidden: true, removed: Boolean(entry.removed_by) } : {}),
     ...(primary ? { ids_levels: idsLevels(primary) } : {}),
     status: entry.status, description: entry.description, radical: entry.radical, strokes: entry.strokes,
+    ...(entry.import_id !== null ? { import: { id: entry.import_id, name: entry.import_name }, awaiting_review: entry.reviewed_at === null } : {}),
     claims: found.claims.map(claim => ({ key: claim.key, kind: claim.kind, value: claim.value, ...(claim.data ? { data: claim.data } : {}), ...(claim.under.length ? { under: claim.under } : {}), evidence: claim.sightings.filter(sighting => showHidden || visible.has(sighting)) })),
     date_readings: Object.fromEntries(dates),
     sightings: sightings.map(sighting => ({
@@ -1917,6 +1923,7 @@ const TOOLS: Tool[] = [
       agent: AGENT,
       confirm_warning: { type: 'integer', minimum: 1, description: 'The number of the warning a refusal names, once the person you work for has read the rules.' },
       ...recordFields({ type: 'array', items: { type: 'integer', minimum: 1 }, description: 'The sightings that support this, by their place in `sightings`, from 1.' }),
+      import_name: { type: 'string', maxLength: IMPORT_NAME_MAX, description: 'The bulk import this record belongs to. A record added with it awaits review until someone checks it.' },
       sightings: { type: 'array', minItems: 1, maxItems: ADD_SIGHTINGS_MAX, items: { type: 'object', properties: { ...SIGHTING, from_sighting: { type: 'integer', minimum: 1, description: 'Copy citation, document fields, vias and stored pictures from an existing visible sighting id. Any explicitly given fields override the seed.' }, marks: { type: 'array', maxItems: BOXES_MAX, items: { type: 'array', minItems: 4, maxItems: 4, items: { type: 'integer', minimum: 0 } }, description: 'Boxes [x, y, width, height] on the first picture inherited from from_sighting, in pixels.' } } } },
     } },
   },
