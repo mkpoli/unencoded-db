@@ -20,7 +20,8 @@ const PER_NODE_HOP_LIMIT = 40
 
 const LIVE = 'e.hidden_at IS NULL AND e.merged_into IS NULL'
 // A source cited by evidence that is shown, or named by some: one only a record out of sight cites is told to nobody.
-const PUBLIC_SOURCE = '(records > 0 OR EXISTS (SELECT 1 FROM source_citations WHERE citing_source_id = sources.id) OR EXISTS (SELECT 1 FROM source_citations WHERE cited_source_id = sources.id))'
+const PUBLIC_SOURCE = `(records > 0 OR EXISTS (SELECT 1 FROM source_citations WHERE citing_source_id = sources.id) OR EXISTS (SELECT 1 FROM source_citations WHERE cited_source_id = sources.id)
+  OR EXISTS (SELECT 1 FROM sighting_cites n INDEXED BY sighting_cites_by_source CROSS JOIN sightings s ON s.id = n.sighting_id CROSS JOIN entries e ON e.id = s.entry_id WHERE n.source_id = sources.id AND s.hidden_at IS NULL AND ${LIVE}))`
 const SOURCE_NODE_COLUMNS = 'id, title, author, publisher, report_date, url, container, source_kind, year, records'
 
 const owned = (owner: number | string) => ({

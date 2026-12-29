@@ -20,4 +20,3 @@ CREATE INDEX checks_by_address ON checks(ip_hash) WHERE ip_hash IS NOT NULL AND 
 -- Set while the record waits, hidden, and kept when it is not passed: its number is then out of use (`removed_by`) and what it
 -- held was never shown.
 ALTER TABLE entries ADD COLUMN check_id INTEGER REFERENCES checks(id);
-CREATE INDEX entries_by_check ON entries(check_id, id) WHERE check_id IS NOT NULL;

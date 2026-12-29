@@ -1,6 +1,6 @@
 import { recordCode } from '$lib/code'
 import { readDates, sightingDates } from '$lib/server/date-readings'
-import { createTag, taxonomy } from '$lib/server/tags'
+import { prepareTag, taxonomy } from '$lib/server/tags'
 import { error, fail, redirect, type RequestEvent } from '@sveltejs/kit'
 import { addComment, cleanComment, commentsOf, setCommentHidden } from '$lib/server/comments'
 import { isDescription } from 'ids-input'
@@ -182,8 +182,9 @@ export const actions: Actions = {
     const summary = String(form.get('summary') ?? '').trim().slice(0, 500) || null
     const who = { actor: person.id, ip: await ipHash(event) }
     // The tags of a record that waits are made when it is passed.
-    if (fresh && !found.entry.hidden_at && !(await createTag(DB, tags, fresh, who, groups)).ok) return fail(400, { error: 'tag', values })
-    const result = await editEntry(DB, id, rev, values, who, summary)
+    const tag = fresh ? prepareTag(DB, tags, fresh, who, groups) : null
+    if (tag && !tag.ok) return fail(400, { error: 'tag', values })
+    const result = await editEntry(DB, id, rev, values, who, summary, 'edit', null, tag?.make)
     if (!result.ok) return fail(result.code === 'conflict' ? 409 : 404, { error: result.code, values })
     notifyIndexNow(event, { entries: [id] })
     redirect(303, `/${event.params.locale}/${recordCode(id)}`)

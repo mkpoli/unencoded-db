@@ -1016,10 +1016,10 @@ export function recountImport(db: D1Database, importId: number) {
 // first sighting, so all of them are saved or none is. The sightings have no ids before this write, so a
 // claim of `fields` names the ones that support it by their place among them: 1 is `sighting`, 2 the
 // first of `more`.
-export async function createEntry(db: D1Database, fields: EntryFields, sighting: SightingFields, media: StoredImage[], who: Who, more: SightingDraft[] = [], importId: number | null = null) {
+export async function createEntry(db: D1Database, fields: EntryFields, sighting: SightingFields, media: StoredImage[], who: Who, more: SightingDraft[] = [], importId: number | null = null, fresh: readonly D1PreparedStatement[] = []) {
   for (let attempt = 0; ; attempt++) {
     const check = await runningCheck(db, who.actor)
-    try { return await insertEntry(db, fields, sighting, media, who, more, importId, check) }
+    try { return await insertEntry(db, fields, sighting, media, who, more, importId, check, fresh) }
     catch (error) {
       // A check that began or ended meanwhile stopped the write.
       if (attempt >= 4 || await runningCheck(db, who.actor) === check) throw error
@@ -1027,8 +1027,8 @@ export async function createEntry(db: D1Database, fields: EntryFields, sighting:
   }
 }
 
-// `checkId` is the check the record waits for: it is saved hidden, and nothing leads to it.
-function insertEntry(db: D1Database, fields: EntryFields, sighting: SightingFields, media: StoredImage[], who: Who, more: SightingDraft[], importId: number | null, checkId: number | null) {
+// `checkId` is the check the record waits for: it is saved hidden, and nothing leads to it. `fresh` makes a tag it brings.
+function insertEntry(db: D1Database, fields: EntryFields, sighting: SightingFields, media: StoredImage[], who: Who, more: SightingDraft[], importId: number | null, checkId: number | null, fresh: readonly D1PreparedStatement[]) {
   return withDateIndex(db, async guard => {
     const at = now()
     const drafts = [{ fields: sighting, media }, ...more]
@@ -1053,7 +1053,7 @@ function insertEntry(db: D1Database, fields: EntryFields, sighting: SightingFiel
         .bind(...ENTRY_FIELDS.map(field => fields[field] ?? null), importId, checkId, waits ? at : null, who.actor, at, at),
       guard,
       underCheck(db, who, checkId),
-      ...(waits ? [] : tagsMade(db, tagsNamed(claims), who)),
+      ...(waits ? [] : [...fresh, ...tagsMade(db, tagsNamed(claims), who)]),
       ...(waits ? [db.prepare('UPDATE checks SET waiting = waiting + 1 WHERE id = ?').bind(checkId)] : []),
       ...dates.save,
       insertClaims(db, ENTRY_SEQ, claims),
@@ -1119,7 +1119,7 @@ const tagsNamed = (claims: readonly Claim[]) => [...valuesOf(claims, 'tag'), ...
 // one made before it. `from` is the revision a restore copies.
 const redacted = async (db: D1Database, from: number | null) => from !== null && Boolean(await db.prepare('SELECT 1 FROM revisions WHERE id = ? AND redacted_at IS NOT NULL').bind(from).first())
 
-export async function editEntry(db: D1Database, id: number, baseRev: number, fields: EntryFields, who: Who, summary: string | null, kind: 'edit' | 'revert' = 'edit', from: number | null = null): Promise<EditResult> {
+export async function editEntry(db: D1Database, id: number, baseRev: number, fields: EntryFields, who: Who, summary: string | null, kind: 'edit' | 'revert' = 'edit', from: number | null = null, fresh: readonly D1PreparedStatement[] = []): Promise<EditResult> {
   for (let attempt = 0; ; attempt++) {
     const mark = await revisionMark(db, id)
     if (await redacted(db, from)) return { ok: false, code: 'missing' }
@@ -1138,7 +1138,7 @@ export async function editEntry(db: D1Database, id: number, baseRev: number, fie
       await db.batch([
         checkMark(db, id, mark, who),
         // The tags of a record that waits are made when it is passed.
-        ...(entry.hidden_at ? [] : tagsMade(db, tagsNamed(fields.claims), who)),
+        ...(entry.hidden_at ? [] : [...fresh, ...tagsMade(db, tagsNamed(fields.claims), who)]),
         db.prepare(`UPDATE entries SET ${ENTRY_FIELDS.map(field => `${field} = ?`).join(', ')}, rev = ?, updated_at = ? WHERE id = ? AND rev = ? AND merged_into IS NULL`)
           .bind(...ENTRY_FIELDS.map(field => fields[field] ?? null), rev, now(), id, baseRev),
         // Abort the entire batch when a concurrent writer won the revision.
@@ -2303,8 +2303,9 @@ async function setVisible<R>(db: D1Database, target: { entry: number; sighting?:
         })
       }
     }
+    const claims = await claimRows(db, target.entry)
     const index = await reindex(db, target.entry,
-      sighting ? entry : { ...entry, hidden_at: at }, await claimRows(db, target.entry),
+      sighting ? entry : { ...entry, hidden_at: at }, claims,
       nextSightings)
     const update = sighting
       ? db.prepare('UPDATE sightings SET hidden_at = ?, removed_by = ? WHERE id = ? AND entry_id = ?').bind(at, removed && hidden ? who.actor : null, sighting.id, target.entry)
@@ -2317,6 +2318,8 @@ async function setVisible<R>(db: D1Database, target: { entry: number; sighting?:
         checkChanged(db, target.entry, who),
         revision(db, who, { entry: target.entry, sighting: target.sighting, kind: hidden ? 'hide' : 'unhide', rev: 0, snapshot: JSON.stringify(removed ? { removed: true, reason } : {}), summary }),
         ...also,
+        // First shown now: its tags are made with it, as its contributor's.
+        ...(!sighting && !hidden && entry.check_id !== null ? tagsMade(db, tagsNamed(claims), { actor: entry.created_by }) : []),
         ...(!sighting && isWaiting(entry) ? [db.prepare('UPDATE checks SET waiting = waiting - 1 WHERE id = ?').bind(entry.check_id)] : []),
         ...index,
         recount(db, target.entry),
@@ -2365,10 +2368,7 @@ export async function settleWaiting(db: D1Database, id: number, check: number, v
     if (!entry || entry.check_id !== check || !isWaiting(entry)) return 'missing' as const
     return (await db.prepare('SELECT max(id) AS id FROM revisions WHERE entry_id = ?').bind(id).first<{ id: number }>())!.id === version ? null : 'conflict' as const
   }
-  // Its tags are the contributor's own, made with the pass.
-  const entry = verdict.pass ? await getEntryRow(db, id) : null
-  const tags = entry ? tagsMade(db, tagsNamed(await claimRows(db, id)), { actor: entry.created_by }) : []
-  return setVisible(db, { entry: id }, verdict.pass ? { hidden: false } : { hidden: true, removed: true, reason: verdict.reason, unseen: true }, who, verdict.pass ? null : verdict.note, refuse, [...tags, verdict.pass
+  return setVisible(db, { entry: id }, verdict.pass ? { hidden: false } : { hidden: true, removed: true, reason: verdict.reason, unseen: true }, who, verdict.pass ? null : verdict.note, refuse, [verdict.pass
     ? db.prepare('UPDATE checks SET streak = streak + 1, ended_at = CASE WHEN streak + 1 >= ?2 THEN ?3 END WHERE id = ?1 AND ended_at IS NULL').bind(check, verdict.ends, now())
     : db.prepare('UPDATE checks SET streak = 0 WHERE id = ? AND ended_at IS NULL').bind(check)])
 }

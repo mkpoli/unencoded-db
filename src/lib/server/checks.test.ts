@@ -10,6 +10,7 @@ import { createPerson, joinPerson, type Person } from './people'
 import { retiredPage } from './retire'
 import { feedPage } from './revisions'
 import { sourceGraph } from './source-graph'
+import { prepareTag } from './tags'
 import { openTestDb } from './testdb'
 
 const fields = (value: string): EntryFields => ({ claims: [newClaim('ids', value)], description: null, radical: null, strokes: null })
@@ -214,4 +215,24 @@ test('the lists of checks and of waiting records are read by their indexes', asy
   const seen = new Proxy(db, { get: (target, key) => key === 'prepare' ? (sql: string) => { plans.push(...(raw.query(`EXPLAIN QUERY PLAN ${sql}`).all() as { detail: string }[]).map(row => row.detail)); return target.prepare(sql) } : (target[key as keyof D1Database] as (...given: never[]) => unknown).bind(target) })
   await openChecks(seen, moderator); await openChecks(seen, maker); await checkOf(seen, maker); await waitingEntries(seen, 1)
   expect(plans.filter(plan => /^SCAN (?!CONSTANT|c USING INDEX checks_open)/.test(plan))).toEqual([])
+})
+
+test('the tags of a record not passed are made when a moderator puts it back', async () => {
+  const { db, raw, maker, moderator, who } = await world()
+  await startCheck(db, maker.id, moderator, 'Sources')
+  const check = (await checkOf(db, maker))!.id
+  const id = await createEntry(db, { ...fields('⿰山東'), claims: [newClaim('ids', '⿰山東'), newClaim('tag', 'brand new')] }, sighting, [], { actor: maker.id, ip: null })
+  await refuseWaiting(db, id, check, (await versionOf(db, id)).version, who, 'none', null)
+  const made = () => raw.query("SELECT created_by FROM tags WHERE name = 'brand new'").get()
+  expect(made()).toBeNull()
+  expect(await putBackEntry(db, id, who)).toBe('done')
+  expect(made()).toEqual({ created_by: maker.id })
+})
+
+test('a tag brought with a record is saved with its type, together with the record', async () => {
+  const { db, raw, maker } = await world()
+  const tag = prepareTag(db, [], { name: 'brandnew', type: 'form' }, { actor: maker.id, ip: null })
+  expect(tag.ok).toBe(true)
+  await createEntry(db, { ...fields('⿰山東'), claims: [newClaim('ids', '⿰山東'), newClaim('tag', 'brandnew')] }, sighting, [], { actor: maker.id, ip: null }, [], null, tag.ok ? tag.make : [])
+  expect(raw.query("SELECT type FROM tags WHERE name = 'brandnew'").get()).toEqual({ type: 'form' })
 })
