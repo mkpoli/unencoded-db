@@ -656,7 +656,7 @@ function entryForm(input: Json, tags: readonly string[], cite: (value: unknown) 
 async function openRecord(event: RequestEvent, named: unknown, retired = false) {
   const id = recordId(named)
   const found = id ? await getEntry(env(event).DB, id) : null
-  if (!id || !found || (await closedTo(env(event).DB, found.entry, event.locals.person?.id) && !(retired && await lacksSource(env(event).DB, found.entry)))) throw new Refusal(said('missing'))
+  if (!id || !found || (await closedTo(env(event).DB, found.entry, event.locals.person?.id) && !(retired && !await unseenBy(env(event).DB, found.entry, event.locals.person?.id) && await lacksSource(env(event).DB, found.entry)))) throw new Refusal(said('missing'))
   if (found.entry.merged_into && await leadsToHidden(env(event).DB, id)) throw new Refusal(said('missing'))
   if (found.entry.merged_into) throw new Refusal(`${said('merged')} Write to ${recordCode(found.entry.merged_into)} (${found.entry.merged_into}).`)
   return { id, found }

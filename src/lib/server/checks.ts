@@ -52,14 +52,14 @@ export async function checksPage(db: D1Database, { person = null, before = null 
 }
 
 export const WAITING_PAGE = 60
-const VERSION = '(SELECT max(id) FROM revisions WHERE entry_id = e.id)', CHANGED = '(SELECT max(at) FROM revisions WHERE entry_id = e.id AND at > e.created_at)'
+const VERSION = '(SELECT max(id) FROM revisions WHERE entry_id = e.id)', CHANGED = '(SELECT CASE WHEN r.at > e.created_at THEN r.at END FROM revisions r WHERE r.entry_id = e.id ORDER BY r.id DESC LIMIT 1)'
 /** A record that waits, as the moderator sees it now, and when it was changed after it was added. */
 export type Version = { version: number; changed_at: string | null }
 export const versionOf = async (db: D1Database, entry: number) => (await db.prepare(`SELECT ${VERSION} AS version, ${CHANGED} AS changed_at FROM entries e WHERE e.id = ?`).bind(entry).first<Version>())!
 
 /** The records that wait under a check, from the oldest up, so that they are passed in the order they were added. */
 export async function waitingEntries(db: D1Database, check: number, after = 0) {
-  const { results } = await db.prepare(`SELECT ${TILE_COLUMNS}, ${VERSION} AS version, ${CHANGED} AS changed_at FROM entries e INDEXED BY entries_by_check WHERE e.check_id = ? AND e.removed_by IS NULL AND e.id > ? ORDER BY e.id LIMIT ?`).bind(check, after, WAITING_PAGE + 1).all<TileRow & Version>()
+  const { results } = await db.prepare(`SELECT ${TILE_COLUMNS}, ${VERSION} AS version, ${CHANGED} AS changed_at FROM entries e INDEXED BY entries_waiting WHERE e.check_id = ? AND e.removed_by IS NULL AND e.id > ? ORDER BY e.id LIMIT ?`).bind(check, after, WAITING_PAGE + 1).all<TileRow & Version>()
   const entries = results.slice(0, WAITING_PAGE).map(row => ({ ...toTile(row), version: row.version, changed_at: row.changed_at }))
   return { entries, next: results.length > WAITING_PAGE ? entries.at(-1)!.id : null }
 }

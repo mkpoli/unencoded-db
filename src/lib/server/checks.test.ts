@@ -5,9 +5,11 @@ import { checkOf, checksPage, endCheck, getCheck, openChecks, passWaiting, refus
 import { addSighting, counts, createEntry, editEntry, editSighting, getEntry, globalScope, putBackEntry, putBackSighting, removeSighting, personScope, setHidden, type EntryFields, type SightingFields } from './entries'
 import { guardWrite, ipHash } from './guard'
 import { findOrCreateImport, getImport, listImports } from './imports'
+import { notificationsOf } from './notifications'
 import { createPerson, joinPerson, type Person } from './people'
 import { retiredPage } from './retire'
 import { feedPage } from './revisions'
+import { sourceGraph } from './source-graph'
 import { openTestDb } from './testdb'
 
 const fields = (value: string): EntryFields => ({ claims: [newClaim('ids', value)], description: null, radical: null, strokes: null })
@@ -156,15 +158,18 @@ test('the contributor corrects a waiting record, and a verdict holds only for th
   expect(raw.query("SELECT created_by FROM tags WHERE name = 'brand new'").get()).toEqual({ created_by: maker.id })
 })
 
-test('a record made while a check begins waits too', async () => {
-  const { db, maker, moderator } = await world()
+test('a record made while a check begins waits too, and its tags with it', async () => {
+  const { db, raw, maker, moderator } = await world()
   let begun = false
   const slow = new Proxy(db, { get: (target, key) => key !== 'batch' ? (typeof target[key as keyof D1Database] === 'function' ? (target[key as keyof D1Database] as (...given: never[]) => unknown).bind(target) : target[key as keyof D1Database]) : async (statements: D1PreparedStatement[]) => {
     if (!begun && statements.length > 10) { begun = true; await startCheck(db, maker.id, moderator, 'Sources') }
     return target.batch(statements)
   } })
-  const id = await createEntry(slow, fields('⿰山東'), sighting, [], { actor: maker.id, ip: null })
+  const id = await createEntry(slow, { ...fields('⿰山東'), claims: [newClaim('ids', '⿰山東'), newClaim('tag', 'brand new')] }, sighting, [], { actor: maker.id, ip: null })
   expect(begun).toBe(true)
+  expect(raw.query("SELECT count(*) AS n FROM tags WHERE name = 'brand new'").get()).toEqual({ n: 0 })
+  const source = (await getEntry(db, id))!.sightings[0].source_id!
+  expect(await sourceGraph(db, source)).toBeNull()
   expect((await getEntry(db, id))!.entry.check_id).toBe((await checkOf(db, maker))!.id)
   expect(await getCheck(db, (await checkOf(db, maker))!.id)).toMatchObject({ waiting: 1 })
 })
@@ -179,7 +184,7 @@ test('an import is listed once one of its records is shown', async () => {
 })
 
 test('only a moderator shows a record that was not passed', async () => {
-  const { db, maker, moderator, who, add } = await world()
+  const { db, raw, maker, moderator, who, add } = await world()
   await startCheck(db, maker.id, moderator, 'Sources')
   const check = (await checkOf(db, maker))!.id, id = await add('⿰山東')
   await refuseWaiting(db, id, check, (await versionOf(db, id)).version, who, 'none', null)
@@ -188,8 +193,18 @@ test('only a moderator shows a record that was not passed', async () => {
   expect(await getCheck(db, check)).toMatchObject({ waiting: 0 })
   expect(await editEntry(db, id, 1, fields('⿰山西'), { actor: maker.id, ip: null }, null)).toEqual({ ok: false, code: 'missing' })
   expect(await putBackEntry(db, id, { actor: maker.id, ip: null })).toBe('missing')
+  // Its changes count for nobody, and nobody else adds to it or is told what it held.
+  const credit = () => raw.query('SELECT changes, records_created FROM people WHERE id = ?').get(maker.id)
+  expect(credit()).toEqual({ changes: 0, records_created: 0 })
+  const stranger = await createPerson(db)
+  expect(await addSighting(db, id, sighting, [], { actor: stranger.id, ip: null }, { toRetired: true })).toBeNull()
+  expect(await addSighting(db, id, { ...sighting, title: 'Second' }, [], { actor: maker.id, ip: null }, { toRetired: true })).not.toBeNull()
+  expect((await notificationsOf(db, maker.id)).notifications.map(notice => notice.kind)).toContain('remove_record')
+  await db.prepare('INSERT INTO notifications(person, revision_id, at) SELECT ?, max(id), ? FROM revisions').bind(stranger.id, '2026').run()
+  expect((await notificationsOf(db, stranger.id)).notifications).toEqual([])
   expect(await putBackEntry(db, id, who)).toBe('done')
   expect((await getEntry(db, id))!.entry).toMatchObject({ check_id: null, hidden_at: null })
+  expect(credit()).toMatchObject({ records_created: 1 })
   expect(await getCheck(db, check)).toMatchObject({ waiting: 0 })
 })
 

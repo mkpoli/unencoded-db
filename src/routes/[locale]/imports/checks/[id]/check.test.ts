@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { newClaim } from '$lib/claims'
 import { recordCode } from '$lib/code'
 import { checkOf, startCheck, versionOf } from '$lib/server/checks'
-import { createEntry, getEntry, type EntryFields, type SightingFields } from '$lib/server/entries'
+import { createEntry, editEntry, getEntry, type EntryFields, type SightingFields } from '$lib/server/entries'
 import { createPerson, startSession, type Person } from '$lib/server/people'
 import { openTestDb } from '$lib/server/testdb'
 import { actions as split } from '../../../[code=recordCode]/sighting/[sighting]/split/+page.server'
@@ -90,6 +90,7 @@ test('only a moderator passes or refuses, and a refusal needs a reason', async (
   expect((await getEntry(db, id))!.entry.check_id).toBe(check)
   await expect(actions.refuse(event(moderator, params, { entry: String(id), version: await seen(db, id), reason: 'none', summary: 'No page' }))).rejects.toMatchObject(refused(303))
   expect(await loadRecord(event(null, { code: recordCode(id) }))).toMatchObject({ removed: true, waiting: null, removal: { reason: 'none', note: 'No page' }, mayPutBack: false })
+  for (const person of [null, moderator]) expect(JSON.stringify(await loadRecord(event(person, { code: recordCode(id) })))).not.toContain('山東')
   // What it held was never shown, and its history does not show it now.
   await expect(loadHistory(event(null, { code: recordCode(id) }))).rejects.toMatchObject(refused(404))
   expect(await loadHistory(event(maker, { code: recordCode(id) }))).toMatchObject({ mayPutBack: false })
@@ -137,4 +138,19 @@ test('the contributor corrects a waiting record on its pages, and the moderator 
   expect((await getEntry(db, id))!.entry.check_id).toBe(check)
   await expect(actions.pass(event(moderator, { id: String(check) }, { entry: String(id), version: await seen(db, id) }))).rejects.toMatchObject(refused(303))
   expect(await loadRecord(event(null, { code }))).toMatchObject({ removed: false, waiting: null, entry: { ids: '⿰山西' } })
+})
+
+test('a change made while the page is read makes the version on it an old one', async () => {
+  const { db, maker, moderator, event, check, id } = await world()
+  let changed = false
+  const slow = new Proxy(db, { get: (target, key) => key !== 'prepare' ? (target[key as keyof D1Database] as (...given: never[]) => unknown).bind(target) : (sql: string) => {
+    const statement = target.prepare(sql)
+    if (changed || !sql.includes('AS changed_at FROM entries e WHERE e.id')) return statement
+    changed = true
+    return { bind: (...values: unknown[]) => ({ first: async () => { const row = await statement.bind(...values).first(); await editEntry(target, id, 1, fields('⿰山西'), { actor: maker.id, ip: null }, null); return row } }) }
+  } })
+  const page = await loadRecord(event(moderator, { code: recordCode(id) }, {}, { platform: { env: { DB: slow } } })) as any
+  expect(changed).toBe(true)
+  expect(page.entry.ids).toBe('⿰山西')
+  expect(await actions.pass(event(moderator, { id: String(check) }, { entry: String(id), version: String(page.waiting.version) }))).toMatchObject({ status: 409 })
 })

@@ -18,22 +18,29 @@ import { writer } from '$lib/server/people'
 import { relatedRecords } from '$lib/server/related-records'
 import { mayPutBack, retirementOf, retiring, returning } from '$lib/server/retire'
 import { getCheck, versionOf } from '$lib/server/checks'
-import { closedTo, isWaiting, mayRead } from '$lib/server/waiting'
+import { closedTo, isWaiting, mayRead, unseenBy } from '$lib/server/waiting'
 import { archivesOfSources } from '$lib/server/source-archives'
 import { irgSourcesFor } from '$lib/server/unihan'
 import { positiveId, recordIdParam } from '../../_submission.server'
 import { isSourceless } from '$lib/warning'
 import type { Actions, PageServerLoad } from './$types'
 
+// What the page of a number says of a record that was never shown: that there is one.
+const outline = (entry: FullEntry) => ({ ...Object.fromEntries(Object.keys(entry).map(key => [key, null])), id: entry.id, rev: entry.rev, hidden_at: entry.hidden_at, removed_by: entry.removed_by, created_at: entry.created_at, updated_at: entry.updated_at }) as FullEntry
+type FullEntry = NonNullable<Awaited<ReturnType<typeof getEntry>>>['entry']
+
 export const load: PageServerLoad = async (event) => {
   const id = recordIdParam(event.params.code)
   if (!id) error(404)
   const db = env(event).DB
-  const found = await getEntry(db, id)
+  let found = await getEntry(db, id)
   if (!found) error(404)
   const check = isWaiting(found.entry) ? found.entry.check_id : null
   if (check === null ? found.entry.hidden_at && !found.entry.removed_by : !await mayRead(db, check, event.locals.person?.id)) error(404)
-  const [waiting, seen] = check === null ? [null, null] : await Promise.all([getCheck(db, check), versionOf(db, id)])
+  const waiting = check === null ? null : await getCheck(db, check)
+  // The version is read before what is shown of it, so that a change in between makes it an old one.
+  const seen = check === null ? null : await versionOf(db, id)
+  if (check !== null) found = (await getEntry(db, id))!
   if (check === null && (found.entry.merged_into || found.entry.hidden_at)) {
     const removal = await retirementOf(db, id)
     if (!removal) error(404)
@@ -45,7 +52,7 @@ export const load: PageServerLoad = async (event) => {
       standing,
       mayPutBack: mayPutBack(standing),
       // Whether a source brings the number back, and whether one was added and waits for a moderator.
-      lacksSource: removal.kind === 'removed' && Boolean(removal.reason && isSourceless(removal.reason)),
+      lacksSource: removal.kind === 'removed' && Boolean(removal.reason && isSourceless(removal.reason)) && !await unseenBy(db, found.entry, event.locals.person?.id),
       proposedBack: await proposedBack(db, id),
       // What was added since the number was retired: for the moderators who decide on it.
       added: event.locals.person?.moderator && !event.locals.person.banned && removal.kind === 'removed'
@@ -65,7 +72,7 @@ export const load: PageServerLoad = async (event) => {
       about: null,
       comments: [],
       irgSources: {} as Record<string, string[]>,
-      entry: { ...found.entry, description: null, glyph: null, cover_key: null, cover_place: null },
+      entry: { ...(found.entry.check_id === null ? found.entry : outline(found.entry)), description: null, glyph: null, cover_key: null, cover_place: null },
       claims: [],
       sightings: [],
       filed: [],

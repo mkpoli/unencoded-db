@@ -26,8 +26,8 @@ import { compositionOf, creatorKey, encodingsOf, joinClaims, mapSightings, moveC
 import { partRoleRowsOf, partScriptsOf, type PartRole } from '$lib/composition'
 import { layoutText } from '$lib/layout'
 import { MARKED, registeredIn } from '$lib/registries'
-import { FILE_ROWS, ensureTags, filedUnder } from './tags'
-import { closedTo, isModerator, isWaiting, RUNNING, runningCheck } from './waiting'
+import { FILE_ROWS, filedUnder, tagsMade } from './tags'
+import { closedTo, isModerator, isWaiting, RUNNING, runningCheck, unseenBy } from './waiting'
 import { WHO, WHO_COLUMNS } from './people'
 import type { Tag } from '$lib/tags'
 import { BRANCH_MIN, fileRecord, KANGXI, parsePath, pathsOf, radicalEquivalent } from '$lib/radicals'
@@ -1043,7 +1043,6 @@ function insertEntry(db: D1Database, fields: EntryFields, sighting: SightingFiel
     const sources = await Promise.all(drafts.map(draft => sourceOf(db, draft.fields, dates.book)))
     const summary = summarize(drafts.map(draft => ({ ...draft.fields, media: draft.media })), dates.book)
     const waits = checkId !== null
-    if (!waits) await ensureTags(db, tagsNamed(claims), who)
     const tags = waits ? [] : [...new Set(tagsOf({ ...fields, import_id: importId, reviewed_at: null, merged_into: null, hidden_at: null } as unknown as Entry, claims, summary))]
     const fts = ftsDocument(fields, claims, summary.visible)
     const hasDraftCites = sources.some(source => source.cites.some(cite => cite.draft != null))
@@ -1054,6 +1053,7 @@ function insertEntry(db: D1Database, fields: EntryFields, sighting: SightingFiel
         .bind(...ENTRY_FIELDS.map(field => fields[field] ?? null), importId, checkId, waits ? at : null, who.actor, at, at),
       guard,
       underCheck(db, who, checkId),
+      ...(waits ? [] : tagsMade(db, tagsNamed(claims), who)),
       ...(waits ? [db.prepare('UPDATE checks SET waiting = waiting + 1 WHERE id = ?').bind(checkId)] : []),
       ...dates.save,
       insertClaims(db, ENTRY_SEQ, claims),
@@ -1127,8 +1127,6 @@ export async function editEntry(db: D1Database, id: number, baseRev: number, fie
     if (!entry || await closedTo(db, entry, who.actor)) return { ok: false, code: 'missing' }
     if (entry.merged_into) return { ok: false, code: 'merged' }
     if (entry.rev !== baseRev) return { ok: false, code: 'conflict' }
-    // The tags of a record that waits are made when it is passed.
-    if (!attempt && !entry.hidden_at) await ensureTags(db, tagsNamed(fields.claims), who)
     const rev = entry.rev + 1
     const sightings = await sightingRows(db, id)
     const claims = ownClaims(fields.claims, sightings)
@@ -1139,6 +1137,8 @@ export async function editEntry(db: D1Database, id: number, baseRev: number, fie
     try {
       await db.batch([
         checkMark(db, id, mark, who),
+        // The tags of a record that waits are made when it is passed.
+        ...(entry.hidden_at ? [] : tagsMade(db, tagsNamed(fields.claims), who)),
         db.prepare(`UPDATE entries SET ${ENTRY_FIELDS.map(field => `${field} = ?`).join(', ')}, rev = ?, updated_at = ? WHERE id = ? AND rev = ? AND merged_into IS NULL`)
           .bind(...ENTRY_FIELDS.map(field => fields[field] ?? null), rev, now(), id, baseRev),
         // Abort the entire batch when a concurrent writer won the revision.
@@ -1261,7 +1261,7 @@ export async function addSighting(db: D1Database, id: number, fields: SightingFi
   for (let attempt = 0; ; attempt++) {
     const mark = await revisionMark(db, id)
     const entry = await getEntryRow(db, id)
-    if (!entry || (!(options?.toRetired && entry.removed_by) && await closedTo(db, entry, who.actor)) || entry.merged_into) return null
+    if (!entry || (options?.toRetired && entry.removed_by ? await unseenBy(db, entry, who.actor) : await closedTo(db, entry, who.actor)) || entry.merged_into) return null
     const sightings = await sightingRows(db, id)
     if (sightings.length >= SIGHTINGS_MAX) throw new SightingLimitError()
     const badCite = await validateCiteTargets(db, fields.cites ?? [])
@@ -2203,7 +2203,6 @@ async function relocate(db: D1Database, from: number, id: number, baseRev: numbe
     // Old evidence that only names a place may still be told apart; a link that is no source makes no record.
     const unsourced = made && citesEvidence(sighting) && evidenceError([sighting], [sighting.media.length > 0], made.claims)
     if (unsourced) return unsourced.error
-    if (made) await ensureTags(db, tagsNamed(made.claims), who)
     const past = (entry: number, way: 'from' | 'to') => db.prepare(`SELECT json_extract(snapshot, '$.moved') AS moved FROM revisions WHERE entry_id = ? AND kind IN ('create','edit') AND json_extract(snapshot, '$.moved.sighting') = ? AND json_extract(snapshot, '$.moved.${way}') IS NOT NULL ORDER BY id DESC LIMIT 1`).bind(entry, id)
     const [came, went] = (await db.batch<{ moved: string }>([past(from, 'from'), past(into, 'to')])).map(({ results }) => results[0] ? JSON.parse(results[0].moved) as Partial<Brought> & { first?: number } : null)
     // Moved back, it is again the part of the record it was.
@@ -2232,7 +2231,7 @@ async function relocate(db: D1Database, from: number, id: number, baseRev: numbe
       await db.batch([
         checkMark(db, from, marks[0], who),
         checkMark(db, into, marks[1], who),
-        ...(made ? [underCheck(db, who, null)] : []),
+        ...(made ? [underCheck(db, who, null), ...tagsMade(db, tagsNamed(made.claims), who)] : []),
         // The making of a record tells no one, so the first record tells of the move while the evidence is still its own.
         ...(made ? [
           db.prepare(`INSERT INTO entries(id, rev, ${ENTRY_FIELDS.join(', ')}, created_by, created_at, updated_at) VALUES(?, 0, ${ENTRY_FIELDS.map(() => '?').join(', ')}, ?, ?, ?)`).bind(into, ...ENTRY_FIELDS.map(field => made[field] ?? null), who.actor, at, at),
@@ -2366,13 +2365,10 @@ export async function settleWaiting(db: D1Database, id: number, check: number, v
     if (!entry || entry.check_id !== check || !isWaiting(entry)) return 'missing' as const
     return (await db.prepare('SELECT max(id) AS id FROM revisions WHERE entry_id = ?').bind(id).first<{ id: number }>())!.id === version ? null : 'conflict' as const
   }
-  if (verdict.pass) {
-    const entry = await getEntryRow(db, id), refused = await refuse(entry)
-    if (refused) return refused
-    // Its tags are the contributor's own.
-    await ensureTags(db, tagsNamed(await claimRows(db, id)), { ...who, actor: entry!.created_by })
-  }
-  return setVisible(db, { entry: id }, verdict.pass ? { hidden: false } : { hidden: true, removed: true, reason: verdict.reason, unseen: true }, who, verdict.pass ? null : verdict.note, refuse, [verdict.pass
+  // Its tags are the contributor's own, made with the pass.
+  const entry = verdict.pass ? await getEntryRow(db, id) : null
+  const tags = entry ? tagsMade(db, tagsNamed(await claimRows(db, id)), { actor: entry.created_by }) : []
+  return setVisible(db, { entry: id }, verdict.pass ? { hidden: false } : { hidden: true, removed: true, reason: verdict.reason, unseen: true }, who, verdict.pass ? null : verdict.note, refuse, [...tags, verdict.pass
     ? db.prepare('UPDATE checks SET streak = streak + 1, ended_at = CASE WHEN streak + 1 >= ?2 THEN ?3 END WHERE id = ?1 AND ended_at IS NULL').bind(check, verdict.ends, now())
     : db.prepare('UPDATE checks SET streak = 0 WHERE id = ? AND ended_at IS NULL').bind(check)])
 }

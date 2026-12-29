@@ -10,7 +10,7 @@ import { isDescription, rateFormsOfPart } from 'ids-input'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { TAG_IMPLY_DEPTH_MAX, TAG_NOTE_MAX, TAG_TYPES, arrangeTags, canImply, cleanTag, implicationClosure, localized, shownNote, tagLabels } from '$lib/tags'
-import { MOVE_RECORDS_MAX, MOVES_PER_HOUR, changesStatement, tagChanges, createTag, deleteTag, ensureTags, implicationsStatement, implyTag, latestChangeStatement, moveSizeStatement, recentMovesStatement, refileStatements, renameTag, moveTag, tagList, tagsStatement, taxonomy, undoTagChange, unimplyTag, createGroup, deleteGroup, moveGroup, renameGroup, groupsStatement, mergeTag, aliasTag, unaliasTag, aliasesStatement, nameTier, noteTag } from './tags'
+import { MOVE_RECORDS_MAX, MOVES_PER_HOUR, changesStatement, tagChanges, createTag, deleteTag, tagsMade, implicationsStatement, implyTag, latestChangeStatement, moveSizeStatement, recentMovesStatement, refileStatements, renameTag, moveTag, tagList, tagsStatement, taxonomy, undoTagChange, unimplyTag, createGroup, deleteGroup, moveGroup, renameGroup, groupsStatement, mergeTag, aliasTag, unaliasTag, aliasesStatement, nameTier, noteTag } from './tags'
 import { documentsOf, newClaim, readClaims, type Claim } from '$lib/claims'
 import { ORDER, type Order } from '$lib/order'
 import { standing } from '$lib/radicals'
@@ -1708,7 +1708,7 @@ describe('typed tags and implications', () => {
     const id = await createEntry(db, fields({ claims: [claim('tag', '戶籍用字')] }), seen(), [], who)
     expect(tagsOf(id)).toEqual(['t:戶籍用字'])
     expect(await row('戶籍用字')).toMatchObject({ type: 'general', implies: [], n: 1 })
-    await ensureTags(db, ['戶籍用字'], who)
+    await db.batch(tagsMade(db, ['戶籍用字'], who))
     expect(raw.query("SELECT name, kind, after FROM tag_changes WHERE name = '戶籍用字'").all()).toEqual([{ name: '戶籍用字', kind: 'create', after: '{"label":"戶籍用字","type":"general"}' }])
   })
 
@@ -1757,7 +1757,7 @@ describe('typed tags and implications', () => {
     const sent: { sql: string; values: unknown[] }[] = []
     const spy = { prepare: (sql: string) => db.prepare(sql), batch: (statements: never[]) => { sent.push(...statements); return db.batch(statements) } } as unknown as D1Database
     await createTag(spy, await listed(), { name: '乙', type: 'form', implies: ['甲'] }, who)
-    await ensureTags(spy, ['丙', '乙'], who)
+    await spy.batch(tagsMade(spy, ['丙', '乙'], who))
     await renameTag(spy, await listed(), { name: '乙', label: '乙二' }, who)
     await moveTag(spy, await listed(), [], { name: '乙', type: 'meta' }, who)
     await implyTag(spy, await listed(), { name: '乙', target: 'dialect' }, who)
@@ -2025,7 +2025,7 @@ describe('typed tags and implications', () => {
     const merged = filed()
     await refreshAll()
     expect(filed()).toEqual(merged)
-    await ensureTags(db, ['布依字'], who)
+    await db.batch(tagsMade(db, ['布依字'], who))
     expect(await row('布依字')).toBeUndefined()
     // A name taken by an alias is refused as a label or a new alias; the tag holding aliases stays.
     expect(await renameTag(db, await listed(), { name: '壯字', label: '布依字' }, who)).toEqual({ ok: false, code: 'aliased' })

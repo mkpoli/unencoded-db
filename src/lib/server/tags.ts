@@ -151,14 +151,15 @@ export async function createTag(db: D1Database, tags: readonly Tag[], input: New
 }
 
 /** Gives every tag a record names that has no row yet a place under `general`, so each is typed and indexed. */
-export async function ensureTags(db: D1Database, values: readonly string[], who: Who) {
+/** The statements that make the tags named, where there are none yet: for the batch that saves what bears them. */
+export function tagsMade(db: D1Database, values: readonly string[], who: Pick<Who, 'actor'>) {
   const named = [...new Set(values)]
-  if (!named.length) return
+  if (!named.length) return []
   const missing = `SELECT value, key FROM json_each(?1) WHERE NOT EXISTS (SELECT 1 FROM tags WHERE name = value OR label = value) AND NOT EXISTS (SELECT 1 FROM tag_aliases WHERE alias = value)`
-  await db.batch([
+  return [
     db.prepare(`INSERT INTO tag_changes(name, kind, before, after, actor, at) SELECT value, 'create', NULL, json_object('label', value, 'type', 'general'), ?2, ?3 FROM (${missing})`).bind(JSON.stringify(named), who.actor, now()),
     db.prepare(`INSERT OR IGNORE INTO tags(name, label, type, position, created_by, created_at) SELECT value, value, 'general', ${NEXT_POSITION.replace('?', "'general'")} + key, ?2, ?3 FROM (${missing})`).bind(JSON.stringify(named), who.actor, now()),
-  ])
+  ]
 }
 
 export type ChangeCode = 'missing' | 'invalid' | 'target' | 'cycle' | 'depth' | 'limit' | 'exists' | 'aliased' | 'used' | 'conflict' | 'too_large' | 'slow'
