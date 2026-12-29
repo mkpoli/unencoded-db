@@ -20,11 +20,7 @@
               </span>
             </span>
             <span class="counts">
-              {#if item.pending > 0}
-                <span class="badge review">{t('imports.pendingCount', { n: item.pending })}</span>
-              {:else}
-                <span class="badge reviewed">{t('imports.allReviewed')}</span>
-              {/if}
+              <span class="badge">{t('imports.pendingCount', { n: item.pending })}</span>
               <span class="total">{t('imports.totalCount', { n: item.total })}</span>
             </span>
           </a>
@@ -45,8 +41,6 @@
   .name { font-size: 15px; font-weight: 600; overflow-wrap: anywhere }
   .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted) }
   .counts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex: none; font-variant-numeric: tabular-nums }
-  .badge.review { background: var(--uncertain-badge); color: var(--uncertain-ink) }
-  .badge.reviewed { background: var(--good-light); color: var(--good) }
   .total { font-size: 12.5px; color: var(--muted) }
   .empty { padding: 48px 16px; text-align: center }
   .more { align-self: start }

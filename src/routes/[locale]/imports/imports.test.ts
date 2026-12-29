@@ -41,7 +41,7 @@ async function fixture() {
   const openIndex = (query = '') =>
     indexLoad({ url: new URL(`https://example.test/en/imports${query}`), params: { locale: 'en' }, locals: {}, platform: { env: { DB: db } } } as never) as Promise<{ imports: { id: number; name: string; total: number; pending: number }[]; next: number | null }>
   const openImport = (id: number | string, query = '') =>
-    importLoad({ url: new URL(`https://example.test/en/imports/${id}${query}`), params: { locale: 'en', id: String(id) }, locals: { glyphStyle: 'sans' }, platform: { env: { DB: db } } } as never) as Promise<{ batch: { id: number; name: string; total: number; pending: number }; view: 'pending' | 'all'; entries: { id: number; awaitingReview: boolean; reviewed_at: string | null }[]; next: number | null }>
+    importLoad({ url: new URL(`https://example.test/en/imports/${id}${query}`), params: { locale: 'en', id: String(id) }, locals: { glyphStyle: 'sans' }, platform: { env: { DB: db } } } as never) as Promise<{ batch: { id: number; name: string; total: number; pending: number }; view: 'pending' | 'all'; entries: { id: number; awaitingReview: boolean; reviewed: boolean }[]; next: number | null }>
   const openBrowse = (query = '') =>
     browseLoad({ url: new URL(`https://example.test/en${query}`), params: { locale: 'en' }, locals: { glyphStyle: 'sans' }, platform: { env: { DB: db } } } as never) as Promise<{ tiles: { id: number; awaitingReview: boolean }[]; counts: Record<string, number> }>
   return { db, raw, person, reviewer, who, add, openIndex, openImport, openBrowse }
@@ -111,7 +111,12 @@ test('marking a record as reviewed clears the mark and pending count while keepi
 
   const allPage = await openImport(batch.id, '?view=all')
   expect(allPage.view).toBe('all')
-  expect(allPage.entries.map(entry => [entry.id, entry.awaitingReview])).toEqual([[second, true], [first, false]])
+  expect(allPage.entries.map(entry => [entry.id, entry.awaitingReview, entry.reviewed])).toEqual([[second, true, false], [first, false, true]])
+
+  // One that waits for nobody and that nobody marked is not called reviewed.
+  await db.prepare('UPDATE entries SET reviewed_by = NULL WHERE id = ?').bind(first).run()
+  expect((await openImport(batch.id, '?view=all')).entries.map(entry => [entry.id, entry.awaitingReview, entry.reviewed])).toEqual([[second, true, false], [first, false, false]])
+  await db.prepare('UPDATE entries SET reviewed_by = ? WHERE id = ?').bind(reviewer.id, first).run()
 
   expect((await openBrowse('?filter=review')).tiles.map(tile => tile.id)).toEqual([second])
   expect((await counts(db))['n:review']).toBe(1)

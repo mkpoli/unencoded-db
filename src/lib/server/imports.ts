@@ -11,6 +11,7 @@ import {
   sightingRows,
   TILE_COLUMNS,
   toTile,
+  type Entry,
   type Tile,
   type TileRow,
   type Who,
@@ -31,8 +32,9 @@ export type ImportSummary = {
   by_name: string | null
 }
 
+/** `reviewed` only when somebody marked the record: one that is not awaiting review may never have been looked at. */
 export type ImportEntry = Tile & {
-  reviewed_at: string | null
+  reviewed: boolean
 }
 
 export type ReviewResult = { ok: true; importId: number } | { ok: false; code: 'missing' | 'merged' | 'notImported' }
@@ -77,7 +79,7 @@ export const getImportStatement = (db: D1Database, id: number) =>
 export function importEntriesStatement(db: D1Database, id: number, { pendingOnly = true, after = null }: { pendingOnly?: boolean; after?: number | null } = {}) {
   const index = pendingOnly ? 'entries_import_pending' : 'entries_by_import'
   const pending = pendingOnly ? ' AND e.reviewed_at IS NULL' : ''
-  return db.prepare(`SELECT ${TILE_COLUMNS}
+  return db.prepare(`SELECT ${TILE_COLUMNS}, e.reviewed_by
     FROM entries e INDEXED BY ${index}
     WHERE e.import_id = ? AND e.import_id IS NOT NULL${pending} AND e.merged_into IS NULL AND e.hidden_at IS NULL AND e.id < ?
     ORDER BY e.id DESC
@@ -94,11 +96,11 @@ export async function listImports(db: D1Database, after?: number | null) {
 export const getImport = (db: D1Database, id: number) => getImportStatement(db, id).first<ImportSummary>()
 
 export async function importEntries(db: D1Database, id: number, options: { pendingOnly?: boolean; after?: number | null } = {}) {
-  const { results } = await importEntriesStatement(db, id, options).all<TileRow>()
+  const { results } = await importEntriesStatement(db, id, options).all<TileRow & Pick<Entry, 'reviewed_by'>>()
   const page = results.slice(0, IMPORT_ENTRIES_PAGE)
   const entries: ImportEntry[] = page.map(tile => ({
     ...toTile(tile),
-    reviewed_at: tile.reviewed_at,
+    reviewed: Boolean(tile.reviewed_by),
   }))
   return { entries, next: results.length > IMPORT_ENTRIES_PAGE ? entries.at(-1)!.id : null }
 }

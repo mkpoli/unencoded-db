@@ -128,7 +128,6 @@
   "imports.from": "Import",
   "imports.pendingCount": "{n} awaiting review",
   "imports.totalCount": "{n} total",
-  "imports.allReviewed": "All reviewed",
   "imports.allRecords": "All records",
   "imports.empty": "No bulk imports yet.",
   "imports.emptyPending": "No records awaiting review in this import.",

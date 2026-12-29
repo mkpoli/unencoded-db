@@ -15,11 +15,7 @@
       <time datetime={data.batch.created_at}>{day(data.batch.created_at)}</time>
       {#if data.batch.by_name}<span aria-hidden="true">·</span><span>{data.batch.by_name}</span>{/if}
       <span aria-hidden="true">·</span>
-      {#if data.batch.pending > 0}
-        <span class="badge review">{t('imports.pendingCount', { n: data.batch.pending })}</span>
-      {:else}
-        <span class="badge reviewed">{t('imports.allReviewed')}</span>
-      {/if}
+      <span class="badge">{t('imports.pendingCount', { n: data.batch.pending })}</span>
       <span>{t('imports.totalCount', { n: data.batch.total })}</span>
     </div>
   </div>
@@ -53,18 +49,18 @@
             <div class="row badges">
               {#if record.status}<span class="badge {record.status}">{t(`browse.${record.status}`)}</span>{/if}
               {#if record.awaitingReview}
-                <span class="badge review">{t('review.awaiting')}</span>
-              {:else}
-                <span class="badge reviewed">{t('review.reviewed')}</span>
+                <span class="badge">{t('review.awaiting')}</span>
+              {:else if record.reviewed}
+                <span class="badge">{t('review.reviewed')}</span>
               {/if}
               <span class="count">{t(record.sightings === 1 ? 'browse.sighting' : 'browse.sightings', { n: record.sightings })}</span>
             </div>
           </div>
-          {#if !data.hold}<form class="action" method="POST" action="?/review">
+          {#if !data.hold && (record.awaitingReview || record.reviewed)}<form class="action" method="POST" action="?/review">
             <input type="hidden" name="entry" value={record.id} />
             <input type="hidden" name="reviewed" value={record.awaitingReview ? '1' : '0'} />
             <input type="hidden" name="view" value={data.view} />
-            <button class="button small" class:primary={record.awaitingReview} type="submit">
+            <button class="button small" type="submit">
               {t(record.awaitingReview ? 'review.markReviewed' : 'review.unmark')}
             </button>
           </form>{/if}
@@ -97,8 +93,6 @@
   .code { font-weight: 600; font-variant-numeric: tabular-nums }
   .code:hover { text-decoration: underline }
   .badges { gap: 6px }
-  .badge.review { background: var(--uncertain-badge); color: var(--uncertain-ink) }
-  .badge.reviewed { background: var(--good-light); color: var(--good) }
   .count { font-size: 12px; color: var(--muted) }
   .action { flex: none; margin-inline-start: auto }
   .button.small { min-height: 34px; padding: 5px 12px; font-size: 12.5px }
