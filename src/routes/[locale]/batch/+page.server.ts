@@ -34,7 +34,8 @@ type Prepared = NonNullable<Awaited<ReturnType<typeof prepareImage>>>
 
 export const actions: Actions = {
   // One source, optional shared evidence image, and shared tags, with a row for each character.
-  // Each row either creates a new record (`ids`) or attaches evidence to an existing record (`row_record`),
+  // Each row either creates a new record (`ids`, with an optional `row_related_character` and its
+  // `row_related_relationship`) or attaches evidence to an existing record (`row_record`),
   // with its own crop mark (`row_shared_box` / `row_shared_thumb`) on the shared image, or its own picture
   // (`image` / `thumb` / `box`) when no shared image is used.
   default: async (event) => {
@@ -52,14 +53,17 @@ export const actions: Actions = {
     const ids = form.getAll('ids').map(String)
     const records = form.getAll('row_record').map(String)
     const notes = form.getAll('row_note').map(String)
+    const related = form.getAll('row_related_character').map(String), relationships = form.getAll('row_related_relationship').map(String)
     const sharedBoxes = form.getAll('row_shared_box').map(String)
     const sharedThumbs = form.getAll('row_shared_thumb')
     const files = form.getAll('image'), thumbs = form.getAll('thumb'), boxes = form.getAll('box')
-    const count = Math.max(ids.length, records.length, notes.length, files.length, sharedBoxes.length)
+    const count = Math.max(ids.length, records.length, notes.length, related.length, relationships.length, files.length, sharedBoxes.length)
     const typed = Array.from({ length: Math.min(count, BATCH_ROWS_MAX) }, (_, i) => ({
       ids: ids[i] ?? '',
       record: records[i] ?? '',
       note: notes[i] ?? '',
+      related: related[i] ?? '',
+      relationship: relationships[i] ?? 'uncertain',
     }))
     const sharedTags = [...new Set([...valuesOf(base.claims, 'tag'), ...(form.has('self_made') ? [SELF_MADE_TAG] : [])])]
     const sharedCollections = valuesOf(base.claims, 'collection')
@@ -69,6 +73,8 @@ export const actions: Actions = {
     if (shots.error) return reject(400, shots.error, values)
     const cited = readSightingFields(form, shots.all)
     if (count > BATCH_ROWS_MAX) return reject(400, 'batchTooMany', values)
+    // A row's related character is found by its place, so a form that sends any sends one for every row.
+    if ((related.length || relationships.length) && (related.length !== count || relationships.length !== count)) return reject(400, 'relatedCharacters', values)
 
     // Optional shared image: either uploaded once (`shared_image`) or kept from the seed sighting (`seed_media_key`).
     const sharedFile = form.get('shared_image')
@@ -107,7 +113,7 @@ export const actions: Actions = {
         picture: filled(files[index]),
         sharedBox: (sharedBoxes[index] ?? '').trim(),
       }))
-      .filter(row => row.ids.trim() || row.record.trim() || row.note.trim() || row.picture || (hasSharedPicture && row.sharedBox))
+      .filter(row => row.ids.trim() || row.record.trim() || row.note.trim() || row.related.trim() || row.picture || (hasSharedPicture && row.sharedBox))
     if (!chosen.length) return reject(400, 'batchRows', values)
 
     type PlannedRow = {
@@ -135,6 +141,7 @@ export const actions: Actions = {
       let fields: PlannedRow['fields'] = null
 
       if (targetText) {
+        if (row.related.trim()) return reject(400, 'relatedCharacters', values, row.index + 1)
         targetId = recordNamed(targetText)
         if (!targetId) return reject(400, 'batchRecord', values, row.index + 1)
         const found = await getEntry(DB, targetId)
@@ -148,6 +155,13 @@ export const actions: Actions = {
       } else {
         const entry = new FormData()
         entry.set('ids', row.ids)
+        if (row.related.trim()) {
+          entry.set('related_characters_present', '1')
+          entry.set('related_character', row.related)
+          entry.set('related_relationship', row.relationship)
+          entry.set('related_difference', '')
+          entry.set('related_evidence', '')
+        }
         for (const tag of sharedTags) entry.append('tag', tag)
         if (sharedCollections.length) {
           entry.set('collections_present', '1')
@@ -239,7 +253,7 @@ export const actions: Actions = {
     const batchImport = importName && rows.some(row => row.targetId === null) ? await findOrCreateImport(DB, importName, who) : null
     let first = 0
     const touched: number[] = []
-    const failed: { row: number; error: 'batchRecord' | 'sightingLimit'; input: { ids: string; record: string; note: string } }[] = []
+    const failed: { row: number; error: 'batchRecord' | 'sightingLimit'; input: (typeof typed)[number] }[] = []
     for (const [i, row] of rows.entries()) {
       const sightingFields = { ...cited, note: row.note.trim() || cited.note }
       if (row.targetId !== null) {

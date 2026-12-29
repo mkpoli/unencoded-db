@@ -10,6 +10,8 @@
   import TagFields from '$lib/components/TagFields.svelte'
   import { drawPdfPage, isPdf } from '$lib/pdf'
   import { prepare, thumbnail, type Prepared } from '$lib/picture'
+  import { CLAIM_LIMITS } from '$lib/claims'
+  import { RELATION_KINDS } from '$lib/related'
   import { SELF_MADE_TAG } from '$lib/scripts'
   import { DEFAULT_SCRIPT_TAG } from '$lib/tags'
   import { BATCH_ROWS_MAX, MEDIA_MAX } from '$lib/limits'
@@ -22,9 +24,9 @@
   let busy = $state(0), found = $state(false)
   let next = 0
   // Typed rows come back with a rejected batch; uploaded pictures are chosen again.
-  const makeRow = (ids = '', record = '', note = '') => ({ key: next++, ids, record, note, existing: Boolean(record) })
+  const makeRow = (ids = '', record = '', note = '', related = '', relationship = 'uncertain') => ({ key: next++, ids, record, note, related, relationship, existing: Boolean(record) })
   const typed = untrack(() => form?.values?.rows ?? [])
-  let rows = $state(typed.length ? typed.map(item => makeRow(item.ids, item.record ?? '', item.note)) : [makeRow(), makeRow(), makeRow()])
+  let rows = $state(typed.length ? typed.map(item => makeRow(item.ids, item.record ?? '', item.note, item.related, item.relationship)) : [makeRow(), makeRow(), makeRow()])
 
   // Shared evidence image: either uploaded once or kept from the seed sighting.
   let sharedInput = $state<HTMLInputElement>()
@@ -208,14 +210,20 @@
           <legend>{t('batch.row', { n: index + 1 })}</legend>
           <div class="row mode-row">
             <label class="mode"><input type="radio" name="row_mode_{item.key}" checked={!item.existing} onchange={() => { item.existing = false; item.record = '' }} /> {t('batch.newRecord')}</label>
-            <label class="mode"><input type="radio" name="row_mode_{item.key}" checked={item.existing} onchange={() => { item.existing = true; item.ids = '' }} /> {t('batch.existingRecord')}</label>
+            <label class="mode"><input type="radio" name="row_mode_{item.key}" checked={item.existing} onchange={() => { item.existing = true; item.ids = ''; item.related = '' }} /> {t('batch.existingRecord')}</label>
           </div>
           {#if item.existing}
             <input type="hidden" name="ids" value="" />
+            <input type="hidden" name="row_related_character" value="" />
+            <input type="hidden" name="row_related_relationship" value="uncertain" />
             <div class="field"><label for="record-{item.key}">{t('batch.recordCode')}</label><input id="record-{item.key}" class="input" name="row_record" bind:value={item.record} maxlength="200" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="R+14D1" /></div>
           {:else}
             <input type="hidden" name="row_record" value="" />
             <div class="field"><label for="ids-{item.key}">{t('field.ids')}</label><input id="ids-{item.key}" class="input ids" name="ids" bind:value={item.ids} maxlength="200" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="⿰亻⿱七木" /></div>
+            <div class="grid-2">
+              <div class="field"><label for="related-{item.key}">{t('field.relatedCharacter')}</label><input id="related-{item.key}" class="input character" name="row_related_character" bind:value={item.related} maxlength={CLAIM_LIMITS.relation.length} autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" /></div>
+              <div class="field"><label for="relationship-{item.key}">{t('field.relatedRelationship')}</label><select id="relationship-{item.key}" class="input" name="row_related_relationship" bind:value={item.relationship}>{#each RELATION_KINDS as kind}<option value={kind}>{t(`relationship.${kind}`)}</option>{/each}</select></div>
+            </div>
           {/if}
           <div class="field"><label for="note-{item.key}">{t('field.note')}</label><input id="note-{item.key}" class="input" name="row_note" bind:value={item.note} maxlength="5000" /></div>
           {#if activeShared}
@@ -233,6 +241,8 @@
 </div>
 <style>
   .heading { gap:8px } .panel { padding:20px; border:1px solid var(--line); border-radius:10px; background:var(--surface); min-width:0; margin:0 }
+  .character { font-size:18px; line-height:1.2 }
+  .grid-2 .input { block-size:max(44px, var(--target-size)) }
   .filing summary { cursor:pointer } .filed { margin-top:14px }
   legend { padding:0 6px; font-weight:600 }
   .visually-hidden { position:absolute; clip-path:inset(50%); overflow:hidden; width:1px; height:1px; margin:-1px; padding:0; border:0; white-space:nowrap }
