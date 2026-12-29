@@ -44,6 +44,7 @@ export const actions: Actions = {
     if (!rev) return reject(409, 'conflict')
     const person = await writer(event, DB)
     const result = await splitSighting(DB, id, sighting.id, rev, fields, { actor: person.id, ip: await ipHash(event) }, summary || null)
+    if (result === 'checked') error(403, 'checked')
     if (typeof result === 'string') return reject(result === 'missing' || result === 'merged' ? 404 : 409, result)
     if ('described' in result) return fail(409, { error: result.described === id ? 'same' : 'described', described: result.described, values: fields, summary })
     notifyIndexNow(event, { entries: [id, result.id], sources: citedBy(sighting) })

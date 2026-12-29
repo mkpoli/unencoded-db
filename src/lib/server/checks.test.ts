@@ -244,6 +244,12 @@ test('a record that waits is shown by settling it alone, and tells its contribut
   expect(await setHidden(db, { entry: id }, false, who, null)).toBe(false)
   expect((await getEntry(db, id))!.entry.hidden_at).not.toBeNull()
   const stranger = await createPerson(db)
-  for (const person of [maker, moderator, stranger]) await db.prepare('INSERT INTO notifications(person, revision_id, at) SELECT ?, max(id), ? FROM revisions').bind(person.id, '2026').run()
+  const comment = (await db.prepare('INSERT INTO comments(entry_id, first_entry, body, author, at) VALUES(?, ?, ?, ?, ?) RETURNING id').bind(id, id, 'Check sources', moderator.id, '2026').first<{ id: number }>())!
+  for (const person of [maker, moderator, stranger]) {
+    await db.prepare('INSERT INTO notifications(person, revision_id, at) SELECT ?, max(id), ? FROM revisions').bind(person.id, '2026').run()
+    await db.prepare('INSERT OR IGNORE INTO notifications(person, comment_id, at) VALUES(?, ?, ?)').bind(person.id, comment.id, '2026').run()
+  }
+  expect(await Promise.all([maker, moderator, stranger].map(async person => (await notificationsOf(db, person.id)).notifications.length))).toEqual([2, 2, 0])
+  await db.prepare("UPDATE comments SET hidden_at = '2026' WHERE id = ?").bind(comment.id).run()
   expect(await Promise.all([maker, moderator, stranger].map(async person => (await notificationsOf(db, person.id)).notifications.length))).toEqual([1, 1, 0])
 })

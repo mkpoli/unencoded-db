@@ -2164,7 +2164,7 @@ export async function moveSighting(db: D1Database, from: number, id: number, bas
 /** Moves a sighting to a record made for it in the same write, and answers that record. A record is made
  * only for a form no live record states: one that does is answered as `{ described }`, where the evidence
  * belongs. Tags are given on the record's page. */
-export async function splitSighting(db: D1Database, from: number, id: number, baseRev: number, fields: EntryFields, who: Who, summary: string | null): Promise<{ id: number } | { described: number } | EvidenceError | Exclude<MoveResult, 'done' | 'same'>> {
+export async function splitSighting(db: D1Database, from: number, id: number, baseRev: number, fields: EntryFields, who: Who, summary: string | null): Promise<{ id: number } | { described: number } | EvidenceError | 'checked' | Exclude<MoveResult, 'done' | 'same'>> {
   const described = await describedBy(db, fields.claims)
   if (described !== null) return { described }
   return relocate(db, from, id, baseRev, { ...fields, claims: mapSightings(fields.claims.filter(claim => claim.kind !== 'tag'), () => null) }, who, summary)
@@ -2183,7 +2183,7 @@ export async function describedBy(db: D1Database, claims: readonly Claim[]) {
 
 const nextEntry = async (db: D1Database) => ((await db.prepare(`SELECT ${ENTRY_SEQ} AS seq`).first<{ seq: number | null }>())?.seq ?? 0) + 1
 
-async function relocate(db: D1Database, from: number, id: number, baseRev: number, to: number | EntryFields, who: Who, summary: string | null): Promise<{ id: number } | EvidenceError | Exclude<MoveResult, 'done' | 'same'>> {
+async function relocate(db: D1Database, from: number, id: number, baseRev: number, to: number | EntryFields, who: Who, summary: string | null): Promise<{ id: number } | EvidenceError | 'checked' | Exclude<MoveResult, 'done' | 'same'>> {
   for (let attempt = 0; ; attempt++) {
     // A new record takes the next number. Another one made meanwhile has it, and the write starts over.
     const made = typeof to === 'number' ? null : to
@@ -2257,7 +2257,11 @@ async function relocate(db: D1Database, from: number, id: number, baseRev: numbe
       const overtaken = (await revisionMark(db, from)) !== marks[0] || (await revisionMark(db, into)) !== marks[1] || (made && await nextEntry(db) !== into)
       if (overtaken && attempt < 4) continue
       // A check that began meanwhile stops the making of a record too.
-      if (made && (overtaken || await runningCheck(db, who.actor) !== null)) return 'conflict'
+      if (made) {
+        if (await runningCheck(db, who.actor) !== null) return 'checked'
+        if (overtaken) return 'conflict'
+        if (error instanceof Error && /CHECK constraint failed/.test(error.message)) return 'checked'
+      }
       throw error
     }
   }
