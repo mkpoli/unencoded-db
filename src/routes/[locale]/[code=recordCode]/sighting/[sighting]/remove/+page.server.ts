@@ -4,6 +4,7 @@ import { getEntryRow, getSighting, removeSighting } from '$lib/server/entries'
 import { env, guardWrite, ipHash } from '$lib/server/guard'
 import { citedBy, notifyIndexNow } from '$lib/server/indexnow'
 import { writer } from '$lib/server/people'
+import { closedTo } from '$lib/server/waiting'
 import { positiveId, recordIdParam } from '../../../../../_submission.server'
 import type { Actions, PageServerLoad } from './$types'
 
@@ -12,7 +13,7 @@ async function target(event: RequestEvent) {
   if (!id || !sightingId) error(404)
   const db = env(event).DB
   const entry = await getEntryRow(db, id)
-  if (!entry || entry.hidden_at || entry.merged_into) error(404)
+  if (!entry || entry.merged_into || await closedTo(db, entry, event.locals.person?.id)) error(404)
   const sighting = await getSighting(db, sightingId)
   if (!sighting || sighting.entry_id !== id || sighting.hidden_at) error(404)
   return { id, sighting, only: entry.sightings === 1 }

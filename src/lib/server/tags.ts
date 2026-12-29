@@ -11,7 +11,7 @@ const now = () => new Date().toISOString()
 // names each one directly, hidden and merged records too, or whether it has aliases.
 export const TAGS_MAX = 1000
 export const tagsStatement = (db: D1Database, used = false) =>
-  db.prepare(`SELECT c.name, c.label, c.names, c.notes, c.type, c.position, c.rev, c.group_id, COALESCE(t.n, 0) AS n${used ? ", EXISTS (SELECT 1 FROM claims WHERE kind = 'tag' AND value = c.name) OR EXISTS (SELECT 1 FROM tag_aliases WHERE tag = c.name) OR EXISTS (SELECT 1 FROM entry_part_roles WHERE script != '' AND script = c.name) AS used" : ''} FROM tags c LEFT JOIN tag_counts t ON t.tag = 't:' || c.name ORDER BY c.type, c.position, c.name LIMIT ${TAGS_MAX}`)
+  db.prepare(`SELECT c.name, c.label, c.names, c.notes, c.type, c.position, c.rev, c.group_id, COALESCE(t.n, 0) AS n${used ? ", EXISTS (SELECT 1 FROM claims k JOIN entries e ON e.id = k.entry_id WHERE k.kind = 'tag' AND k.value = c.name AND e.check_id IS NULL) OR EXISTS (SELECT 1 FROM tag_aliases WHERE tag = c.name) OR EXISTS (SELECT 1 FROM entry_part_roles WHERE script != '' AND script = c.name) AS used" : ''} FROM tags c LEFT JOIN tag_counts t ON t.tag = 't:' || c.name ORDER BY c.type, c.position, c.name LIMIT ${TAGS_MAX}`)
 export const implicationsStatement = (db: D1Database) =>
   db.prepare(`SELECT tag, implies FROM tag_implications ORDER BY tag, implies LIMIT ${TAGS_MAX * TAG_IMPLIES_MAX}`)
 

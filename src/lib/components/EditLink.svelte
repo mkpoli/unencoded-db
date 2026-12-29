@@ -2,14 +2,14 @@
   // A pencil beside a field of the record card, or a text link in its place while the field is empty.
   // It leads to the field's place in the edit form (`#edit-<field>`); the page opens the form and focuses
   // the field on click, and without scripts the browser opens the form around the fragment itself.
-  // Somebody whose editing is paused gets neither, nor does a reader of a record that waits for a moderator.
+  // Somebody whose editing is paused gets neither.
   import { page } from '$app/state'
   import { t } from '$lib/t'
 
   let { field, name, add = false }: { field: string; name: string; add?: boolean } = $props()
 </script>
 
-{#if page.data.hold || page.data.waiting}{:else if add}
+{#if page.data.hold}{:else if add}
   <a class="text-link add" href="#edit-{field}" data-edit={field}>{name}</a>
 {:else}
   <!-- Pencil: Lucide (ISC license), https://lucide.dev/icons/pencil -->

@@ -28,6 +28,7 @@ import { forgetRefusals, heed, openWarning, recordRefusal } from '$lib/server/wa
 import { isUnsourced, type Warning } from '$lib/warning'
 import { addSighting, CITATION_FIELDS, citesEvidence, citesThisSite, CiteValidationError, createEntry, describedBy, editEntry, editSighting, editSource, ENTRY_HISTORY_PAGE, getEntry, getEntryRow, getSighting, sightingError, tagsUnproven, getVisibleSource, heldPictures, history, linkedSightings, linkSightings, list, mediaVisible, mergeEntry, mergedInto, moveSighting, namedVias, openReports, preserveHiddenCites, putBackEntry, putBackSighting, rawCitesOfSighting, readBoxes, readCitationFields, readEntryFields, readSightingFields, redactRevision, removeEntry, removeSighting, resolveReport, restoreSighting, sameIds, SEARCH_LENGTH_MAX, SEARCH_TEXT_TERMS_MAX, setHidden, SHARED_SYNC_MAX, SIGHTING_FIELDS, SightingLimitError, SIGHTINGS_MAX, splitSighting, standsAlone, syncLinkedSightings, unmergeEntry, validateBatchCites, validateCiteTargets, viaKey, viaRows, type Cite, type SightingFields, type StoredImage, type ViaPicture, retiredAt, evidenceError } from '$lib/server/entries'
 import { checkOf } from '$lib/server/checks'
+import { closedTo, isWaiting, unseenBy } from '$lib/server/waiting'
 import { chargeWrites, env, guardHold, guardWrite, ipHash } from '$lib/server/guard'
 import { findOrCreateImport, IMPORT_NAME_MAX } from '$lib/server/imports'
 import { archiveCited } from '$lib/server/archive'
@@ -40,7 +41,7 @@ import { pagesOf } from '$lib/pdf-pages'
 import { boxesOf } from '$lib/picture'
 import { heavyJpx, isPdf, JPX_PIXELS, PDF_SIDE, renderPdfPage } from '$lib/server/pdf'
 import { lacksSource, restore, sourceError } from '$lib/server/restore'
-import { leadsToHidden, mayPutBack, mayUnmerge, retirementOf, retiring, type Retiring } from '$lib/server/retire'
+import { leadsToHidden, mayPutBack, mayUnmerge, retirementOf, retiring, returning, type Retiring } from '$lib/server/retire'
 import { RETIRE_OVER, RETIRE_REASONS, retireReason } from '$lib/retire'
 import { AGENT_NAME_MAX, agentWriter, cleanAgentName, type AgentSaid } from '$lib/server/people'
 import { entrySnapshot, revisionDates, revisionFields, sightingSnapshot } from '$lib/server/revisions'
@@ -655,7 +656,7 @@ function entryForm(input: Json, tags: readonly string[], cite: (value: unknown) 
 async function openRecord(event: RequestEvent, named: unknown, retired = false) {
   const id = recordId(named)
   const found = id ? await getEntry(env(event).DB, id) : null
-  if (!id || !found || (found.entry.hidden_at && !(retired && await lacksSource(env(event).DB, found.entry)))) throw new Refusal(said('missing'))
+  if (!id || !found || (await closedTo(env(event).DB, found.entry, event.locals.person?.id) && !(retired && await lacksSource(env(event).DB, found.entry)))) throw new Refusal(said('missing'))
   if (found.entry.merged_into && await leadsToHidden(env(event).DB, id)) throw new Refusal(said('missing'))
   if (found.entry.merged_into) throw new Refusal(`${said('merged')} Write to ${recordCode(found.entry.merged_into)} (${found.entry.merged_into}).`)
   return { id, found }
@@ -786,23 +787,23 @@ async function addRecord(event: RequestEvent, input: Json) {
   const person = await agentWriter(event, DB, agentSaid(input))
   const who = { actor: person.id, ip: await ipHash(event) }
   const batchImport = importName ? await findOrCreateImport(DB, importName, who) : null
-  const check = await checkOf(DB, person)
-  const id = await createEntry(DB, entry, drafts[0].fields, drafts[0].media, who, drafts.slice(1), batchImport?.id ?? null, check?.id ?? null)
+  const id = await createEntry(DB, entry, drafts[0].fields, drafts[0].media, who, drafts.slice(1), batchImport?.id ?? null)
+  const made = await getEntryRow(DB, id), check = made && isWaiting(made) ? await checkOf(DB, person) : null
   await forgetRefusals(DB, person, [ids])
-  if (!check) notifyIndexNow(event, { entries: [id] })
+  notifyIndexNow(event, { entries: [id] })
   archiveCited(event, person.id, drafts.map(draft => draft.fields))
   const warnings = [
     ...marks,
     ...await wordWarnings(DB, checkQuotes(entry.claims, drafts.map(draft => draft.fields)), entry.claims, new Map(drafts.map((draft, index) => [index + 1, draft.fields.title])), id),
     ...await citeDateWarnings(DB, drafts.map(draft => draft.fields)),
   ]
-  return new Shown({ ...shown(event, id), ...(check ? { awaiting_moderator: true, reason: check.note } : {}), ...(warnings.length ? { warnings } : {}) }, views, entry.claims)
+  return new Shown({ ...shown(event, id), ...(made && isWaiting(made) ? { awaiting_moderator: true, ...(check ? { reason: check.note } : {}) } : {}), ...(warnings.length ? { warnings } : {}) }, views, entry.claims)
 }
 
 async function addSightingTo(event: RequestEvent, input: Json) {
   await guard(event, 'ADDS', false, false)
   // A number retired for want of a source takes one, and comes back with it.
-  const { id, found } = await openRecord(event, input.record, true), retired = Boolean(found.entry.hidden_at)
+  const { id, found } = await openRecord(event, input.record, true), retired = Boolean(found.entry.hidden_at && found.entry.removed_by)
   // Whoever is paused may add a source to the records the pause names, and nothing else.
   await refuseHeld(event, id)
   const strict = retired || Boolean(event.locals.person && !isModerator(event) && await holdOf(env(event).DB, event.locals.person))
@@ -1448,7 +1449,7 @@ async function restoreRevisionTo(event: RequestEvent, input: Json) {
     const found = id ? await getEntry(DB, id) : null
     if (!id || !found || !found.entry.hidden_at || !found.entry.removed_by) throw new Refusal('No contributor-removed record with that id exists.')
     if (found.entry.merged_into) throw new Refusal(said('merged'))
-    const standing = await retiring(DB, event.locals.person, found.entry.removed_by)
+    const standing = await returning(DB, event.locals.person, found.entry)
     if (!mayPutBack(standing)) throw new Refusal(notYet(standing))
     const person = await agentWriter(event, DB, agentSaid(input))
     if (await putBackEntry(DB, id, { actor: person.id, ip: await ipHash(event) }, retired) !== 'done') throw new Refusal(said('conflict'))
@@ -1609,11 +1610,11 @@ async function getRecord(event: RequestEvent, input: Json) {
   const { DB } = env(event)
   const showHidden = isModerator(event) && input.include_hidden === true
   const found = id ? await getEntry(DB, id) : null
-  if (!id || !found || (found.entry.hidden_at && !found.entry.removed_by && !showHidden)) throw new Refusal(said('missing'))
+  if (!id || !found || (!found.entry.removed_by && !showHidden && await closedTo(DB, found.entry, event.locals.person?.id))) throw new Refusal(said('missing'))
   const { entry } = found
   if (entry.merged_into && !showHidden && await leadsToHidden(DB, id)) throw new Refusal(said('missing'))
   if (entry.merged_into) return { ...shown(event, id), ...(entry.hidden_at ? { hidden: true, removed: Boolean(entry.removed_by) } : {}), merged_into: shown(event, entry.merged_into) }
-  if (entry.hidden_at && !showHidden) {
+  if (entry.hidden_at && !showHidden && !isWaiting(entry)) {
     const removal = await retirementOf(DB, id)
     return { ...shown(event, id), removed: true, ...(removal ? { removed_by: removal.by_name, removed_at: removal.at, reason: removal.reason, summary: removal.note } : {}) }
   }
@@ -1626,7 +1627,7 @@ async function getRecord(event: RequestEvent, input: Json) {
   const primary = primaryIds(entry.ids)
   return {
     ...shown(event, id), rev: entry.rev,
-    ...(entry.hidden_at ? { hidden: true, removed: Boolean(entry.removed_by) } : {}),
+    ...(isWaiting(entry) ? { awaiting_moderator: true } : entry.hidden_at ? { hidden: true, removed: Boolean(entry.removed_by) } : {}),
     ...(primary ? { ids_levels: idsLevels(primary) } : {}),
     status: entry.status, description: entry.description, radical: entry.radical, strokes: entry.strokes,
     ...(entry.import_id !== null ? { import: { id: entry.import_id, name: entry.import_name }, awaiting_review: entry.reviewed_at === null } : {}),
@@ -1681,7 +1682,7 @@ async function getHistory(event: RequestEvent, input: Json) {
   const { DB } = env(event)
   const showHidden = isModerator(event) && input.include_hidden === true
   const found = id ? await getEntry(DB, id) : null
-  if (!id || !found || (found.entry.hidden_at && !found.entry.removed_by && !showHidden)) throw new Refusal(said('missing'))
+  if (!id || !found || (!found.entry.removed_by && !showHidden && await closedTo(DB, found.entry, event.locals.person?.id)) || await unseenBy(DB, found.entry, event.locals.person?.id)) throw new Refusal(said('missing'))
   if (found.entry.merged_into && !showHidden && await leadsToHidden(DB, id)) throw new Refusal(said('missing'))
   if (found.entry.merged_into) return { ...shown(event, id), ...(found.entry.hidden_at ? { hidden: true, removed: Boolean(found.entry.removed_by) } : {}), merged_into: shown(event, found.entry.merged_into) }
   const before = input.before === undefined || input.before === null ? null : positiveInt(input.before, 'before')

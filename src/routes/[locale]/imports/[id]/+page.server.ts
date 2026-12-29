@@ -17,7 +17,8 @@ export const load: PageServerLoad = async (event) => {
   if (rawAfter !== null && !after) error(404)
   const { DB } = env(event)
   const batch = await getImport(DB, id)
-  if (!batch) error(404)
+  // One whose records all wait for a moderator is not public yet.
+  if (!batch?.total) error(404)
   const page = await importEntries(DB, id, { pendingOnly, after })
   const glyphs = await tileGlyphs(event.platform, event.url.origin, page.entries, event.locals.glyphStyle)
   return { batch, view: pendingOnly ? 'pending' as const : 'all' as const, entries: page.entries, next: page.next, glyphs }

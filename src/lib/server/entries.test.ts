@@ -1786,7 +1786,7 @@ describe('typed tags and implications', () => {
 
     const reads: [string, string, RegExp][] = [
       ['list', plan(tagsStatement(db)), /SCAN c USING INDEX tags_by_type[\s\S]*SEARCH t USING PRIMARY KEY \(tag=\?\)/],
-      ['used', plan(tagsStatement(db, true)), /SEARCH t USING PRIMARY KEY \(tag=\?\)[\s\S]*SEARCH claims USING COVERING INDEX claims_by_value \(kind=\? AND value=\?\)/],
+      ['used', plan(tagsStatement(db, true)), /SEARCH t USING PRIMARY KEY \(tag=\?\)[\s\S]*SEARCH k USING COVERING INDEX claims_by_value \(kind=\? AND value=\?\)[\s\S]*SEARCH e USING INTEGER PRIMARY KEY/],
       ['implications', plan(implicationsStatement(db)), /: SCAN tag_implications$/],
       ['groups', plan(groupsStatement(db)), /SCAN tag_groups USING INDEX tag_groups_by_type/],
       ['aliases', plan(aliasesStatement(db)), /SCAN tag_aliases USING COVERING INDEX tag_aliases_by_tag/],

@@ -22,13 +22,14 @@
     </div>
     {#if data.moderator}<p class="note">{data.check.note}</p>{/if}
   </div>
-  {#if form?.error}<section class="panel"><h2>{form.code}</h2><RefuseForm action="?/refuse" entry={form.entry} failed={form} /></section>{/if}
+  {#if form?.error === 'stale'}<p class="notice bad" role="alert"><a class="text-link" href="{href(`/${form.code}`)}#check">{form.code}</a><span class="stale">{t('check.stale')}</span></p>
+  {:else if form?.error}<section class="panel"><h2>{form.code}</h2><RefuseForm action="?/refuse" entry={form.entry} version={form.version} failed={form} /></section>{/if}
   {#if data.entries.length}
     <ReviewList entries={data.entries} glyphs={data.glyphs} waiting>
       {#snippet action(record)}
         {#if data.moderator}<div class="actions">
           <a class="button small" href="{href(`/${recordCode(record.id)}`)}#check">{t('check.look')}</a>
-          <form method="POST" action="?/pass"><input type="hidden" name="entry" value={record.id} /><button class="button small" type="submit">{t('check.pass')}</button></form>
+          <form method="POST" action="?/pass"><input type="hidden" name="entry" value={record.id} /><input type="hidden" name="version" value={record.version} /><button class="button small" type="submit">{t('check.pass')}</button></form>
         </div>{/if}
       {/snippet}
     </ReviewList>
@@ -46,6 +47,7 @@
   h2 { margin: 0 0 12px; font-size: 18px }
   .actions { display: flex; flex: none; gap: 8px; margin-inline-start: auto }
   .button.small { min-height: 34px; padding: 5px 12px; font-size: 12.5px }
+  .stale { margin-inline-start: .35em }
   .empty { padding: 48px 16px; text-align: center }
   .more { align-self: start }
 </style>

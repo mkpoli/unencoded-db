@@ -1,12 +1,11 @@
-<script lang="ts">
+<script lang="ts" generics="Row extends Tile & { reviewed?: boolean; changed_at?: string | null }">
   // The records of a review: those of an import, and those that wait for a moderator before they are shown.
   import type { Snippet } from 'svelte'
   import IdsGlyph from '$lib/components/IdsGlyph.svelte'
   import { recordCode, recordPath } from '$lib/code'
   import type { Tile } from '$lib/server/entries'
   import type { tileGlyphs } from '$lib/server/glyphs'
-  import { href, media, t } from '$lib/t'
-  type Row = Tile & { reviewed?: boolean }
+  import { href, media, t, when } from '$lib/t'
   let { entries, glyphs, waiting = false, action }: { entries: Row[]; glyphs: Awaited<ReturnType<typeof tileGlyphs>>; waiting?: boolean; action?: Snippet<[Row]> } = $props()
 </script>
 
@@ -36,6 +35,7 @@
             <span class="badge">{t('review.reviewed')}</span>
           {/if}
           <span class="count">{t(record.sightings === 1 ? 'browse.sighting' : 'browse.sightings', { n: record.sightings })}</span>
+          {#if record.changed_at}<span class="count">{t('check.changed')} <time datetime={record.changed_at}>{when(record.changed_at)}</time></span>{/if}
         </div>
       </div>
       {@render action?.(record)}

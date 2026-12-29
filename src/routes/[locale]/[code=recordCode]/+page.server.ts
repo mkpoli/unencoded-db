@@ -16,8 +16,9 @@ import { notifyIndexNow } from '$lib/server/indexnow'
 import { proposedBack } from '$lib/server/restore'
 import { writer } from '$lib/server/people'
 import { relatedRecords } from '$lib/server/related-records'
-import { mayPutBack, retirementOf, retiring } from '$lib/server/retire'
-import { getCheck, mayRead } from '$lib/server/checks'
+import { mayPutBack, retirementOf, retiring, returning } from '$lib/server/retire'
+import { getCheck, versionOf } from '$lib/server/checks'
+import { closedTo, isWaiting, mayRead } from '$lib/server/waiting'
 import { archivesOfSources } from '$lib/server/source-archives'
 import { irgSourcesFor } from '$lib/server/unihan'
 import { positiveId, recordIdParam } from '../../_submission.server'
@@ -30,13 +31,13 @@ export const load: PageServerLoad = async (event) => {
   const db = env(event).DB
   const found = await getEntry(db, id)
   if (!found) error(404)
-  const { check_id } = found.entry
-  if (check_id === null ? found.entry.hidden_at && !found.entry.removed_by : !await mayRead(db, check_id, event.locals.person)) error(404)
-  const waiting = check_id === null ? null : await getCheck(db, check_id)
-  if (check_id === null && (found.entry.merged_into || found.entry.hidden_at)) {
+  const check = isWaiting(found.entry) ? found.entry.check_id : null
+  if (check === null ? found.entry.hidden_at && !found.entry.removed_by : !await mayRead(db, check, event.locals.person?.id)) error(404)
+  const [waiting, seen] = check === null ? [null, null] : await Promise.all([getCheck(db, check), versionOf(db, id)])
+  if (check === null && (found.entry.merged_into || found.entry.hidden_at)) {
     const removal = await retirementOf(db, id)
     if (!removal) error(404)
-    const standing = await retiring(db, event.locals.person, removal.kind === 'merged' ? removal.by_id : found.entry.removed_by)
+    const standing = removal.kind === 'merged' ? await retiring(db, event.locals.person, removal.by_id) : await returning(db, event.locals.person, found.entry)
     return {
       removed: true,
       waiting: null,
@@ -106,7 +107,7 @@ export const load: PageServerLoad = async (event) => {
     retiring(db, event.locals.person),
   ])
   const derivedShapeCodes = resolveShapeCodes(valuesOf(found.claims, 'ids'), shapeCodeClaimsOf(found.claims))
-  return { removed: false, waiting: waiting && { check: waiting.id, person: waiting.person, name: waiting.name }, removal: null, standing, mayPutBack: false, lacksSource: false, proposedBack: false, added: [], dates, archives, idsAdd, related, about, comments, irgSources, derivedShapeCodes, entry: found.entry, claims: found.claims, sightings, filed, ...(await taxonomy(env(event).DB)), earliest: earliest && { year: earliest.text, kind: earliest.kind, sighting: earliest.sighting.id } }
+  return { removed: false, waiting: waiting && { check: waiting.id, person: waiting.person, name: waiting.name, ...seen! }, removal: null, standing, mayPutBack: false, lacksSource: false, proposedBack: false, added: [], dates, archives, idsAdd, related, about, comments, irgSources, derivedShapeCodes, entry: found.entry, claims: found.claims, sightings, filed, ...(await taxonomy(env(event).DB)), earliest: earliest && { year: earliest.text, kind: earliest.kind, sighting: earliest.sighting.id } }
 }
 
 async function commentVisibility(event: RequestEvent, hidden: boolean) {
@@ -145,7 +146,7 @@ export const actions: Actions = {
     const retired = await retiredAt(DB, id)
     const found = await getEntry(DB, id)
     if (!found || !found.entry.hidden_at || !found.entry.removed_by || found.entry.merged_into) error(404)
-    if (!mayPutBack(await retiring(DB, event.locals.person, found.entry.removed_by))) error(403)
+    if (!mayPutBack(await returning(DB, event.locals.person, found.entry))) error(403)
     const person = await writer(event, DB)
     if (await putBackEntry(DB, id, { actor: person.id, ip: await ipHash(event) }, retired) !== 'done') error(409)
     notifyIndexNow(event, { entries: [id] })
@@ -157,7 +158,7 @@ export const actions: Actions = {
     if (!id) error(404)
     const { DB } = env(event)
     const found = await getEntry(DB, id)
-    if (!found || found.entry.hidden_at || found.entry.merged_into) error(404)
+    if (!found || found.entry.merged_into || await closedTo(DB, found.entry, event.locals.person?.id)) error(404)
     const form = await event.request.formData()
     const { tags, groups } = await taxonomy(DB)
     const { fields: read, error: claimError } = readEntryFields(form, tags, { ...found.entry, claims: found.claims })
@@ -173,7 +174,8 @@ export const actions: Actions = {
     const person = await writer(event, DB)
     const summary = String(form.get('summary') ?? '').trim().slice(0, 500) || null
     const who = { actor: person.id, ip: await ipHash(event) }
-    if (fresh && !(await createTag(DB, tags, fresh, who, groups)).ok) return fail(400, { error: 'tag', values })
+    // The tags of a record that waits are made when it is passed.
+    if (fresh && !found.entry.hidden_at && !(await createTag(DB, tags, fresh, who, groups)).ok) return fail(400, { error: 'tag', values })
     const result = await editEntry(DB, id, rev, values, who, summary)
     if (!result.ok) return fail(result.code === 'conflict' ? 409 : 404, { error: result.code, values })
     notifyIndexNow(event, { entries: [id] })

@@ -3,13 +3,14 @@
   import RadioPill from '$lib/components/RadioPill.svelte'
   import { RETIRE_REASONS, retireReason, type RetireReason } from '$lib/retire'
   import { t } from '$lib/t'
-  let { action, entry, failed = null }: { action: string; entry: number; failed?: { reason: string | null; summary: string } | null } = $props()
+  let { action, entry, version, failed = null }: { action: string; entry: number; version: number; failed?: { reason: string | null; summary: string } | null } = $props()
   // svelte-ignore state_referenced_locally
   let reason = $state<RetireReason | null>(retireReason(failed?.reason))
 </script>
 
 <form method="POST" {action}>
   <input type="hidden" name="entry" value={entry} />
+  <input type="hidden" name="version" value={version} />
   {#if failed}<p class="notice bad" role="alert">{t('error.reason')}</p>{/if}
   <fieldset>
     <legend>{t('entry.removeReason')}</legend>

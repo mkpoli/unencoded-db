@@ -73,7 +73,7 @@ export const GET: RequestHandler = async (event) => {
     const past = await bindings.DB.prepare(`
       SELECT r.snapshot FROM revisions r JOIN entries e ON e.id = r.entry_id
       WHERE r.id = ? AND r.sighting_id IS NULL AND r.redacted_at IS NULL
-        AND (e.hidden_at IS NULL OR e.removed_by IS NOT NULL) AND e.merged_into IS NULL
+        AND (e.hidden_at IS NULL OR e.removed_by IS NOT NULL AND e.check_id IS NULL) AND e.merged_into IS NULL
       LIMIT 1
     `).bind(rev).first<{ snapshot: string }>()
     const snapshot = past && entrySnapshot(past.snapshot)

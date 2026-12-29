@@ -27,6 +27,7 @@ import { partRoleRowsOf, partScriptsOf, type PartRole } from '$lib/composition'
 import { layoutText } from '$lib/layout'
 import { MARKED, registeredIn } from '$lib/registries'
 import { FILE_ROWS, ensureTags, filedUnder } from './tags'
+import { closedTo, isModerator, isWaiting, RUNNING, runningCheck } from './waiting'
 import { WHO, WHO_COLUMNS } from './people'
 import type { Tag } from '$lib/tags'
 import { BRANCH_MIN, fileRecord, KANGXI, parsePath, pathsOf, radicalEquivalent } from '$lib/radicals'
@@ -1015,7 +1016,19 @@ export function recountImport(db: D1Database, importId: number) {
 // first sighting, so all of them are saved or none is. The sightings have no ids before this write, so a
 // claim of `fields` names the ones that support it by their place among them: 1 is `sighting`, 2 the
 // first of `more`.
-export async function createEntry(db: D1Database, fields: EntryFields, sighting: SightingFields, media: StoredImage[], who: Who, more: SightingDraft[] = [], importId: number | null = null, checkId: number | null = null) {
+export async function createEntry(db: D1Database, fields: EntryFields, sighting: SightingFields, media: StoredImage[], who: Who, more: SightingDraft[] = [], importId: number | null = null) {
+  for (let attempt = 0; ; attempt++) {
+    const check = await runningCheck(db, who.actor)
+    try { return await insertEntry(db, fields, sighting, media, who, more, importId, check) }
+    catch (error) {
+      // A check that began or ended meanwhile stopped the write.
+      if (attempt >= 4 || await runningCheck(db, who.actor) === check) throw error
+    }
+  }
+}
+
+// `checkId` is the check the record waits for: it is saved hidden, and nothing leads to it.
+function insertEntry(db: D1Database, fields: EntryFields, sighting: SightingFields, media: StoredImage[], who: Who, more: SightingDraft[], importId: number | null, checkId: number | null) {
   return withDateIndex(db, async guard => {
     const at = now()
     const drafts = [{ fields: sighting, media }, ...more]
@@ -1029,8 +1042,8 @@ export async function createEntry(db: D1Database, fields: EntryFields, sighting:
     const dates = await prepareDates(db, sightingDates(drafts.map(draft => draft.fields)))
     const sources = await Promise.all(drafts.map(draft => sourceOf(db, draft.fields, dates.book)))
     const summary = summarize(drafts.map(draft => ({ ...draft.fields, media: draft.media })), dates.book)
-    await ensureTags(db, [...valuesOf(claims, 'tag'), ...partScriptsOf(primaryIdsOf(claims), compositionOf(claims))], who)
     const waits = checkId !== null
+    if (!waits) await ensureTags(db, tagsNamed(claims), who)
     const tags = waits ? [] : [...new Set(tagsOf({ ...fields, import_id: importId, reviewed_at: null, merged_into: null, hidden_at: null } as unknown as Entry, claims, summary))]
     const fts = ftsDocument(fields, claims, summary.visible)
     const hasDraftCites = sources.some(source => source.cites.some(cite => cite.draft != null))
@@ -1040,6 +1053,8 @@ export async function createEntry(db: D1Database, fields: EntryFields, sighting:
       db.prepare(`INSERT INTO entries(${ENTRY_FIELDS.join(', ')}, import_id, check_id, hidden_at, created_by, created_at, updated_at) VALUES(${ENTRY_FIELDS.map(() => '?').join(', ')}, ?, ?, ?, ?, ?, ?) RETURNING id`)
         .bind(...ENTRY_FIELDS.map(field => fields[field] ?? null), importId, checkId, waits ? at : null, who.actor, at, at),
       guard,
+      underCheck(db, who, checkId),
+      ...(waits ? [db.prepare('UPDATE checks SET waiting = waiting + 1 WHERE id = ?').bind(checkId)] : []),
       ...dates.save,
       insertClaims(db, ENTRY_SEQ, claims),
       db.prepare(`INSERT INTO revisions(entry_id, kind, rev, snapshot, actor, at, ip_hash) VALUES(${ENTRY_SEQ}, 'create', 1, ?, ?, ?, ?)`)
@@ -1096,19 +1111,24 @@ const abort = "'conflict', 0, '{}'"
 export const checkMark = (db: D1Database, id: number, mark: number, who: Who) => db.prepare(`INSERT INTO revisions(entry_id, kind, rev, snapshot, actor, at) SELECT ?, ${abort}, ?, ? WHERE (${markSql}) != ?`).bind(id, who.actor, now(), id, mark)
 export const checkChanged = (db: D1Database, id: number, who: Who) => db.prepare(`INSERT INTO revisions(entry_id, kind, rev, snapshot, actor, at) SELECT ?, ${abort}, ?, ? WHERE changes() = 0`).bind(id, who.actor, now())
 
+// Stops the batch when the check a person stands under is no longer the one read before it.
+const underCheck = (db: D1Database, who: Who, check: number | null) => db.prepare(`INSERT INTO revisions(entry_id, kind, rev, snapshot, actor, at) SELECT 0, ${abort}, ?1, ?2 WHERE ${RUNNING('c.id')} IS NOT ?3`).bind(who.actor, now(), check)
+const tagsNamed = (claims: readonly Claim[]) => [...valuesOf(claims, 'tag'), ...partScriptsOf(primaryIdsOf(claims), compositionOf(claims))]
+
 // A redaction writes to the journal, so one made after the mark is read stops the batch; this catches
 // one made before it. `from` is the revision a restore copies.
 const redacted = async (db: D1Database, from: number | null) => from !== null && Boolean(await db.prepare('SELECT 1 FROM revisions WHERE id = ? AND redacted_at IS NOT NULL').bind(from).first())
 
 export async function editEntry(db: D1Database, id: number, baseRev: number, fields: EntryFields, who: Who, summary: string | null, kind: 'edit' | 'revert' = 'edit', from: number | null = null): Promise<EditResult> {
-  await ensureTags(db, [...valuesOf(fields.claims, 'tag'), ...partScriptsOf(primaryIdsOf(fields.claims), compositionOf(fields.claims))], who)
   for (let attempt = 0; ; attempt++) {
     const mark = await revisionMark(db, id)
     if (await redacted(db, from)) return { ok: false, code: 'missing' }
     const entry = await getEntryRow(db, id)
-    if (!entry || entry.hidden_at) return { ok: false, code: 'missing' }
+    if (!entry || await closedTo(db, entry, who.actor)) return { ok: false, code: 'missing' }
     if (entry.merged_into) return { ok: false, code: 'merged' }
     if (entry.rev !== baseRev) return { ok: false, code: 'conflict' }
+    // The tags of a record that waits are made when it is passed.
+    if (!attempt && !entry.hidden_at) await ensureTags(db, tagsNamed(fields.claims), who)
     const rev = entry.rev + 1
     const sightings = await sightingRows(db, id)
     const claims = ownClaims(fields.claims, sightings)
@@ -1241,7 +1261,7 @@ export async function addSighting(db: D1Database, id: number, fields: SightingFi
   for (let attempt = 0; ; attempt++) {
     const mark = await revisionMark(db, id)
     const entry = await getEntryRow(db, id)
-    if (!entry || (entry.hidden_at && !(options?.toRetired && entry.removed_by)) || entry.merged_into) return null
+    if (!entry || (!(options?.toRetired && entry.removed_by) && await closedTo(db, entry, who.actor)) || entry.merged_into) return null
     const sightings = await sightingRows(db, id)
     if (sightings.length >= SIGHTINGS_MAX) throw new SightingLimitError()
     const badCite = await validateCiteTargets(db, fields.cites ?? [])
@@ -1862,7 +1882,7 @@ async function writeSighting(db: D1Database, id: number, baseRev: number, sent: 
     }
     if (current.rev !== baseRev) return { ok: false, code: 'conflict' }
     const entry = await getEntryRow(db, current.entry_id)
-    if (!entry || entry.hidden_at || current.hidden_at) return { ok: false, code: 'missing' }
+    if (!entry || current.hidden_at || await closedTo(db, entry, who.actor)) return { ok: false, code: 'missing' }
     if (entry.merged_into) return { ok: false, code: 'merged' }
     const rev = current.rev + 1
     const kept = media ?? current.media
@@ -1895,7 +1915,7 @@ async function writeSighting(db: D1Database, id: number, baseRev: number, sent: 
         checkMark(db, current.entry_id, mark, who),
         ...dates.save,
         ...source.statements,
-        db.prepare(`UPDATE sightings SET source_id = ${SOURCE_ID}, ${OCCURRENCE_FIELDS.map(column => `${column} = ?`).join(', ')}, page_order = ?, char_order = ?, rev = ?, updated_at = ? WHERE id = ? AND entry_id = ? AND rev = ? AND hidden_at IS NULL AND EXISTS (SELECT 1 FROM entries WHERE id = sightings.entry_id AND hidden_at IS NULL AND merged_into IS NULL)`)
+        db.prepare(`UPDATE sightings SET source_id = ${SOURCE_ID}, ${OCCURRENCE_FIELDS.map(column => `${column} = ?`).join(', ')}, page_order = ?, char_order = ?, rev = ?, updated_at = ? WHERE id = ? AND entry_id = ? AND rev = ? AND hidden_at IS NULL AND EXISTS (SELECT 1 FROM entries WHERE id = sightings.entry_id AND (hidden_at IS NULL OR check_id IS NOT NULL AND removed_by IS NULL) AND merged_into IS NULL)`)
           .bind(source.hash, ...OCCURRENCE_FIELDS.map(field => fields[field] ?? null), pageOrderOf(fields.page), charOrderOf(kept), rev, now(), id, current.entry_id, baseRev),
         checkChanged(db, current.entry_id, who),
         db.prepare('DELETE FROM sighting_via_media WHERE sighting_id = ?').bind(id),
@@ -1918,7 +1938,7 @@ async function writeSighting(db: D1Database, id: number, baseRev: number, sent: 
       const latest = await sightingRow(db, id)
       if (!latest || latest.entry_id !== expectedEntry || latest.hidden_at) return { ok: false, code: 'missing' }
       const latestEntry = await getEntryRow(db, expectedEntry)
-      if (!latestEntry || latestEntry.hidden_at) return { ok: false, code: 'missing' }
+      if (!latestEntry || await closedTo(db, latestEntry, who.actor)) return { ok: false, code: 'missing' }
       if (latestEntry.merged_into) return { ok: false, code: 'merged' }
       if (latest.rev !== baseRev) return { ok: false, code: 'conflict' }
       if (attempt < 4 && await revisionMark(db, current.entry_id) !== mark) continue
@@ -1953,7 +1973,7 @@ export async function revertEntry(db: D1Database, id: number, revisionId: number
 export async function tagSelfMade(db: D1Database, id: number, who: Who) {
   for (let attempt = 0; attempt < 3; attempt++) {
     const found = await getEntry(db, id)
-    if (!found || found.entry.hidden_at || found.entry.merged_into || isSelfMade(found.claims)) return
+    if (!found || found.entry.merged_into || isSelfMade(found.claims) || await closedTo(db, found.entry, who.actor)) return
     const fields = { ...snapshotOf(found.entry, ENTRY_FIELDS), claims: [...found.claims, newClaim('tag', SELF_MADE_TAG)] } as EntryFields
     if ((await editEntry(db, id, found.entry.rev, fields, who, null)).ok) return
   }
@@ -2183,7 +2203,7 @@ async function relocate(db: D1Database, from: number, id: number, baseRev: numbe
     // Old evidence that only names a place may still be told apart; a link that is no source makes no record.
     const unsourced = made && citesEvidence(sighting) && evidenceError([sighting], [sighting.media.length > 0], made.claims)
     if (unsourced) return unsourced.error
-    if (made) await ensureTags(db, [...valuesOf(made.claims, 'tag'), ...partScriptsOf(primaryIdsOf(made.claims), compositionOf(made.claims))], who)
+    if (made) await ensureTags(db, tagsNamed(made.claims), who)
     const past = (entry: number, way: 'from' | 'to') => db.prepare(`SELECT json_extract(snapshot, '$.moved') AS moved FROM revisions WHERE entry_id = ? AND kind IN ('create','edit') AND json_extract(snapshot, '$.moved.sighting') = ? AND json_extract(snapshot, '$.moved.${way}') IS NOT NULL ORDER BY id DESC LIMIT 1`).bind(entry, id)
     const [came, went] = (await db.batch<{ moved: string }>([past(from, 'from'), past(into, 'to')])).map(({ results }) => results[0] ? JSON.parse(results[0].moved) as Partial<Brought> & { first?: number } : null)
     // Moved back, it is again the part of the record it was.
@@ -2212,6 +2232,7 @@ async function relocate(db: D1Database, from: number, id: number, baseRev: numbe
       await db.batch([
         checkMark(db, from, marks[0], who),
         checkMark(db, into, marks[1], who),
+        ...(made ? [underCheck(db, who, null)] : []),
         // The making of a record tells no one, so the first record tells of the move while the evidence is still its own.
         ...(made ? [
           db.prepare(`INSERT INTO entries(id, rev, ${ENTRY_FIELDS.join(', ')}, created_by, created_at, updated_at) VALUES(?, 0, ${ENTRY_FIELDS.map(() => '?').join(', ')}, ?, ?, ?)`).bind(into, ...ENTRY_FIELDS.map(field => made[field] ?? null), who.actor, at, at),
@@ -2242,13 +2263,13 @@ async function relocate(db: D1Database, from: number, id: number, baseRev: numbe
   }
 }
 
-type Visibility = { hidden: boolean; removed?: boolean; reason?: RetireReason }
+type Visibility = { hidden: boolean; removed?: boolean; reason?: RetireReason; /** Keeps what the record held from all who could not see it before. */ unseen?: boolean }
 export type RemoveResult = 'done' | 'missing' | 'merged' | 'conflict' | 'only' | 'selfMade'
 export type RetireResult = 'done' | 'missing' | 'merged' | 'conflict' | 'reason'
 
 // Hides a record or a sighting, or shows it again. `refuse` reads what the change would be made to, and
 // its answer ends the change instead.
-async function setVisible<R>(db: D1Database, target: { entry: number; sighting?: number | null }, { hidden, removed = false, reason }: Visibility, who: Who, summary: string | null,
+async function setVisible<R>(db: D1Database, target: { entry: number; sighting?: number | null }, { hidden, removed = false, reason, unseen = false }: Visibility, who: Who, summary: string | null,
   refuse: (entry: Entry | null, sighting: Sighting | null, sightings: Sighting[], mark: number) => R | null | Promise<R | null>, also: readonly D1PreparedStatement[] = []): Promise<R | 'done'> {
   for (let attempt = 0; ; attempt++) {
     const mark = await revisionMark(db, target.entry)
@@ -2288,7 +2309,7 @@ async function setVisible<R>(db: D1Database, target: { entry: number; sighting?:
       nextSightings)
     const update = sighting
       ? db.prepare('UPDATE sightings SET hidden_at = ?, removed_by = ? WHERE id = ? AND entry_id = ?').bind(at, removed && hidden ? who.actor : null, sighting.id, target.entry)
-      : db.prepare('UPDATE entries SET hidden_at = ?, removed_by = ?, check_id = NULL WHERE id = ?').bind(at, removed && hidden ? who.actor : null, target.entry)
+      : db.prepare('UPDATE entries SET hidden_at = ?, removed_by = ?, check_id = CASE WHEN ? THEN check_id END WHERE id = ?').bind(at, removed && hidden ? who.actor : null, Number(unseen), target.entry)
     try {
       await db.batch([
         checkMark(db, target.entry, mark, who), update,
@@ -2297,6 +2318,7 @@ async function setVisible<R>(db: D1Database, target: { entry: number; sighting?:
         checkChanged(db, target.entry, who),
         revision(db, who, { entry: target.entry, sighting: target.sighting, kind: hidden ? 'hide' : 'unhide', rev: 0, snapshot: JSON.stringify(removed ? { removed: true, reason } : {}), summary }),
         ...also,
+        ...(!sighting && isWaiting(entry) ? [db.prepare('UPDATE checks SET waiting = waiting - 1 WHERE id = ?').bind(entry.check_id)] : []),
         ...index,
         recount(db, target.entry),
         ...sourceCitationsRefreshStatements(db, target.entry),
@@ -2336,21 +2358,31 @@ export async function removeEntry(db: D1Database, id: number, baseRev: number, w
   return result
 }
 
-/** Settles a record that waits for a moderator: shown, or its number retired with a reason. The check counts the records
- * shown one after the other and ends at `ends`. */
-export const settleWaiting = (db: D1Database, id: number, check: number, who: Who, verdict: { pass: true; ends: number } | { pass: false; reason: RetireReason; note: string | null }): Promise<RetireResult> =>
-  setVisible(db, { entry: id }, verdict.pass ? { hidden: false } : { hidden: true, removed: true, reason: verdict.reason }, who, verdict.pass ? null : verdict.note, entry => {
+/** Settles a record that waits for a moderator: shown, or its number retired with a reason and what it held kept unseen. The
+ * check counts the records shown one after the other and ends at `ends`. A record changed after `version` stays as it is. */
+export async function settleWaiting(db: D1Database, id: number, check: number, version: number, who: Who, verdict: { pass: true; ends: number } | { pass: false; reason: RetireReason; note: string | null }): Promise<RetireResult> {
+  const refuse = async (entry: Entry | null) => {
     if (!verdict.pass && verdict.reason === 'other' && !verdict.note?.trim()) return 'reason' as const
-    return !entry || entry.check_id !== check || !entry.hidden_at ? 'missing' as const : null
-  }, [verdict.pass
+    if (!entry || entry.check_id !== check || !isWaiting(entry)) return 'missing' as const
+    return (await db.prepare('SELECT max(id) AS id FROM revisions WHERE entry_id = ?').bind(id).first<{ id: number }>())!.id === version ? null : 'conflict' as const
+  }
+  if (verdict.pass) {
+    const entry = await getEntryRow(db, id), refused = await refuse(entry)
+    if (refused) return refused
+    // Its tags are the contributor's own.
+    await ensureTags(db, tagsNamed(await claimRows(db, id)), { ...who, actor: entry!.created_by })
+  }
+  return setVisible(db, { entry: id }, verdict.pass ? { hidden: false } : { hidden: true, removed: true, reason: verdict.reason, unseen: true }, who, verdict.pass ? null : verdict.note, refuse, [verdict.pass
     ? db.prepare('UPDATE checks SET streak = streak + 1, ended_at = CASE WHEN streak + 1 >= ?2 THEN ?3 END WHERE id = ?1 AND ended_at IS NULL').bind(check, verdict.ends, now())
     : db.prepare('UPDATE checks SET streak = 0 WHERE id = ? AND ended_at IS NULL').bind(check)])
+}
 
 /** Puts a contributor-removed record back into the catalogue. One a moderator hid stays hidden. `expected` is
  * the removal whoever allowed the change read, from `retiredAt`: one made since is another. */
 export async function putBackEntry(db: D1Database, id: number, who: Who, expected?: number | null): Promise<RemoveResult> {
   const result: RemoveResult = await setVisible(db, { entry: id }, { hidden: false, removed: true }, who, null, async entry => {
-    if (!entry || !entry.hidden_at || !entry.removed_by) return 'missing' as const
+    // What a moderator did not pass was never shown, so only a moderator shows it.
+    if (!entry || !entry.hidden_at || !entry.removed_by || entry.check_id !== null && !await isModerator(db, who.actor)) return 'missing' as const
     if (entry.merged_into) return 'merged' as const
     return expected === undefined || await retiredAt(db, id) === expected ? null : 'conflict' as const
   })
@@ -2361,7 +2393,7 @@ export async function putBackEntry(db: D1Database, id: number, who: Who, expecte
 // Takes a sighting off its record. A record keeps at least one, so its last is moved or edited instead.
 export const removeSighting = (db: D1Database, entryId: number, id: number, baseRev: number, who: Who, summary: string | null): Promise<RemoveResult> =>
   setVisible(db, { entry: entryId, sighting: id }, { hidden: true, removed: true }, who, summary, async (entry, sighting, sightings) => {
-    if (!entry || entry.hidden_at || !sighting || sighting.hidden_at) return 'missing' as const
+    if (!entry || !sighting || sighting.hidden_at || await closedTo(db, entry, who.actor)) return 'missing' as const
     if (entry.merged_into) return 'merged' as const
     if (sighting.rev !== baseRev) return 'conflict' as const
     const left = sightings.filter(other => other.id !== id && !other.hidden_at)
@@ -2371,8 +2403,8 @@ export const removeSighting = (db: D1Database, entryId: number, id: number, base
 
 /** Puts a removed sighting back on its record. One a moderator hid stays hidden. */
 export const putBackSighting = (db: D1Database, entryId: number, id: number, who: Who): Promise<RemoveResult> =>
-  setVisible(db, { entry: entryId, sighting: id }, { hidden: false, removed: true }, who, null, (entry, sighting) => {
-    if (!entry || entry.hidden_at || !sighting?.hidden_at || !sighting.removed_by) return 'missing' as const
+  setVisible(db, { entry: entryId, sighting: id }, { hidden: false, removed: true }, who, null, async (entry, sighting) => {
+    if (!entry || !sighting?.hidden_at || !sighting.removed_by || await closedTo(db, entry, who.actor)) return 'missing' as const
     return entry.merged_into ? 'merged' as const : null
   })
 
@@ -3767,7 +3799,7 @@ export async function history(db: D1Database, entry: number, before?: number | n
   return results
 }
 
-const FEED_COLUMNS = `${REVISION_COLUMNS}, ${WHO_COLUMNS}, e.cover_key, e.ids, s.rev AS sighting_rev, (s.removed_by IS NOT NULL OR e.removed_by IS NOT NULL) AS removed, ((e.hidden_at IS NULL OR e.removed_by IS NOT NULL) AND e.merged_into IS NULL AND (r.sighting_id IS NULL OR (s.id IS NOT NULL AND (s.hidden_at IS NULL OR s.removed_by IS NOT NULL)))) AS visible`
+const FEED_COLUMNS = `${REVISION_COLUMNS}, ${WHO_COLUMNS}, e.cover_key, e.ids, s.rev AS sighting_rev, (s.removed_by IS NOT NULL OR e.removed_by IS NOT NULL) AS removed, ((e.hidden_at IS NULL OR e.removed_by IS NOT NULL AND e.check_id IS NULL) AND e.merged_into IS NULL AND (r.sighting_id IS NULL OR (s.id IS NOT NULL AND (s.hidden_at IS NULL OR s.removed_by IS NOT NULL)))) AS visible`
 const FEED_JOINS = `CROSS JOIN entries e ON e.id = r.entry_id LEFT JOIN sightings s ON s.id = r.sighting_id AND s.entry_id = r.entry_id ${WHO('r.actor')}`
 
 /** Whose changes the history lists: everyone's, agents' or people's. */
@@ -3821,7 +3853,7 @@ type Scanned = FeedLine & { actor: string; by_id: string; by_name: string; by_ag
 export type FeedScope = { where: string; binds: (string | number)[] }
 export type FeedCursor = { before?: number | null; after?: number | null; flat?: boolean }
 
-const LINE_COLUMNS = `r.id, r.entry_id, r.sighting_id, CASE WHEN r.kind IN ('hide', 'unhide') AND json_extract(r.snapshot, '$.removed') THEN CASE WHEN r.sighting_id IS NULL THEN CASE r.kind WHEN 'hide' THEN 'remove_record' ELSE 'put_back_record' END ELSE CASE r.kind WHEN 'hide' THEN 'remove' ELSE 'put_back' END END ELSE r.kind END AS kind, CASE WHEN r.redacted_at IS NULL THEN r.summary END AS summary, r.at, r.actor, ${WHO_COLUMNS}, e.ids, (s.removed_by IS NOT NULL OR e.removed_by IS NOT NULL) AS removed, ((e.hidden_at IS NULL OR e.removed_by IS NOT NULL) AND e.merged_into IS NULL AND (r.sighting_id IS NULL OR (s.id IS NOT NULL AND (s.hidden_at IS NULL OR s.removed_by IS NOT NULL)))) AS visible`
+const LINE_COLUMNS = `r.id, r.entry_id, r.sighting_id, CASE WHEN r.kind IN ('hide', 'unhide') AND json_extract(r.snapshot, '$.removed') THEN CASE WHEN r.sighting_id IS NULL THEN CASE r.kind WHEN 'hide' THEN 'remove_record' ELSE 'put_back_record' END ELSE CASE r.kind WHEN 'hide' THEN 'remove' ELSE 'put_back' END END ELSE r.kind END AS kind, CASE WHEN r.redacted_at IS NULL THEN r.summary END AS summary, r.at, r.actor, ${WHO_COLUMNS}, e.ids, (s.removed_by IS NOT NULL OR e.removed_by IS NOT NULL) AS removed, ((e.hidden_at IS NULL OR e.removed_by IS NOT NULL AND e.check_id IS NULL) AND e.merged_into IS NULL AND (r.sighting_id IS NULL OR (s.id IS NOT NULL AND (s.hidden_at IS NULL OR s.removed_by IS NOT NULL)))) AS visible`
 
 export const globalScope = (by: HistoryBy = null): FeedScope => ({ where: by === 'agent' ? 'r.agent = 1 AND ' : by === 'person' ? 'r.agent = 0 AND ' : '', binds: [] })
 export const personScope = (id: string): FeedScope => ({ where: 'r.actor IN (SELECT id FROM people WHERE id = ? OR merged_into = ?) AND ', binds: [id, id] })

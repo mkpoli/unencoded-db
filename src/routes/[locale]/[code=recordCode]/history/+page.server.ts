@@ -6,7 +6,8 @@ import { citedBy, notifyIndexNow } from '$lib/server/indexnow'
 import { thank, thankable, thankedOf } from '$lib/server/notifications'
 import { tagList } from '$lib/server/tags'
 import { writer } from '$lib/server/people'
-import { mayPutBack, mayUnmerge, retirementOf, retiring, unmergeable } from '$lib/server/retire'
+import { mayPutBack, mayUnmerge, retirementOf, returning, unmergeable } from '$lib/server/retire'
+import { closedTo, isWaiting, unseenBy } from '$lib/server/waiting'
 import { attachPreviousSnapshots, entrySnapshot, revisionDates, revisionFields, sightingSnapshot } from '$lib/server/revisions'
 import { positiveId, recordIdParam } from '../../../_submission.server'
 import type { Actions, PageServerLoad } from './$types'
@@ -16,7 +17,7 @@ export const load: PageServerLoad = async (event) => {
   if (!id) error(404)
   const db = env(event).DB
   const found = await getEntry(db, id)
-  if (!found || (found.entry.hidden_at && !found.entry.removed_by)) error(404)
+  if (!found || (found.entry.hidden_at && !found.entry.removed_by && !isWaiting(found.entry)) || await unseenBy(db, found.entry, event.locals?.person?.id)) error(404)
   const merged = Boolean(found.entry.merged_into)
   if (merged && !await retirementOf(db, id)) error(404)
   const removedEntry = Boolean(found.entry.hidden_at && found.entry.removed_by)
@@ -38,7 +39,7 @@ export const load: PageServerLoad = async (event) => {
       removed: removedEntry || (sighting_id !== null && removedRevs.has(sighting_id)),
     }))
   const rows = await attachPreviousSnapshots(db, mapped, { contiguous: true, hasOlder: next !== null })
-  const standing = removedEntry ? await retiring(db, viewer, found.entry.removed_by) : null
+  const standing = removedEntry ? await returning(db, viewer, found.entry) : null
   // Nothing parts from a number out of use until that number stands again.
   const parts = removedEntry || merged ? [] : duplicates
   const joined = await unmergeable(db, viewer, parts)
@@ -53,7 +54,7 @@ export const actions: Actions = {
     if (!id) error(404)
     const db = env(event).DB
     const found = await getEntry(db, id)
-    if (!found || found.entry.hidden_at || found.entry.merged_into) error(404)
+    if (!found || found.entry.merged_into || await closedTo(db, found.entry, event.locals.person?.id)) error(404)
     const form = await event.request.formData()
     const baseRev = positiveId(String(form.get('rev') ?? ''))
     const revisionId = positiveId(String(form.get('revision') ?? ''))
@@ -114,7 +115,7 @@ export const actions: Actions = {
     if (!found || found.entry.merged_into) error(404)
     if (!form.has('sighting')) {
       if (!found.entry.hidden_at || !found.entry.removed_by) error(404)
-      if (!mayPutBack(await retiring(db, event.locals.person, found.entry.removed_by))) error(403)
+      if (!mayPutBack(await returning(db, event.locals.person, found.entry))) error(403)
       const person = await writer(event, db)
       if (await putBackEntry(db, id, { actor: person.id, ip: await ipHash(event) }, retired) !== 'done') error(409)
       notifyIndexNow(event, { entries: [id] })
@@ -123,7 +124,7 @@ export const actions: Actions = {
     const sightingId = positiveId(String(form.get('sighting') ?? ''))
     if (!sightingId) error(404)
     const sighting = found.sightings.find(s => s.id === sightingId && s.hidden_at && s.removed_by)
-    if (found.entry.hidden_at || !sighting) error(404)
+    if (!sighting || await closedTo(db, found.entry, event.locals.person?.id)) error(404)
     const person = await writer(event, db)
     if (await putBackSighting(db, id, sightingId, { actor: person.id, ip: await ipHash(event) }) !== 'done') error(404)
     notifyIndexNow(event, { entries: [id], sources: citedBy(sighting) })

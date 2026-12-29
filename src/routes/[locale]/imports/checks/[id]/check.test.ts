@@ -1,12 +1,15 @@
 import { expect, test } from 'bun:test'
 import { newClaim } from '$lib/claims'
 import { recordCode } from '$lib/code'
-import { checkOf, startCheck } from '$lib/server/checks'
+import { checkOf, startCheck, versionOf } from '$lib/server/checks'
 import { createEntry, getEntry, type EntryFields, type SightingFields } from '$lib/server/entries'
 import { createPerson, startSession, type Person } from '$lib/server/people'
 import { openTestDb } from '$lib/server/testdb'
 import { actions as split } from '../../../[code=recordCode]/sighting/[sighting]/split/+page.server'
-import { load as loadRecord } from '../../../[code=recordCode]/+page.server'
+import { actions as recordActions, load as loadRecord } from '../../../[code=recordCode]/+page.server'
+import { load as loadHistory } from '../../../[code=recordCode]/history/+page.server'
+import { actions as addEvidence, load as loadAdd } from '../../../[code=recordCode]/sighting/new/+page.server'
+import { load as loadEvidence } from '../../../[code=recordCode]/sighting/[sighting]/edit/+page.server'
 import { load as loadModerate } from '../../../moderate/+page.server'
 import { actions as personActions, load as loadPerson } from '../../../u/[id]/+page.server'
 import { load as loadImports } from '../../+page.server'
@@ -37,13 +40,14 @@ async function world() {
   expect(await startCheck(db, maker.id, moderator, 'Name the page')).toBe('done')
   const check = (await checkOf(db, maker))!.id
   const picture = { image_key: KEY, thumb_key: KEY, image_type: 'image/webp', image_w: 10, image_h: 10, box: null }
-  const id = await createEntry(db, fields('⿰山東'), sighting, [picture], { actor: maker.id, ip: null }, [], null, check)
+  const id = await createEntry(db, fields('⿰山東'), sighting, [picture], { actor: maker.id, ip: null })
   return { db, maker, other, moderator, event, open, check, id }
 }
 const refused = (status: number) => ({ status })
+const seen = async (db: D1Database, id: number) => String((await versionOf(db, id)).version)
 
 test('a waiting record and its list are read by their contributor and moderators only', async () => {
-  const { maker, other, moderator, event, check, id } = await world()
+  const { db, maker, other, moderator, event, check, id } = await world()
   for (const person of [null, other]) {
     await expect(loadRecord(event(person, { code: recordCode(id) }))).rejects.toMatchObject(refused(404))
     await expect(load(event(person, { id: String(check) }))).rejects.toMatchObject(refused(404))
@@ -55,6 +59,7 @@ test('a waiting record and its list are read by their contributor and moderators
     expect((await loadImports(event(person)) as any).checks).toMatchObject([{ id: check, waiting: 1 }])
   }
   // A banned moderator reads as anybody else.
+  await db.prepare("UPDATE people SET banned_at = '2026-01-01' WHERE id = ?").bind(moderator.id).run()
   await expect(load(event({ ...moderator, banned: true }, { id: String(check) }))).rejects.toMatchObject(refused(404))
 })
 
@@ -71,7 +76,7 @@ test('the picture of a waiting record opens for the same people, and is kept in 
     expect(answer.status).toBe(200)
     expect(answer.headers.get('cache-control')).toBe('private, no-store')
   }
-  await expect(actions.pass(event(moderator, { id: String(check) }, { entry: String(id) }))).rejects.toMatchObject(refused(303))
+  await expect(actions.pass(event(moderator, { id: String(check) }, { entry: String(id), version: await seen(db, id) }))).rejects.toMatchObject(refused(303))
   const shown = await ask(null)
   expect(shown.status).toBe(200)
   expect(shown.headers.get('cache-control')).toContain('public')
@@ -80,12 +85,16 @@ test('the picture of a waiting record opens for the same people, and is kept in 
 test('only a moderator passes or refuses, and a refusal needs a reason', async () => {
   const { db, maker, moderator, event, check, id } = await world()
   const params = { id: String(check) }
-  for (const action of [actions.pass, actions.refuse]) await expect(action(event(maker, params, { entry: String(id), reason: 'none' }))).rejects.toMatchObject(refused(403))
-  expect(await actions.refuse(event(moderator, params, { entry: String(id), reason: 'other', summary: ' ' }))).toMatchObject({ status: 400, data: { error: 'reason', entry: id } })
+  for (const action of [actions.pass, actions.refuse]) await expect(action(event(maker, params, { entry: String(id), version: await seen(db, id), reason: 'none' }))).rejects.toMatchObject(refused(403))
+  expect(await actions.refuse(event(moderator, params, { entry: String(id), version: await seen(db, id), reason: 'other', summary: ' ' }))).toMatchObject({ status: 400, data: { error: 'reason', entry: id } })
   expect((await getEntry(db, id))!.entry.check_id).toBe(check)
-  await expect(actions.refuse(event(moderator, params, { entry: String(id), reason: 'none', summary: 'No page' }))).rejects.toMatchObject(refused(303))
-  expect(await loadRecord(event(null, { code: recordCode(id) }))).toMatchObject({ removed: true, waiting: null, removal: { reason: 'none', note: 'No page' } })
-  await expect(actions.pass(event(moderator, params, { entry: String(id) }))).rejects.toMatchObject(refused(404))
+  await expect(actions.refuse(event(moderator, params, { entry: String(id), version: await seen(db, id), reason: 'none', summary: 'No page' }))).rejects.toMatchObject(refused(303))
+  expect(await loadRecord(event(null, { code: recordCode(id) }))).toMatchObject({ removed: true, waiting: null, removal: { reason: 'none', note: 'No page' }, mayPutBack: false })
+  // What it held was never shown, and its history does not show it now.
+  await expect(loadHistory(event(null, { code: recordCode(id) }))).rejects.toMatchObject(refused(404))
+  expect(await loadHistory(event(maker, { code: recordCode(id) }))).toMatchObject({ mayPutBack: false })
+  expect(await loadHistory(event(moderator, { code: recordCode(id) }))).toMatchObject({ mayPutBack: true })
+  await expect(actions.pass(event(moderator, params, { entry: String(id), version: await seen(db, id) }))).rejects.toMatchObject(refused(404))
 })
 
 test('a moderator starts and lifts a check on the page of a person, and the list of hidden records leaves out those that wait', async () => {
@@ -109,4 +118,23 @@ test('a person under a check makes no new record of evidence that is shown alrea
   const { db, maker, event, open } = await world()
   const seen = (await getEntry(db, open))!.sightings[0]
   await expect(split.default(event(maker, { code: recordCode(open), sighting: String(seen.id) }, { rev: String(seen.rev) }))).rejects.toMatchObject({ status: 403, body: { message: 'checked' } })
+})
+
+test('the contributor corrects a waiting record on its pages, and the moderator is asked to look again', async () => {
+  const { db, maker, other, moderator, event, check, id } = await world()
+  const code = recordCode(id), looked = await seen(db, id), piece = (await getEntry(db, id))!.sightings[0]
+  await expect(recordActions.edit(event(other, { code }, { rev: '1', ids: '⿰山西' }))).rejects.toMatchObject(refused(404))
+  await expect(loadAdd(event(other, { code }))).rejects.toMatchObject(refused(404))
+  await expect(loadEvidence(event(other, { code, sighting: String(piece.id) }))).rejects.toMatchObject(refused(404))
+  await expect(loadHistory(event(other, { code }))).rejects.toMatchObject(refused(404))
+  expect(await loadEvidence(event(maker, { code, sighting: String(piece.id) }))).toMatchObject({ id })
+  expect(await loadAdd(event(maker, { code }))).toMatchObject({ id })
+  await Bun.sleep(2)
+  await expect(recordActions.edit(event(maker, { code }, { rev: '1', ids: '⿰山西' }))).rejects.toMatchObject(refused(303))
+  await expect(addEvidence.default(event(maker, { code }, { title: 'Second', place: 'Second', page: '7', url: 'https://example.test/2' }))).rejects.toMatchObject(refused(303))
+  expect(await loadRecord(event(moderator, { code }))).toMatchObject({ waiting: { check, changed_at: expect.any(String) }, entry: { ids: '⿰山西' } })
+  expect(await actions.pass(event(moderator, { id: String(check) }, { entry: String(id), version: looked }))).toMatchObject({ status: 409, data: { error: 'stale', code } })
+  expect((await getEntry(db, id))!.entry.check_id).toBe(check)
+  await expect(actions.pass(event(moderator, { id: String(check) }, { entry: String(id), version: await seen(db, id) }))).rejects.toMatchObject(refused(303))
+  expect(await loadRecord(event(null, { code }))).toMatchObject({ removed: false, waiting: null, entry: { ids: '⿰山西' } })
 })
