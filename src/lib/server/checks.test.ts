@@ -2,10 +2,11 @@ import { expect, test } from 'bun:test'
 import type { RequestEvent } from '@sveltejs/kit'
 import { newClaim } from '$lib/claims'
 import { checkOf, checksPage, endCheck, getCheck, passWaiting, refuseWaiting, startCheck, waitingEntries } from './checks'
-import { counts, createEntry, getEntry, setHidden, type EntryFields, type SightingFields } from './entries'
+import { counts, createEntry, getEntry, globalScope, personScope, setHidden, type EntryFields, type SightingFields } from './entries'
 import { guardWrite, ipHash } from './guard'
 import { findOrCreateImport, getImport } from './imports'
 import { createPerson, joinPerson, type Person } from './people'
+import { feedPage } from './revisions'
 import { openTestDb } from './testdb'
 
 const fields = (value: string): EntryFields => ({ claims: [newClaim('ids', value)], description: null, radical: null, strokes: null })
@@ -108,4 +109,15 @@ test('a check goes with the person into an account, spares moderators, and asks 
   expect(await ask(account)).toBeNull()
   await joinPerson(db, maker.id, account.id)
   expect(await checkOf(db, account)).not.toBeNull()
+})
+
+test('the public changes say nothing of a waiting record until it is passed', async () => {
+  const { db, maker, moderator, who, add } = await world()
+  await startCheck(db, maker.id, moderator, 'Sources')
+  const check = (await checkOf(db, maker))!.id, id = await add('⿰山東')
+  const cursor = { before: null, after: null, flat: true }
+  const told = async () => JSON.stringify([await feedPage(db, globalScope(), cursor), await feedPage(db, personScope(maker.id), cursor)]).includes('山東')
+  expect(await told()).toBe(false)
+  await passWaiting(db, id, check, who)
+  expect(await told()).toBe(true)
 })
