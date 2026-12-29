@@ -10,7 +10,7 @@ export const load: PageServerLoad = async (event) => {
   if (!id) error(404)
   const found = await entryStemma(env(event).DB, id)
   if (!found) error(404)
-  if (found.entry.merged_into) redirect(302, `/${event.params.locale}/${recordCode(found.entry.merged_into)}/stemma`)
+  if (found.entry.merged_into) redirect(302, `/${event.params.locale}/${recordCode(id)}`)
   return {
     id,
     entry: found.entry,

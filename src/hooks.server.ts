@@ -99,7 +99,7 @@ export const handle: Handle = async ({ event, resolve }) => {
     if (!agent) {
       const limit = writeLimitFor(event)
       if (!limit) return new Response('Not Found', { status: 404 })
-      await guardWrite(event, limit, moderationAction(event))
+      await guardWrite(event, limit, moderationAction(event), false)
     }
     const request = await limitWriteBody(event.request, agent || event.route.id?.startsWith('/oauth/') ? MAX_AGENT_BODY : PICTURE_FORMS.has(event.route.id ?? '') ? MAX_PICTURES_BODY : undefined)
     if (!request) return new Response('Payload Too Large', { status: 413 })

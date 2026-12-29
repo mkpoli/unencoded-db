@@ -3,6 +3,7 @@
   // A post link fills the place, quotation and author from the post, and hands its photos to `onphotos`. When the
   // post's author names the book the picture is from, the book becomes the source and the post the last via of the chain.
   import { quotations, QUOTATIONS_MAX, type Quotation } from '$lib/quotations'
+  import CheckPill from './CheckPill.svelte'
   import SourceTitleField from './SourceTitleField.svelte'
   import PublisherField from './PublisherField.svelte'
   import ContainerField from './ContainerField.svelte'
@@ -25,7 +26,7 @@
 
   type Sibling = { id: number; title: string | null; place: string; report_date: string | null; original_date: string | null }
   type BatchSibling = { place: number; label: string; report_date?: string | null; original_date?: string | null }
-  let { values = {}, siblings = [], batchSiblings = [], onphotos, onsource, ondates, onready }: { values?: Partial<SightingFields>; siblings?: readonly Sibling[]; batchSiblings?: readonly BatchSibling[]; onphotos?: (files: File[] | null) => void; onsource?: (sourceId: number | null) => void; ondates?: (dates: { report_date: string | null; original_date: string | null }) => void; onready?: (busy: boolean) => void } = $props()
+  let { values = {}, made = false, siblings = [], batchSiblings = [], onphotos, onsource, ondates, onready }: { values?: Partial<SightingFields>; made?: boolean; siblings?: readonly Sibling[]; batchSiblings?: readonly BatchSibling[]; onphotos?: (files: File[] | null) => void; onsource?: (sourceId: number | null) => void; ondates?: (dates: { report_date: string | null; original_date: string | null }) => void; onready?: (busy: boolean) => void } = $props()
   const uid = $props.id()
   const selected = $derived(new Set(parseSightingTypes(values.types)))
   const appears = $derived(new Set(parseContexts(values.contexts)))
@@ -51,6 +52,8 @@
   let volume = $state(untrack(() => values.volume ?? ''))
   let number = $state(untrack(() => values.number ?? ''))
   let closeness = $state(untrack(() => values.closeness ?? ''))
+  let reactionBy = $state(untrack(() => values.reaction_by ?? '')), reactionWhere = $state(untrack(() => values.reaction_where ?? ''))
+  let selfMade = $state(untrack(() => made || Boolean(values.reaction_by || values.reaction_where)))
 
   // The chain, nearest the cited work first. One empty row is always there to fill.
   type Row = { key: number; url: string; title: string; author: string; publisher: string; date: string; container: string; kind: string; publicationKind: string; volume: string; number: string; quote: string; pictures: readonly ViaPicture[] }
@@ -427,6 +430,15 @@
     {/each}
   </div>
 </fieldset>
+<div class="self-made">
+  <CheckPill name="self_made" value="1" label={t('field.selfMade')} checked={selfMade} onchange={on => selfMade = on} />
+  {#if selfMade}
+    <div class="grid-2">
+      <div class="field"><label class="required" for="{uid}-reaction_by">{t('field.reactionBy')}</label><input id="{uid}-reaction_by" class="input" name="reaction_by" bind:value={reactionBy} maxlength="300" required /></div>
+      <div class="field"><label class="required" for="{uid}-reaction_where">{t('field.reactionWhere')}</label><input id="{uid}-reaction_where" class="input" name="reaction_where" bind:value={reactionWhere} maxlength="500" required /></div>
+    </div>
+  {/if}
+</div>
 <details class="more" bind:open>
   <summary>{t('field.source')}</summary>
   <div class="grid-2">
@@ -641,6 +653,8 @@
 </details>
 
 <style>
+  .self-made { display: flex; flex-direction: column; align-items: flex-start; gap: 12px }
+  .self-made .grid-2 { align-self: stretch }
   .read:empty { position: absolute }
   .read { font-size: 13px; font-variant-numeric: tabular-nums; color: var(--ink) }
   .types { container: evidence-types / inline-size; display: flex; flex-direction: column; min-width: 0; margin: 0; padding: 0; border: 0 }

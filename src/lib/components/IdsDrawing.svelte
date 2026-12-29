@@ -342,13 +342,14 @@
   .stage :global(.ids-preview-large:has(svg:focus-visible)) { outline: 3px solid var(--focus-ring); outline-offset: 2px }
   /* The badge speaks only when the composer could not draw the description as written. */
   .stage :global(.ids-preview:is([data-label='draft'], [data-label='loading'], [data-label='final']) .ids-preview-meta) { display: none }
-  /* The face being adjusted over a row of the other four, as wide as it is. */
+  /* The face being adjusted over the other five, as wide as they are. A column is never narrower than the
+     longest name, so no name breaks inside a word. */
   .faces { display: flex; flex-direction: column; gap: 10px; min-width: 0 }
   .main { --face-size: 100%; --face-plate: transparent }
-  .others { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px }
+  .others { display: grid; grid-template-columns: repeat(auto-fit, minmax(62px, 1fr)); gap: 6px }
   .others :global(.face) { --face-size: 100% }
   .others :global(.name) { font-size: 11px }
-  /* Where the drawing is wider than its column, as on a phone, the four sit two by two beside the large
+  /* Where the drawing is wider than its column, as on a phone, the five sit two by two beside the large
      face, so the description's field stays near. The face being adjusted keeps the whole width. */
   @container drawing (inline-size > 260px) {
     .drawing:not(.adjusting) .faces { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 8px }

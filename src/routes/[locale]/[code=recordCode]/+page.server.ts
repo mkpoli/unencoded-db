@@ -5,7 +5,7 @@ import { error, fail, redirect, type RequestEvent } from '@sveltejs/kit'
 import { addComment, cleanComment, commentsOf, setCommentHidden } from '$lib/server/comments'
 import { isDescription } from 'ids-input'
 import { cleanIds, encodedCharacter } from '$lib/ids'
-import { earliestSighting, editEntry, evidenceOrder, getEntry, putBackEntry, radicalCounts, readEntryFields } from '$lib/server/entries'
+import { earliestSighting, editEntry, evidenceOrder, getEntry, putBackEntry, radicalCounts, readEntryFields, retiredAt, tagsUnproven } from '$lib/server/entries'
 import { readNewTag } from '$lib/tags'
 import { encodingsOf, newClaim, shapeCodeClaimsOf, valuesOf } from '$lib/claims'
 import { resolveShapeCodes, type ResolvedShapeCode } from '$lib/server/shape-codes'
@@ -13,11 +13,14 @@ import { filedUnder, radicalPath } from '$lib/radicals'
 import { env, guardWrite, ipHash } from '$lib/server/guard'
 import { setEntryReviewed } from '$lib/server/imports'
 import { notifyIndexNow } from '$lib/server/indexnow'
+import { proposedBack } from '$lib/server/restore'
 import { writer } from '$lib/server/people'
 import { relatedRecords } from '$lib/server/related-records'
+import { mayPutBack, retirementOf, retiring } from '$lib/server/retire'
 import { archivesOfSources } from '$lib/server/source-archives'
 import { irgSourcesFor } from '$lib/server/unihan'
 import { positiveId, recordIdParam } from '../../_submission.server'
+import { isSourceless } from '$lib/warning'
 import type { Actions, PageServerLoad } from './$types'
 
 export const load: PageServerLoad = async (event) => {
@@ -26,15 +29,29 @@ export const load: PageServerLoad = async (event) => {
   const db = env(event).DB
   const found = await getEntry(db, id)
   if (!found || (found.entry.hidden_at && !found.entry.removed_by)) error(404)
-  if (found.entry.merged_into) redirect(302, `/${event.params.locale}/${recordCode(found.entry.merged_into)}`)
-  if (found.entry.hidden_at && found.entry.removed_by) {
-    const removal = await db.prepare(`SELECT r.at, CASE WHEN r.redacted_at IS NULL THEN r.summary END AS summary, r.redacted_at IS NOT NULL AS redacted, COALESCE(m.id, p.id) AS by_id, COALESCE(m.name, p.name) AS by_name
-      FROM revisions r JOIN people p ON p.id = r.actor LEFT JOIN people m ON m.id = p.merged_into
-      WHERE r.entry_id = ? AND r.sighting_id IS NULL AND r.kind = 'hide' ORDER BY r.id DESC LIMIT 1`)
-      .bind(id).first<{ at: string; summary: string | null; redacted: number; by_id: string; by_name: string }>()
+  if (found.entry.merged_into || found.entry.hidden_at) {
+    const removal = await retirementOf(db, id)
+    if (!removal) error(404)
+    const standing = await retiring(db, event.locals.person, removal.kind === 'merged' ? removal.by_id : found.entry.removed_by)
     return {
       removed: true,
-      removal: removal ? { ...removal, redacted: Boolean(removal.redacted) } : null,
+      removal,
+      standing,
+      mayPutBack: mayPutBack(standing),
+      // Whether a source brings the number back, and whether one was added and waits for a moderator.
+      lacksSource: removal.kind === 'removed' && Boolean(removal.reason && isSourceless(removal.reason)),
+      proposedBack: await proposedBack(db, id),
+      // What was added since the number was retired: for the moderators who decide on it.
+      added: event.locals.person?.moderator && !event.locals.person.banned && removal.kind === 'removed'
+        ? found.sightings.filter(s => !s.hidden_at && s.created_at > found.entry.hidden_at!).map(s => ({
+          id: s.id,
+          cited: [
+            { text: [s.author, s.title, s.place, s.publisher, s.report_date, s.page, s.note].filter(Boolean).join(' · '), url: s.url },
+            ...s.vias.map(via => ({ text: [via.author, via.title, via.publisher, via.report_date].filter(Boolean).join(' · '), url: via.url })),
+          ],
+          pictures: [...s.media, ...s.vias.flatMap(via => via.pictures ?? [])].map(picture => ({ image: picture.image_key, thumb: picture.thumb_key })),
+        }))
+        : [],
       dates: new Map<string, never>(),
       archives: new Map<number, never>(),
       idsAdd: null,
@@ -73,7 +90,7 @@ export const load: PageServerLoad = async (event) => {
     .filter(encoding => encoding.charset === 'unicode')
     .map(encoding => encodedCharacter(encoding.code))
     .filter(Boolean)
-  const [comments, related, irgSources] = await Promise.all([
+  const [comments, related, irgSources, standing] = await Promise.all([
     commentsOf(env(event).DB, id, Boolean(event.locals.person?.moderator)),
     relatedRecords(env(event).DB, id, found.claims),
     irgSourcesFor(unicodeChars, {
@@ -81,9 +98,10 @@ export const load: PageServerLoad = async (event) => {
       fetch: event.fetch,
       origin: event.url.origin,
     }),
+    retiring(db, event.locals.person),
   ])
   const derivedShapeCodes = resolveShapeCodes(valuesOf(found.claims, 'ids'), shapeCodeClaimsOf(found.claims))
-  return { removed: false, removal: null, dates, archives, idsAdd, related, about, comments, irgSources, derivedShapeCodes, entry: found.entry, claims: found.claims, sightings, filed, ...(await taxonomy(env(event).DB)), earliest: earliest && { year: earliest.text, kind: earliest.kind, sighting: earliest.sighting.id } }
+  return { removed: false, removal: null, standing, mayPutBack: false, lacksSource: false, proposedBack: false, added: [], dates, archives, idsAdd, related, about, comments, irgSources, derivedShapeCodes, entry: found.entry, claims: found.claims, sightings, filed, ...(await taxonomy(env(event).DB)), earliest: earliest && { year: earliest.text, kind: earliest.kind, sighting: earliest.sighting.id } }
 }
 
 async function commentVisibility(event: RequestEvent, hidden: boolean) {
@@ -119,10 +137,12 @@ export const actions: Actions = {
     const id = recordIdParam(event.params.code)
     if (!id) error(404)
     const { DB } = env(event)
+    const retired = await retiredAt(DB, id)
     const found = await getEntry(DB, id)
     if (!found || !found.entry.hidden_at || !found.entry.removed_by || found.entry.merged_into) error(404)
+    if (!mayPutBack(await retiring(DB, event.locals.person, found.entry.removed_by))) error(403)
     const person = await writer(event, DB)
-    if (await putBackEntry(DB, id, { actor: person.id, ip: await ipHash(event) }) !== 'done') error(404)
+    if (await putBackEntry(DB, id, { actor: person.id, ip: await ipHash(event) }, retired) !== 'done') error(409)
     notifyIndexNow(event, { entries: [id] })
     redirect(303, `/${event.params.locale}/${recordCode(id)}`)
   },
@@ -144,6 +164,7 @@ export const actions: Actions = {
     if (fresh === 'invalid') return fail(400, { error: 'tag', values })
     const rev = positiveId(String(form.get('rev') ?? ''))
     if (!rev || rev !== found.entry.rev) return fail(409, { error: 'conflict', values })
+    if (tagsUnproven(found.claims, values.claims, found.sightings)) return fail(400, { error: 'selfMade', values })
     const person = await writer(event, DB)
     const summary = String(form.get('summary') ?? '').trim().slice(0, 500) || null
     const who = { actor: person.id, ip: await ipHash(event) }

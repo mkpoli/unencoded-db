@@ -53,7 +53,7 @@ export const GET: RequestHandler = async (event) => {
   // after its value, and one that rests on evidence names the rows by their `sighting_id`:
   // `東 (usage) [under: east | cmn:dōng] [evidence: #3 #7]`. The JSON form carries what else a claim holds.
   const entryColumns = ['description', 'status', 'radical', 'strokes'] as const
-  const columns = ['entry_id', ...entryColumns, ...CLAIM_KINDS, 'sighting_id', ...CSV_SIGHTING_FIELDS, 'vias', 'images', 'date_readings', 'cites', 'closeness'] as const
+  const columns = ['entry_id', ...entryColumns, ...CLAIM_KINDS, 'sighting_id', ...CSV_SIGHTING_FIELDS, 'vias', 'images', 'date_readings', 'cites', 'closeness', 'reaction_by', 'reaction_where'] as const
   const said = (claim: Claim) => claim.kind === 'encoding'
     ? `${claim.data?.charset}:${claim.value}`
     : claim.kind === 'document'
@@ -70,7 +70,7 @@ export const GET: RequestHandler = async (event) => {
       ...(claim.under.length ? [`[under: ${scopesOf(claims, claim).map(said).join(' | ')}]`] : []),
       ...(claim.sightings.length ? [`[evidence: ${claim.sightings.map(id => `#${id}`).join(' ')}]`] : []),
     ].join(' ')).join('; '))
-    return sightings.map(sighting => [entry.id, ...entryColumns.map(field => entry[field]), ...stated, sighting?.id, ...CSV_SIGHTING_FIELDS.map(field => field === 'types' ? parseSightingTypes(sighting?.types).join(', ') : field === 'contexts' ? parseContexts(sighting?.contexts).join(', ') : sighting?.[field]), sighting ? JSON.stringify(sighting.vias) : '', sighting?.media.map(image => image.image_key).join('; '), sighting ? JSON.stringify(Object.fromEntries(sightingDates([sighting]).filter((v): v is string => !!v).map(v => [v, dates.get(v) ?? null]))) : '', sighting ? JSON.stringify(sighting.cites ?? []) : '', sighting?.closeness])
+    return sightings.map(sighting => [entry.id, ...entryColumns.map(field => entry[field]), ...stated, sighting?.id, ...CSV_SIGHTING_FIELDS.map(field => field === 'types' ? parseSightingTypes(sighting?.types).join(', ') : field === 'contexts' ? parseContexts(sighting?.contexts).join(', ') : sighting?.[field]), sighting ? JSON.stringify(sighting.vias) : '', sighting?.media.map(image => image.image_key).join('; '), sighting ? JSON.stringify(Object.fromEntries(sightingDates([sighting]).filter((v): v is string => !!v).map(v => [v, dates.get(v) ?? null]))) : '', sighting ? JSON.stringify(sighting.cites ?? []) : '', sighting?.closeness, sighting?.reaction_by, sighting?.reaction_where])
   })
   headers.set('Content-Type', 'text/csv; charset=utf-8')
   return new Response([columns.map(csvCell).join(','), ...rows.map(row => row.map(csvCell).join(','))].join('\r\n') + '\r\n', { headers })

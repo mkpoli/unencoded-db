@@ -1,10 +1,10 @@
 <script lang="ts">
   // One choice among several that exclude each other: a native radio drawn as a pill.
-  let { name, value, label, checked = false, onchange }: { name: string; value: string; label: string; checked?: boolean; onchange?: () => void } = $props()
+  let { name, value, label, checked = false, required = false, onchange }: { name: string; value: string; label: string; checked?: boolean; required?: boolean; onchange?: () => void } = $props()
 </script>
 
 <label class="pill">
-  <input type="radio" {name} {value} {checked} {onchange} />
+  <input type="radio" {name} {value} {checked} {required} {onchange} />
   <span class="dot" aria-hidden="true"></span><span class="text">{label}</span>
 </label>
 

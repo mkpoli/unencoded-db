@@ -70,7 +70,7 @@ test('lists at most 100 open reports and resolves with moderator identity', asyn
   const nextEvent = event(); nextEvent.url = new URL(`https://example.test/en/moderate?reportsAfter=${first.nextReports}&entriesBefore=1&sightingsBefore=1`)
   const second = await load(nextEvent) as any
   expect(second.reports).toHaveLength(100)
-  expect(second.cursors).toEqual({ reportsAfter: 101, entriesBefore: 1, sightingsBefore: 1 })
+  expect(second.cursors).toEqual({ reportsAfter: 101, entriesBefore: 1, sightingsBefore: 1, warningsBefore: null, holdsBefore: null })
   expect(second.hiddenEntries).toHaveLength(0)
   expect(second.nextReports).toBe(202)
   const lastEvent = event(); lastEvent.url = new URL(`https://example.test/en/moderate?reportsAfter=${second.nextReports}`)

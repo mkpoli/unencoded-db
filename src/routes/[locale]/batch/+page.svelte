@@ -1,13 +1,16 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte'
+  import EvidenceRule from '$lib/components/EvidenceRule.svelte'
   import Seo from '$lib/components/Seo.svelte'
   import BatchSharedMark from '$lib/components/BatchSharedMark.svelte'
   import PicturePicker from '$lib/components/PicturePicker.svelte'
   import SightingFields from '$lib/components/SightingFields.svelte'
+  import WarningNotice from '$lib/components/WarningNotice.svelte'
   import SubmitBar from '$lib/components/SubmitBar.svelte'
   import TagFields from '$lib/components/TagFields.svelte'
   import { drawPdfPage, isPdf } from '$lib/pdf'
   import { prepare, thumbnail, type Prepared } from '$lib/picture'
+  import { SELF_MADE_TAG } from '$lib/scripts'
   import { DEFAULT_SCRIPT_TAG } from '$lib/tags'
   import { BATCH_ROWS_MAX, MEDIA_MAX } from '$lib/limits'
   import { overweight } from '$lib/weigh'
@@ -135,6 +138,7 @@
   }
 
   const partial = $derived(form && 'partial' in form ? form.partial : null)
+  const warning = $derived((form && 'warning' in form ? form.warning : null) ?? data.warning)
   const message = $derived(
     heavy
       ? t('error.tooLarge')
@@ -147,7 +151,7 @@
 <svelte:window onpaste={onPaste} />
 <Seo title={t('batch.title')} />
 <div class="page narrow stack">
-  <div class="stack heading"><h1>{t('batch.title')}</h1><p class="muted">{t('batch.intro')}</p></div>
+  <div class="stack heading"><h1>{t('batch.title')}</h1><p class="muted">{t('batch.intro')}</p><EvidenceRule /></div>
   {#if message}<p class="notice bad" role="alert" bind:this={notice}>{message}</p>{/if}
   {#if partial}
     <div class="notice bad stack" role="alert" bind:this={notice}>
@@ -161,6 +165,7 @@
     </div>
   {/if}
   <form class="stack" method="POST" enctype="multipart/form-data" onsubmit={weigh}>
+    {#if warning}<WarningNotice {warning} />{/if}
     {#if seed}<input type="hidden" name="seed" value={seed.id} />{/if}
     <section class="panel stack">
       <div class="field">
@@ -191,7 +196,7 @@
         {#if sharedBad}<p class="notice bad small">{t(sharedBad)}</p>{/if}
       </div>
       <div class="field"><label for="import-name">{t('field.importName')}</label><input id="import-name" class="input" name="import_name" value={values && 'import_name' in values ? values.import_name : ''} maxlength="200" /></div>
-      <SightingFields {values} onready={working => found = working} />
+      <SightingFields {values} made={form?.values?.tags?.includes(SELF_MADE_TAG) ?? false} onready={working => found = working} />
     </section>
     <details class="panel filing">
       <summary class="section-title">{t('field.filing')}</summary>

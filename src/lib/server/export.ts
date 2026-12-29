@@ -196,8 +196,8 @@ const csvCell = (value: unknown) => {
 const ENTRY_COLUMNS = ['description', 'status', 'radical', 'strokes'] as const
 const BULK_ENTRY_COLUMNS = [...ENTRY_COLUMNS, 'created_by_name', 'created_by_agent', 'created_by_model'] as const
 // A column added later goes last, so a reader that counts columns keeps reading the ones it knew.
-export const CSV_SIGHTING_FIELDS = SIGHTING_FIELDS.filter(field => field !== 'closeness')
-const csvColumns = (bulk: boolean) => ['entry_id', ...(bulk ? ['record_code'] as const : []), ...(bulk ? BULK_ENTRY_COLUMNS : ENTRY_COLUMNS), ...CLAIM_KINDS, 'sighting_id', ...CSV_SIGHTING_FIELDS, 'vias', 'images', 'cites', 'closeness']
+export const CSV_SIGHTING_FIELDS = SIGHTING_FIELDS.filter(field => field !== 'closeness' && field !== 'reaction_by' && field !== 'reaction_where')
+const csvColumns = (bulk: boolean) => ['entry_id', ...(bulk ? ['record_code'] as const : []), ...(bulk ? BULK_ENTRY_COLUMNS : ENTRY_COLUMNS), ...CLAIM_KINDS, 'sighting_id', ...CSV_SIGHTING_FIELDS, 'vias', 'images', 'cites', 'closeness', 'reaction_by', 'reaction_where']
 
 const said = (claim: Claim) => claim.kind === 'encoding'
   ? `${claim.data?.charset}:${claim.value}`
@@ -233,6 +233,8 @@ export function csvRows(entries: readonly ExportEntry[], bulk = true) {
       sighting?.media.map(image => image.image_key).join('; '),
       sighting ? JSON.stringify(sighting.cites ?? []) : '',
       sighting?.closeness,
+      sighting?.reaction_by,
+      sighting?.reaction_where,
     ]).map(row => row.map(csvCell).join(',')).join('\r\n') + '\r\n'
   }).join('')
 }
