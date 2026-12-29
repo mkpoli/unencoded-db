@@ -1,5 +1,6 @@
 <script lang="ts">
   import Seo from '$lib/components/Seo.svelte'
+  import { PAUSE_DAYS } from '$lib/hold'
   import { RETIRE_OVER } from '$lib/retire'
   import { RULES_CHANGED } from '$lib/rules'
   import { WARN_AT, WARN_DAYS } from '$lib/warning'
@@ -11,6 +12,7 @@
     { name: 'weak', points: ['rules.weak.1', 'rules.weak.2'] },
     { name: 'retired', points: ['rules.retired.1', 'rules.retired.2', 'rules.retired.3', 'rules.retired.4', 'rules.retired.5'] },
     { name: 'warning', points: ['rules.warning.1', 'rules.warning.2', 'rules.warning.3'] },
+    { name: 'pause', points: ['rules.pause.1', 'rules.pause.2', 'rules.pause.3', 'rules.pause.4'] },
   ] as const
   const WHO = ['anyone', 'over', 'own', 'moderator'] as const
 </script>
@@ -21,7 +23,7 @@
   {#each SECTIONS as section (section.name)}
     <section id={section.name}>
       <h2>{t(`rules.${section.name}.title`)}</h2>
-      <ul>{#each section.points as point (point)}<li>{t(point, { n: WARN_AT, days: WARN_DAYS })}</li>{/each}</ul>
+      <ul>{#each section.points as point (point)}<li>{t(point, { n: WARN_AT, days: WARN_DAYS, first: PAUSE_DAYS[0], later: PAUSE_DAYS[1] })}</li>{/each}</ul>
       {#if section.name === 'retired'}<p><a class="text-link" href={href('/retired')}>{t('retired.title')}</a></p>{/if}
     </section>
   {/each}

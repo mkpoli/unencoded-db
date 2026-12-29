@@ -8,7 +8,7 @@ const EDGE_CACHE_CONTROL = 'public, max-age=300'
 const CLIENT_CACHE_CONTROL = 'private, max-age=30, stale-while-revalidate=60'
 
 // Localized pages that hold account-specific state, forms, or live-only views must never be shared in edge cache.
-const PRIVATE_SUBPATH = /^\/(me|new|batch|moderate|notifications|favourites|fonts)(?:\/|$)|\/(edit|new|move|split|card\.png)$|\/sighting(?:\/|$)/
+const PRIVATE_SUBPATH = /^\/(me|new|batch|moderate|notifications|favourites|fonts)(?:\/|$)|\/(edit|new|move|split|links|remove|duplicate|card\.png)$|\/sighting(?:\/|$)/
 
 export type PageCache = {
   match(request: Request): Promise<Response | undefined>

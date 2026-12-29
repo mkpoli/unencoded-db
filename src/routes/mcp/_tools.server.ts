@@ -23,10 +23,11 @@ import { candidates } from '$lib/server/candidates'
 import { addComment, cleanComment, commentsOf, setCommentHidden } from '$lib/server/comments'
 import { createTag, implyTag, moveTag, noteTag, renameTag, tagList, taxonomy, unimplyTag } from '$lib/server/tags'
 import { exactTagMatches, extractHashTags } from '$lib/tag-search'
+import { holdOf } from '$lib/server/hold'
 import { forgetRefusals, heed, openWarning, recordRefusal } from '$lib/server/warning'
 import { isUnsourced, type Warning } from '$lib/warning'
 import { addSighting, CITATION_FIELDS, citesEvidence, citesThisSite, CiteValidationError, createEntry, describedBy, editEntry, editSighting, editSource, ENTRY_HISTORY_PAGE, getEntry, getEntryRow, getSighting, sightingError, tagsUnproven, getVisibleSource, heldPictures, history, linkedSightings, linkSightings, list, mediaVisible, mergeEntry, mergedInto, moveSighting, namedVias, openReports, preserveHiddenCites, putBackEntry, putBackSighting, rawCitesOfSighting, readBoxes, readCitationFields, readEntryFields, readSightingFields, redactRevision, removeEntry, removeSighting, resolveReport, restoreSighting, sameIds, SEARCH_LENGTH_MAX, SEARCH_TEXT_TERMS_MAX, setHidden, SHARED_SYNC_MAX, SIGHTING_FIELDS, SightingLimitError, SIGHTINGS_MAX, splitSighting, standsAlone, syncLinkedSightings, unmergeEntry, validateBatchCites, validateCiteTargets, viaKey, viaRows, type Cite, type SightingFields, type StoredImage, type ViaPicture, retiredAt, evidenceError } from '$lib/server/entries'
-import { chargeWrites, env, guardWrite, ipHash } from '$lib/server/guard'
+import { chargeWrites, env, guardHold, guardWrite, ipHash } from '$lib/server/guard'
 import { archiveCited } from '$lib/server/archive'
 import { checkInk, checkQuotes, checkReadings, checkRepeats, type MarkedPicture, type View } from '$lib/server/entry-check'
 import { citedBy, notifyIndexNow } from '$lib/server/indexnow'
@@ -118,10 +119,24 @@ const shown = (event: RequestEvent, id: number) => ({ id, code: recordCode(id), 
 
 export const isModerator = (event: RequestEvent) => Boolean(event.locals.person?.moderator && !event.locals.person.banned)
 
-async function guard(event: RequestEvent, limit: 'ADDS' | 'EDITS', moderation = false) {
+// Refuses whoever is paused or stopped, with the reason. `sourcing` is the record a source is added to.
+async function refuseHeld(event: RequestEvent, sourcing: number | null = null) {
+  try { await guardHold(event, sourcing) } catch (cause) {
+    if (!isHttpError(cause)) throw cause
+    if (cause.body.message === 'signin') throw new Refusal(said('signin'))
+    if (cause.body.message === 'held' || cause.body.message === 'stopped') {
+      const hold = await holdOf(env(event).DB, event.locals.person)
+      throw new Refusal([said(cause.body.message), hold?.until && `Until ${hold.until}.`, hold?.note, hold?.records.length && `Records: ${hold.records.map(id => recordCode(id)).join(', ')}.`, `The rules: ${event.url.origin}/en/rules`].filter(Boolean).join(' '))
+    }
+    throw cause
+  }
+}
+
+async function guard(event: RequestEvent, limit: 'ADDS' | 'EDITS', moderation = false, changes = !moderation) {
   if (moderation && !isModerator(event)) {
     throw new Refusal(event.locals.person?.banned ? said('banned') : 'This action requires moderator permission.')
   }
+  if (changes) await refuseHeld(event)
   try { await guardWrite(event, limit, moderation) } catch (cause) {
     if (!isHttpError(cause)) throw cause
     if (cause.status === 403 && moderation && !event.locals.person?.banned) {
@@ -720,7 +735,7 @@ async function addRecord(event: RequestEvent, input: Json) {
   const { DB, MEDIA } = env(event)
   const ids = valuesOf(entry.claims, 'ids')
   const unsourcedAt = async (message: string, counts = true) => {
-    if (counts) await recordRefusal(DB, event.locals.person ?? await agentWriter(event, DB, agentSaid(input)), ids)
+    if (counts) await recordRefusal(DB, event.locals.person ?? await agentWriter(event, DB, agentSaid(input)), ids, await ipHash(event))
     const open = await openWarning(DB, event.locals.person)
     throw new Refusal(open ? `${message} ${warningText(event, open)}` : message)
   }
@@ -778,9 +793,12 @@ async function addRecord(event: RequestEvent, input: Json) {
 }
 
 async function addSightingTo(event: RequestEvent, input: Json) {
-  await guard(event, 'ADDS')
+  await guard(event, 'ADDS', false, false)
   // A number retired for want of a source takes one, and comes back with it.
   const { id, found } = await openRecord(event, input.record, true), retired = Boolean(found.entry.hidden_at)
+  // Whoever is paused may add a source to the records the pause names, and nothing else.
+  await refuseHeld(event, id)
+  const strict = retired || Boolean(event.locals.person && !isModerator(event) && await holdOf(env(event).DB, event.locals.person))
   const { DB, MEDIA } = env(event)
   const mark = retired ? await lacksSource(DB, found.entry) : null
   if (retired && mark === null) throw new Refusal(said('missing'))
@@ -793,7 +811,7 @@ async function addSightingTo(event: RequestEvent, input: Json) {
   if (!seedMedia?.length && !items(merged.pictures).length && !vias.some(row => row?.length) && !keepSeedVias && !citesEvidence(preview)) throw new Refusal(said('evidence'))
   if (citesThisSite(preview)) throw new Refusal(said('ownLink'))
   const own = Boolean(seedMedia?.length || items(merged.pictures).length)
-  const unsourced = retired ? sourceError(preview, own || vias.some(row => row?.length) || keepSeedVias, own) : null
+  const unsourced = strict ? sourceError(preview, own || vias.some(row => row?.length) || keepSeedVias, own) : null
   if (unsourced) throw new Refusal(said(unsourced))
   const badCite = await validateCiteTargets(DB, preview.cites)
   if (badCite) throw new Refusal(said(badCite))
@@ -1182,7 +1200,7 @@ async function unmergeRecord(event: RequestEvent, input: Json) {
 }
 
 async function addCommentTo(event: RequestEvent, input: Json) {
-  await guard(event, 'EDITS')
+  await guard(event, 'EDITS', false, false)
   const { id, found } = await openRecord(event, input.record)
   let about: number | null = null
   if (input.sighting !== undefined && input.sighting !== null) {

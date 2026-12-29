@@ -122,7 +122,7 @@ export const actions: Actions = {
     const made = form.has('self_made')
     const idsOf = (fields: NonNullable<PlannedRow['fields']>) => valuesOf(fields.claims, 'ids')
     const unsourcedAt = async (error: string, index: number, fields: PlannedRow['fields']) => {
-      if (fields && isUnsourced(error)) await recordRefusal(DB, await writer(event, DB), idsOf(fields))
+      if (fields && isUnsourced(error)) await recordRefusal(DB, await writer(event, DB), idsOf(fields), await ipHash(event))
       return reject(400, error, values, index + 1, await openWarning(DB, event.locals.person))
     }
     const rows: PlannedRow[] = []

@@ -33,7 +33,7 @@
       </div>
       <div class="row">{#if data.standing.may}<button class="button primary" type="submit">{t('duplicate.merge')}</button>{:else}<button class="button primary" type="submit">{t('duplicate.propose')}</button><RetireGate label={t('duplicate.merge')} changes={data.standing.changes} signedIn={data.standing.signedIn} />{/if}</div>
     </form>
-    <form method="POST" action="?/apart&of={other.id}" class="stack decision">
+    {#if !data.hold}<form method="POST" action="?/apart&of={other.id}" class="stack decision">
       <input type="hidden" name="of" value={other.id} />
       <div class="grid-2">
         <div class="field">
@@ -49,7 +49,7 @@
         </div>
       </div>
       <div><button class="button" type="submit">{t('duplicate.apart')}</button></div>
-    </form>
+    </form>{/if}
     <a class="text-link back" href={href(`/${recordCode(data.id)}/duplicate`)}>{t('duplicate.other')}</a>
   {:else}
     {#if data.unknown}<p class="notice bad" role="alert">{t('error.missing')}</p>{/if}

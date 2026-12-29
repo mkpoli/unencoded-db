@@ -2,11 +2,12 @@
   // An action on a record's number that this person may not take yet, shown inactive. Pressing it, or resting
   // on it, says why: the changes it takes and the ones they have saved, or that they are not signed in.
   import { RETIRE_OVER } from '$lib/retire'
+  import { page } from '$app/state'
   import { t } from '$lib/t'
 
   let { label, changes, signedIn, link = false }: { label: string; changes: number; signedIn: boolean; link?: boolean } = $props()
   const id = $props.id()
-  const reason = $derived(changes > RETIRE_OVER && !signedIn ? t('nav.signIn') : t('retired.needs', { n: RETIRE_OVER, changes }))
+  const reason = $derived(page.data.hold ? t('hold.gate') : changes > RETIRE_OVER && !signedIn ? t('nav.signIn') : t('retired.needs', { n: RETIRE_OVER, changes }))
 </script>
 
 <button type="button" class={link ? 'gate link' : 'gate button'} style="anchor-name: --{id}-gate" aria-label="{label} · {reason}" title={reason} popovertarget="{id}-gate"><span>{label}</span></button>

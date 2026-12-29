@@ -103,11 +103,11 @@ type Described = readonly string[]
 const trimmed = (ids: Described) => ids.map(item => item.trim())
 
 /** Keeps that a new record was refused for want of a source. The same character counts once, and old ones are dropped unless a warning still names them. */
-export async function recordRefusal(db: D1Database, person: Pick<Person, 'id'>, ids: Described) {
+export async function recordRefusal(db: D1Database, person: Pick<Person, 'id'>, ids: Described, ip: string | null = null) {
   const now = Date.now()
   await db.batch([
     db.prepare(`DELETE FROM refusals WHERE person = ${ACCOUNT} AND at < ?2 AND NOT EXISTS (SELECT 1 FROM warnings WHERE person = ${ACCOUNT} AND ${OPEN})`).bind(person.id, new Date(now - WARN_DAYS * 86_400_000).toISOString()),
-    db.prepare(`INSERT INTO refusals(person, ids, at) VALUES(${ACCOUNT}, ?2, ?3) ON CONFLICT(person, ids) DO UPDATE SET at = excluded.at`).bind(person.id, trimmed(ids)[0] ?? '', new Date(now).toISOString()),
+    db.prepare(`INSERT INTO refusals(person, ids, at, ip_hash) VALUES(${ACCOUNT}, ?2, ?3, ?4) ON CONFLICT(person, ids) DO UPDATE SET at = excluded.at, ip_hash = excluded.ip_hash`).bind(person.id, trimmed(ids)[0] ?? '', new Date(now).toISOString(), ip),
   ])
   await gather(db, person.id)
 }
@@ -143,7 +143,7 @@ export function joinWarnings(db: D1Database, from: string, into: string) {
   const joined = 'EXISTS (SELECT 1 FROM people WHERE id = ?1 AND merged_into = ?2)'
   return [
     db.prepare(`UPDATE warnings SET person = ?2 WHERE person = ?1 AND ${joined}`).bind(from, into),
-    db.prepare(`INSERT INTO refusals(person, ids, at) SELECT ?2, ids, at FROM refusals WHERE person = ?1 AND ${joined} ON CONFLICT(person, ids) DO UPDATE SET at = MAX(at, excluded.at)`).bind(from, into),
+    db.prepare(`INSERT INTO refusals(person, ids, at, ip_hash) SELECT ?2, ids, at, ip_hash FROM refusals WHERE person = ?1 AND ${joined} ON CONFLICT(person, ids) DO UPDATE SET at = MAX(at, excluded.at)`).bind(from, into),
     db.prepare(`DELETE FROM refusals WHERE person = ?1 AND ${joined}`).bind(from, into),
   ]
 }
