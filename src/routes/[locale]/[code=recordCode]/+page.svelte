@@ -452,10 +452,10 @@
           <span class="badge review">{t('review.awaiting')}</span>
         {/if}
       </div>
-      <form method="POST" action="?/review">
+      {#if !held}<form method="POST" action="?/review">
         <input type="hidden" name="reviewed" value={entry.reviewed_at ? '0' : '1'} />
         <button class="button small" class:primary={!entry.reviewed_at} type="submit">{t(entry.reviewed_at ? 'review.unmark' : 'review.markReviewed')}</button>
-      </form>
+      </form>{/if}
     </div>
   {/if}
   <section class="panel stack">

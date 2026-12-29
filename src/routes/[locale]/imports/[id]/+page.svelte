@@ -60,14 +60,14 @@
               <span class="count">{t(record.sightings === 1 ? 'browse.sighting' : 'browse.sightings', { n: record.sightings })}</span>
             </div>
           </div>
-          <form class="action" method="POST" action="?/review">
+          {#if !data.hold}<form class="action" method="POST" action="?/review">
             <input type="hidden" name="entry" value={record.id} />
             <input type="hidden" name="reviewed" value={record.awaitingReview ? '1' : '0'} />
             <input type="hidden" name="view" value={data.view} />
             <button class="button small" class:primary={record.awaitingReview} type="submit">
               {t(record.awaitingReview ? 'review.markReviewed' : 'review.unmark')}
             </button>
-          </form>
+          </form>{/if}
         </li>
       {/each}
     </ul>
