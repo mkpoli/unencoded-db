@@ -791,6 +791,7 @@
   .first-seen:hover { color:var(--ink) }
   .badge.earliest { background:var(--accent-light); color:var(--accent) }
   .badge.review { background:var(--uncertain-badge); color:var(--uncertain-ink) }
+  .import-bar .badge.review { background:var(--surface) }
   .badge.reviewed { background:var(--good-light); color:var(--good) }
   .import-bar { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px 16px; padding:11px 14px; border:1px solid var(--line); border-radius:8px; background:var(--surface-sunken) }
   .import-bar.pending { border-color:color-mix(in srgb, var(--uncertain-ink) 30%, var(--line)); background:var(--uncertain-badge) }
