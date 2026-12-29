@@ -36,7 +36,7 @@ import { abstractPart, abstractStructureRows, assimilationStructures, isOperator
 import { codedRecord, recordCode } from '$lib/code'
 import { encodedCharacter as isSingleEncoded, type RelationKind } from '$lib/related'
 import { PART_RUN_MAX, PART_SPELLINGS_MAX } from '$lib/ids-variants'
-import { BOXES_MAX, MEDIA_MAX } from '$lib/limits'
+import { BOXES_MAX, MEDIA_MAX, STROKES_MAX } from '$lib/limits'
 import { cleanSourceUrl } from '$lib/source-url'
 import { formsOf } from '$lib/forms'
 import { compareDays, dateText, decadeOf, decadeStart, isDecade } from '$lib/dates'
@@ -384,16 +384,30 @@ export async function validateCiteTargets(db: D1Database, cites: readonly Cite[]
 const oneOf = (value: string | null, allowed: readonly string[]) => (value && allowed.includes(value) ? value : null)
 const now = () => new Date().toISOString()
 
-export function readEntryFields(form: FormData, tags: readonly Pick<Tag, 'name' | 'label'>[], base?: Partial<EntryFields>): { fields: EntryFields; error: ClaimError | null } {
-  const strokes = Number.parseInt(String(form.get('strokes') ?? ''), 10)
+export type EntryFieldError = ClaimError | 'strokes'
+
+function parseStrokes(form: FormData, base?: number | null): { value: number | null; error: 'strokes' | null } {
+  if (!form.has('strokes')) return { value: base ?? null, error: null }
+  const raw = form.get('strokes')
+  if (typeof raw !== 'string') return { value: base ?? null, error: 'strokes' }
+  const trimmed = raw.trim()
+  if (!trimmed) return { value: null, error: null }
+  if (!/^\d+$/.test(trimmed)) return { value: base ?? null, error: 'strokes' }
+  const parsed = Number(trimmed)
+  if (!Number.isSafeInteger(parsed) || parsed < 0 || parsed > STROKES_MAX) return { value: base ?? null, error: 'strokes' }
+  return { value: parsed, error: null }
+}
+
+export function readEntryFields(form: FormData, tags: readonly Pick<Tag, 'name' | 'label'>[], base?: Partial<EntryFields>): { fields: EntryFields; error: EntryFieldError | null } {
+  const strokes = parseStrokes(form, base?.strokes)
   const field = (name: 'description' | 'radical', max: number) => form.has(name) ? text(form, name, max) : base?.[name] ?? null
   const read = readClaims(form, tags, base?.claims)
   return {
-    error: read.error,
+    error: strokes.error ?? read.error,
     fields: {
       description: field('description', 20000),
       radical: field('radical', 20),
-      strokes: form.has('strokes') ? (Number.isInteger(strokes) && strokes >= 0 && strokes < 200 ? strokes : null) : base?.strokes ?? null,
+      strokes: strokes.value,
       glyph: form.has('glyph') ? cleanHandGlyph(form.get('glyph')) : cleanHandGlyph(base?.glyph),
       claims: read.claims,
     },
@@ -1932,7 +1946,7 @@ export function entryFieldsOf(raw: string): EntryFields | null {
     const value = JSON.parse(raw)
     if (!value || typeof value !== 'object' || Array.isArray(value) || !Array.isArray(value.claims)) return null
     for (const field of ['description', 'radical'] as const) if (typeof value[field] !== 'string' && value[field] != null) return null
-    if (value.strokes != null && (!Number.isInteger(value.strokes) || value.strokes < 0 || value.strokes >= 200)) return null
+    if (value.strokes != null && (!Number.isInteger(value.strokes) || value.strokes < 0 || value.strokes > STROKES_MAX)) return null
     const claims = parseClaims(value.claims)
     if (!claims) return null
     return { description: value.description ?? null, radical: value.radical ?? null, strokes: value.strokes ?? null, claims }
