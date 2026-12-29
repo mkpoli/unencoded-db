@@ -1847,7 +1847,7 @@ function recordFields(evidence?: Json, key?: Json) {
     },
     description: { type: 'string', description: 'What is notable about the form, in prose.' },
     radical: { type: 'string', description: 'The radical, when the source states one.' },
-    strokes: { type: 'integer', minimum: 0, maximum: STROKES_MAX, description: `Total strokes (0 to ${STROKES_MAX}). Pass null to clear; omit to keep unchanged.` },
+    strokes: { type: ['integer', 'null'], minimum: 0, maximum: STROKES_MAX, description: `Total strokes (0 to ${STROKES_MAX}). Pass null to clear; omit to keep unchanged.` },
     meanings: { type: 'array', items: { type: 'object', required: ['text'], properties: { ...own, text: { type: 'string' }, ...cited } } },
     readings: { type: 'array', items: { type: 'object', required: ['text'], properties: {
       ...own,

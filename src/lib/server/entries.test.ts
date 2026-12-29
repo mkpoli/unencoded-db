@@ -100,15 +100,15 @@ test('readEntryFields validates total strokes and preserves existing value on in
   blank.set('strokes', '   ')
   expect(readEntryFields(blank, [], original)).toMatchObject({ error: null, fields: { strokes: null } })
 
-  // Valid boundary values 0 and 199 are accepted.
-  for (const valid of ['0', '12', '199']) {
+  // Valid boundary values and integer numeric representations are accepted.
+  for (const [valid, expected] of [['0', 0], ['12', 12], ['12.0', 12], ['1e2', 100], ['199', 199]] as const) {
     const form = new FormData()
     form.set('strokes', valid)
-    expect(readEntryFields(form, [], original)).toMatchObject({ error: null, fields: { strokes: Number(valid) } })
+    expect(readEntryFields(form, [], original)).toMatchObject({ error: null, fields: { strokes: expected } })
   }
 
   // Out-of-range or malformed values fail with 'strokes' and never clear base.strokes.
-  for (const bad of ['10000000', '200', '-1', '12.5', '12abc', 'abc', '1e3']) {
+  for (const bad of ['10000000', '200', '-1', '12.5', '12abc', 'abc', '1e3', '0x10']) {
     const form = new FormData()
     form.set('strokes', bad)
     expect(readEntryFields(form, [], original)).toMatchObject({ error: 'strokes', fields: { strokes: 199 } })

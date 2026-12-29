@@ -1647,7 +1647,7 @@ test('out-of-range or invalid strokes are refused without clearing the existing 
   const { result } = await (await send({ jsonrpc: '2.0', id: 2, method: 'tools/list' })).json() as any
   for (const name of ['add_record', 'edit_record', 'split_sighting']) {
     const tool = result.tools.find((t: { name: string }) => t.name === name)
-    expect(tool.inputSchema.properties.strokes).toMatchObject({ type: 'integer', minimum: 0, maximum: 199 })
+    expect(tool.inputSchema.properties.strokes).toMatchObject({ type: ['integer', 'null'], minimum: 0, maximum: 199 })
   }
 
   // add_record rejects out-of-range strokes.

@@ -392,10 +392,10 @@ function parseStrokes(form: FormData, base?: number | null): { value: number | n
   if (typeof raw !== 'string') return { value: base ?? null, error: 'strokes' }
   const trimmed = raw.trim()
   if (!trimmed) return { value: null, error: null }
-  if (!/^\d+$/.test(trimmed)) return { value: base ?? null, error: 'strokes' }
+  if (!/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(trimmed)) return { value: base ?? null, error: 'strokes' }
   const parsed = Number(trimmed)
   if (!Number.isSafeInteger(parsed) || parsed < 0 || parsed > STROKES_MAX) return { value: base ?? null, error: 'strokes' }
-  return { value: parsed, error: null }
+  return { value: parsed === 0 ? 0 : parsed, error: null }
 }
 
 export function readEntryFields(form: FormData, tags: readonly Pick<Tag, 'name' | 'label'>[], base?: Partial<EntryFields>): { fields: EntryFields; error: EntryFieldError | null } {
