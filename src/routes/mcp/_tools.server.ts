@@ -27,6 +27,7 @@ import { holdOf } from '$lib/server/hold'
 import { forgetRefusals, heed, openWarning, recordRefusal } from '$lib/server/warning'
 import { isUnsourced, type Warning } from '$lib/warning'
 import { addSighting, CITATION_FIELDS, citesEvidence, citesThisSite, CiteValidationError, createEntry, describedBy, editEntry, editSighting, editSource, ENTRY_HISTORY_PAGE, getEntry, getEntryRow, getSighting, sightingError, tagsUnproven, getVisibleSource, heldPictures, history, linkedSightings, linkSightings, list, mediaVisible, mergeEntry, mergedInto, moveSighting, namedVias, openReports, preserveHiddenCites, putBackEntry, putBackSighting, rawCitesOfSighting, readBoxes, readCitationFields, readEntryFields, readSightingFields, redactRevision, removeEntry, removeSighting, resolveReport, restoreSighting, sameIds, SEARCH_LENGTH_MAX, SEARCH_TEXT_TERMS_MAX, setHidden, SHARED_SYNC_MAX, SIGHTING_FIELDS, SightingLimitError, SIGHTINGS_MAX, splitSighting, standsAlone, syncLinkedSightings, unmergeEntry, validateBatchCites, validateCiteTargets, viaKey, viaRows, type Cite, type SightingFields, type StoredImage, type ViaPicture, retiredAt, evidenceError } from '$lib/server/entries'
+import { checkOf } from '$lib/server/checks'
 import { chargeWrites, env, guardHold, guardWrite, ipHash } from '$lib/server/guard'
 import { findOrCreateImport, IMPORT_NAME_MAX } from '$lib/server/imports'
 import { archiveCited } from '$lib/server/archive'
@@ -785,16 +786,17 @@ async function addRecord(event: RequestEvent, input: Json) {
   const person = await agentWriter(event, DB, agentSaid(input))
   const who = { actor: person.id, ip: await ipHash(event) }
   const batchImport = importName ? await findOrCreateImport(DB, importName, who) : null
-  const id = await createEntry(DB, entry, drafts[0].fields, drafts[0].media, who, drafts.slice(1), batchImport?.id ?? null)
+  const check = await checkOf(DB, person)
+  const id = await createEntry(DB, entry, drafts[0].fields, drafts[0].media, who, drafts.slice(1), batchImport?.id ?? null, check?.id ?? null)
   await forgetRefusals(DB, person, [ids])
-  notifyIndexNow(event, { entries: [id] })
+  if (!check) notifyIndexNow(event, { entries: [id] })
   archiveCited(event, person.id, drafts.map(draft => draft.fields))
   const warnings = [
     ...marks,
     ...await wordWarnings(DB, checkQuotes(entry.claims, drafts.map(draft => draft.fields)), entry.claims, new Map(drafts.map((draft, index) => [index + 1, draft.fields.title])), id),
     ...await citeDateWarnings(DB, drafts.map(draft => draft.fields)),
   ]
-  return new Shown({ ...shown(event, id), ...(warnings.length ? { warnings } : {}) }, views, entry.claims)
+  return new Shown({ ...shown(event, id), ...(check ? { awaiting_moderator: true, reason: check.note } : {}), ...(warnings.length ? { warnings } : {}) }, views, entry.claims)
 }
 
 async function addSightingTo(event: RequestEvent, input: Json) {

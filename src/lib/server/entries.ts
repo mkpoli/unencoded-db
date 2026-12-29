@@ -69,7 +69,7 @@ export type SightingFields = { place: string; url: string | null; title: string 
 export type StoredImage = { image_key: string; image_type: string; image_w: number; image_h: number; thumb_key: string; box: string | null }  // `box` is a JSON array of [x, y, width, height], or null
 export type ViaPicture = Omit<StoredImage, 'box'>
 export type YearKind = 'report' | 'original'
-export type Entry = Omit<EntryFields, 'claims' | 'glyph'> & { glyph: string | null; status: Status | null; status_of: string | null; id: number; rev: number; ids: string | null; layout: string | null; cover_key: string | null; cover_place: string | null; sightings: number; types: string | null; first_year: string | null; first_year_kind: YearKind | null; marks: string | null; import_id: number | null; reviewed_at: string | null; reviewed_by: string | null; review_rev: number; merged_into: number | null; hidden_at: string | null; removed_by: string | null; created_by: string; created_at: string; updated_at: string }
+export type Entry = Omit<EntryFields, 'claims' | 'glyph'> & { glyph: string | null; status: Status | null; status_of: string | null; id: number; rev: number; ids: string | null; layout: string | null; cover_key: string | null; cover_place: string | null; sightings: number; types: string | null; first_year: string | null; first_year_kind: YearKind | null; marks: string | null; check_id: number | null; import_id: number | null; reviewed_at: string | null; reviewed_by: string | null; review_rev: number; merged_into: number | null; hidden_at: string | null; removed_by: string | null; created_by: string; created_at: string; updated_at: string }
 export type Sighting = Omit<SightingFields, 'vias' | 'cites'> & { id: number; entry_id: number; first_entry: number; rev: number; source_id: number | null; vias: (Via & { id: number })[]; cites: ResolvedCite[]; cited_by: InboundCite[]; media: StoredImage[]; hidden_at: string | null; removed_by: string | null; created_by: string; created_at: string; updated_at: string; by_id?: string; by_name?: string; by_agent?: string | null; by_model?: string | null }
 
 // What an entry has one of. What it has several of is in `claims`.
@@ -1015,7 +1015,7 @@ export function recountImport(db: D1Database, importId: number) {
 // first sighting, so all of them are saved or none is. The sightings have no ids before this write, so a
 // claim of `fields` names the ones that support it by their place among them: 1 is `sighting`, 2 the
 // first of `more`.
-export async function createEntry(db: D1Database, fields: EntryFields, sighting: SightingFields, media: StoredImage[], who: Who, more: SightingDraft[] = [], importId: number | null = null) {
+export async function createEntry(db: D1Database, fields: EntryFields, sighting: SightingFields, media: StoredImage[], who: Who, more: SightingDraft[] = [], importId: number | null = null, checkId: number | null = null) {
   return withDateIndex(db, async guard => {
     const at = now()
     const drafts = [{ fields: sighting, media }, ...more]
@@ -1030,14 +1030,15 @@ export async function createEntry(db: D1Database, fields: EntryFields, sighting:
     const sources = await Promise.all(drafts.map(draft => sourceOf(db, draft.fields, dates.book)))
     const summary = summarize(drafts.map(draft => ({ ...draft.fields, media: draft.media })), dates.book)
     await ensureTags(db, [...valuesOf(claims, 'tag'), ...partScriptsOf(primaryIdsOf(claims), compositionOf(claims))], who)
-    const tags = [...new Set(tagsOf({ ...fields, import_id: importId, reviewed_at: null, merged_into: null, hidden_at: null } as unknown as Entry, claims, summary))]
+    const waits = checkId !== null
+    const tags = waits ? [] : [...new Set(tagsOf({ ...fields, import_id: importId, reviewed_at: null, merged_into: null, hidden_at: null } as unknown as Entry, claims, summary))]
     const fts = ftsDocument(fields, claims, summary.visible)
     const hasDraftCites = sources.some(source => source.cites.some(cite => cite.draft != null))
     const hasAnyCites = sources.some(source => source.cites.length > 0)
     // AUTOINCREMENT sequences are read inside the same transaction as the inserts.
     const results = await db.batch<{ id: number }>([
-      db.prepare(`INSERT INTO entries(${ENTRY_FIELDS.join(', ')}, import_id, created_by, created_at, updated_at) VALUES(${ENTRY_FIELDS.map(() => '?').join(', ')}, ?, ?, ?, ?) RETURNING id`)
-        .bind(...ENTRY_FIELDS.map(field => fields[field] ?? null), importId, who.actor, at, at),
+      db.prepare(`INSERT INTO entries(${ENTRY_FIELDS.join(', ')}, import_id, check_id, hidden_at, created_by, created_at, updated_at) VALUES(${ENTRY_FIELDS.map(() => '?').join(', ')}, ?, ?, ?, ?, ?, ?) RETURNING id`)
+        .bind(...ENTRY_FIELDS.map(field => fields[field] ?? null), importId, checkId, waits ? at : null, who.actor, at, at),
       guard,
       ...dates.save,
       insertClaims(db, ENTRY_SEQ, claims),
@@ -1058,13 +1059,13 @@ export async function createEntry(db: D1Database, fields: EntryFields, sighting:
       db.prepare(`UPDATE entries SET ${SUMMARY_SET} WHERE id = ${ENTRY_SEQ}`).bind(...summaryValues(claims, summary)),
       db.prepare(`INSERT INTO entry_tags(tag, entry_id, sightings, year) SELECT value, ${ENTRY_SEQ}, CASE WHEN value GLOB '[wp]:*' THEN 0 ELSE ? END, CASE WHEN value GLOB '[wp]:*' THEN NULL ELSE ? END FROM json_each(?)`).bind(summary.visible.length, yearOf(summary.first_year), JSON.stringify(tags)),
       db.prepare('INSERT INTO tag_counts(tag, n) SELECT value, 1 FROM json_each(?) WHERE true ON CONFLICT(tag) DO UPDATE SET n = n + 1').bind(JSON.stringify(tags.filter(facet))),
-      db.prepare(`INSERT INTO entry_fts(rowid, description, claims, sources, mentions, comments) VALUES(${ENTRY_SEQ}, ?, ?, ?, ?, ?)`).bind(fts.description, fts.claims, fts.sources, fts.mentions, fts.comments),
-      ...partRoleRows(db, ENTRY_SEQ, partRoleRowsOf(primaryIdsOf(claims), compositionOf(claims))),
+      ...(waits ? [] : [db.prepare(`INSERT INTO entry_fts(rowid, description, claims, sources, mentions, comments) VALUES(${ENTRY_SEQ}, ?, ?, ?, ?, ?)`).bind(fts.description, fts.claims, fts.sources, fts.mentions, fts.comments)]),
+      ...partRoleRows(db, ENTRY_SEQ, waits ? [] : partRoleRowsOf(primaryIdsOf(claims), compositionOf(claims))),
       ...tagRows(db, ENTRY_SEQ),
-      ...formRows(db, ENTRY_SEQ, formsOf(claims)),
-      ...shapeCodeRows(db, ENTRY_SEQ, shapeCodesOf(claims)),
+      ...formRows(db, ENTRY_SEQ, waits ? [] : formsOf(claims)),
+      ...shapeCodeRows(db, ENTRY_SEQ, waits ? [] : shapeCodesOf(claims)),
       recount(db, ENTRY_SEQ),
-      ...(importId !== null ? [adjustImportCounts(db, importId, 1, 1)] : []),
+      ...(importId !== null && !waits ? [adjustImportCounts(db, importId, 1, 1)] : []),
       ...(hasAnyCites ? sourceCitationsRefreshStatements(db, ENTRY_SEQ) : []),
       ...dates.reindex,
     ])
@@ -2169,7 +2170,7 @@ async function relocate(db: D1Database, from: number, id: number, baseRev: numbe
     const into = typeof to === 'number' ? to : await nextEntry(db)
     const marks = [await revisionMark(db, from), await revisionMark(db, into)]
     const source = await getEntryRow(db, from)
-    const target = made ? { ...snapshotOf(made, ENTRY_FIELDS), id: into, rev: 0, import_id: null, reviewed_at: null, reviewed_by: null, review_rev: 0, merged_into: null, hidden_at: null } as unknown as Entry : await getEntryRow(db, into)
+    const target = made ? { ...snapshotOf(made, ENTRY_FIELDS), id: into, rev: 0, check_id: null, import_id: null, reviewed_at: null, reviewed_by: null, review_rev: 0, merged_into: null, hidden_at: null } as unknown as Entry : await getEntryRow(db, into)
     if (!source || source.hidden_at || !target || target.hidden_at) return 'missing'
     if (source.merged_into || target.merged_into) return 'merged'
     const [leaving, staying] = [await sightingRows(db, from), made ? [] : await sightingRows(db, into)]
@@ -2248,7 +2249,7 @@ export type RetireResult = 'done' | 'missing' | 'merged' | 'conflict' | 'reason'
 // Hides a record or a sighting, or shows it again. `refuse` reads what the change would be made to, and
 // its answer ends the change instead.
 async function setVisible<R>(db: D1Database, target: { entry: number; sighting?: number | null }, { hidden, removed = false, reason }: Visibility, who: Who, summary: string | null,
-  refuse: (entry: Entry | null, sighting: Sighting | null, sightings: Sighting[], mark: number) => R | null | Promise<R | null>): Promise<R | 'done'> {
+  refuse: (entry: Entry | null, sighting: Sighting | null, sightings: Sighting[], mark: number) => R | null | Promise<R | null>, also: readonly D1PreparedStatement[] = []): Promise<R | 'done'> {
   for (let attempt = 0; ; attempt++) {
     const mark = await revisionMark(db, target.entry)
     const entry = await getEntryRow(db, target.entry)
@@ -2287,7 +2288,7 @@ async function setVisible<R>(db: D1Database, target: { entry: number; sighting?:
       nextSightings)
     const update = sighting
       ? db.prepare('UPDATE sightings SET hidden_at = ?, removed_by = ? WHERE id = ? AND entry_id = ?').bind(at, removed && hidden ? who.actor : null, sighting.id, target.entry)
-      : db.prepare('UPDATE entries SET hidden_at = ?, removed_by = ? WHERE id = ?').bind(at, removed && hidden ? who.actor : null, target.entry)
+      : db.prepare('UPDATE entries SET hidden_at = ?, removed_by = ?, check_id = NULL WHERE id = ?').bind(at, removed && hidden ? who.actor : null, target.entry)
     try {
       await db.batch([
         checkMark(db, target.entry, mark, who), update,
@@ -2295,6 +2296,7 @@ async function setVisible<R>(db: D1Database, target: { entry: number; sighting?:
         db.prepare('UPDATE entries SET updated_at = ? WHERE id = ?').bind(now(), target.entry),
         checkChanged(db, target.entry, who),
         revision(db, who, { entry: target.entry, sighting: target.sighting, kind: hidden ? 'hide' : 'unhide', rev: 0, snapshot: JSON.stringify(removed ? { removed: true, reason } : {}), summary }),
+        ...also,
         ...index,
         recount(db, target.entry),
         ...sourceCitationsRefreshStatements(db, target.entry),
@@ -2333,6 +2335,16 @@ export async function removeEntry(db: D1Database, id: number, baseRev: number, w
   if (creator) await gather(db, creator)
   return result
 }
+
+/** Settles a record that waits for a moderator: shown, or its number retired with a reason. The check counts the records
+ * shown one after the other and ends at `ends`. */
+export const settleWaiting = (db: D1Database, id: number, check: number, who: Who, verdict: { pass: true; ends: number } | { pass: false; reason: RetireReason; note: string | null }): Promise<RetireResult> =>
+  setVisible(db, { entry: id }, verdict.pass ? { hidden: false } : { hidden: true, removed: true, reason: verdict.reason }, who, verdict.pass ? null : verdict.note, entry => {
+    if (!verdict.pass && verdict.reason === 'other' && !verdict.note?.trim()) return 'reason' as const
+    return !entry || entry.check_id !== check || !entry.hidden_at ? 'missing' as const : null
+  }, [verdict.pass
+    ? db.prepare('UPDATE checks SET streak = streak + 1, ended_at = CASE WHEN streak + 1 >= ?2 THEN ?3 END WHERE id = ?1 AND ended_at IS NULL').bind(check, verdict.ends, now())
+    : db.prepare('UPDATE checks SET streak = 0 WHERE id = ? AND ended_at IS NULL').bind(check)])
 
 /** Puts a contributor-removed record back into the catalogue. One a moderator hid stays hidden. `expected` is
  * the removal whoever allowed the change read, from `retiredAt`: one made since is another. */
@@ -3939,7 +3951,7 @@ const EXPORT_EVIDENCE = `CASE WHEN s.id IS NULL THEN NULL ELSE json_object(${EXP
 // together with the agent and model names when created by an agent.
 const EXPORT_AUTHOR = `(SELECT COALESCE(am.name, ap.name) FROM people ap LEFT JOIN people am ON am.id = ap.merged_into WHERE ap.id = e.created_by) AS created_by_name, (SELECT CASE WHEN ap.agent = 1 THEN ap.name END FROM people ap WHERE ap.id = e.created_by) AS created_by_agent, (SELECT CASE WHEN ap.agent = 1 THEN NULLIF(ap.agent_model, '') END FROM people ap WHERE ap.id = e.created_by) AS created_by_model`
 type ExportRow = Entry & { evidence_json: string | null; created_by_name: string | null; created_by_agent: string | null; created_by_model: string | null }
-type ReviewState = 'import_id' | 'reviewed_at' | 'reviewed_by' | 'review_rev'
+type ReviewState = 'check_id' | 'import_id' | 'reviewed_at' | 'reviewed_by' | 'review_rev'
 export type ExportEntry = Omit<Entry, ReviewState> & { claims: Claim[]; evidence: Sighting[]; created_by_name: string | null; created_by_agent: string | null; created_by_model: string | null }
 export async function exportPage(db: D1Database, after: number, limit: number, sightingAfter: number | null = null) {
   const rows: ExportRow[] = []
@@ -3954,7 +3966,7 @@ export async function exportPage(db: D1Database, after: number, limit: number, s
   const page: ExportEntry[] = []
   let lastSighting: number | null = null
   // The review of an import is work in progress on the site and stays out of the dataset.
-  for (const { evidence_json, import_id, reviewed_at, reviewed_by, review_rev, ...entry } of rows.slice(0, limit)) {
+  for (const { evidence_json, check_id, import_id, reviewed_at, reviewed_by, review_rev, ...entry } of rows.slice(0, limit)) {
     let item = page.at(-1)
     if (!item || item.id !== entry.id) page.push(item = { ...entry, claims: [], evidence: [] })
     const sighting = evidence_json === null ? null : JSON.parse(evidence_json) as Sighting

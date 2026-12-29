@@ -3,6 +3,7 @@ import { valuesOf } from '$lib/claims'
 import { recordCode } from '$lib/code'
 import { BATCH_ROWS_MAX } from '$lib/limits'
 import { addSighting, citesEvidence, createEntry, evidenceError, getEntry, readBoxes, readEntryFields, readSightingFields, sightingError, SightingLimitError, SIGHTINGS_MAX, tagSelfMade, validateCiteTargets, type StoredImage } from '$lib/server/entries'
+import { checkOf } from '$lib/server/checks'
 import { SELF_MADE_TAG } from '$lib/scripts'
 import { chargeWrites, env, guardWrite, ipHash } from '$lib/server/guard'
 import { archiveCited } from '$lib/server/archive'
@@ -251,8 +252,9 @@ export const actions: Actions = {
     const who = { actor: person.id, ip: await ipHash(event) }
     // The import holds the records this batch makes, so a batch that only adds evidence names none.
     const batchImport = importName && rows.some(row => row.targetId === null) ? await findOrCreateImport(DB, importName, who) : null
+    const check = await checkOf(DB, person)
     let first = 0
-    const touched: number[] = []
+    const touched: number[] = [], waiting = new Set<number>()
     const failed: { row: number; error: 'batchRecord' | 'sightingLimit'; input: (typeof typed)[number] }[] = []
     for (const [i, row] of rows.entries()) {
       const sightingFields = { ...cited, note: row.note.trim() || cited.note }
@@ -274,14 +276,15 @@ export const actions: Actions = {
         first ||= row.targetId
         touched.push(row.targetId)
       } else {
-        const id = await createEntry(DB, row.fields!, sightingFields, rowMedia[i], who, [], batchImport?.id ?? null)
+        const id = await createEntry(DB, row.fields!, sightingFields, rowMedia[i], who, [], batchImport?.id ?? null, check?.id ?? null)
+        if (check) waiting.add(id)
         first ||= id
         touched.push(id)
       }
     }
     await forgetRefusals(DB, person, added)
     if (!touched.length && failed.length) return reject(400, failed[0].error, values, failed[0].row)
-    notifyIndexNow(event, { entries: [...new Set(touched)] })
+    notifyIndexNow(event, { entries: [...new Set(touched)].filter(id => !waiting.has(id)) })
     archiveCited(event, person.id, [cited])
     if (failed.length) {
       return fail(409, {
