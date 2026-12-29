@@ -89,6 +89,32 @@ test('omitted comparison controls preserve existing data; explicit empty control
   expect(readEntryFields(form, [], original).fields.claims).toEqual([])
 })
 
+test('readEntryFields validates total strokes and preserves existing value on invalid or out-of-range input', () => {
+  const original = fields({ strokes: 199 })
+
+  // Omitted field preserves base strokes.
+  expect(readEntryFields(new FormData(), [], original)).toMatchObject({ error: null, fields: { strokes: 199 } })
+
+  // Blank string explicitly clears strokes.
+  const blank = new FormData()
+  blank.set('strokes', '   ')
+  expect(readEntryFields(blank, [], original)).toMatchObject({ error: null, fields: { strokes: null } })
+
+  // Valid boundary values and integer numeric representations are accepted.
+  for (const [valid, expected] of [['0', 0], ['12', 12], ['12.0', 12], ['1e2', 100], ['199', 199]] as const) {
+    const form = new FormData()
+    form.set('strokes', valid)
+    expect(readEntryFields(form, [], original)).toMatchObject({ error: null, fields: { strokes: expected } })
+  }
+
+  // Out-of-range or malformed values fail with 'strokes' and never clear base.strokes.
+  for (const bad of ['10000000', '200', '-1', '12.5', '12abc', 'abc', '1e3', '0x10']) {
+    const form = new FormData()
+    form.set('strokes', bad)
+    expect(readEntryFields(form, [], original)).toMatchObject({ error: 'strokes', fields: { strokes: 199 } })
+  }
+})
+
 test('Unicode and IRG documents persist across create, edit, revert and search', async () => {
   const pdf = 'https://www.unicode.org/L2/L2025/25056-uax45-3-abbreviated%20ideographs.pdf'
   const form = new FormData()

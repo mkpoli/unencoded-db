@@ -131,6 +131,7 @@
   const NOTED = new Set(['compositionLink', 'ownLink'])
   const FIELD_SELECTORS: Record<string, string[]> = {
     ids: ['.descriptions input:not([type="hidden"])'],
+    strokes: ['input[name="strokes"]'],
     readings: ['input[name="reading_doculect"]', 'input[name="reading"]', 'textarea[name="meaning"]'],
     encodings: ['input[name="encoding_charset"]', 'input[name="encoding_code"]', 'select[name="encoding_charset"]'],
     documents: ['input[name="document_number"]', 'input[name="document_page"]', 'input[name="document_url"]'],

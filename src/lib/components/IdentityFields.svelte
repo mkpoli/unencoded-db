@@ -5,6 +5,7 @@
   import { untrack } from 'svelte'
   import { CLAIM_LIMITS, documentsOf, encodingsOf, shapeCodeClaimsOf, valuesOf, type Claim } from '$lib/claims'
   import { descriptionStrokes, type Fill } from '$lib/encoded'
+  import { STROKES_MAX } from '$lib/limits'
   import { t } from '$lib/t'
   import DocumentFields from './DocumentFields.svelte'
   import EncodingFields from './EncodingFields.svelte'
@@ -66,7 +67,7 @@
   {#snippet value()}<span>{radicalValue.trim() || '—'}</span><span class="muted">·</span><span>{counted ? strokesValue : '—'}</span>{/snippet}
   <div class="pair">
     <div class="field"><label for="{uid}-radical">{t('field.radical')}</label><input id="{uid}-radical" class="input" name="radical" maxlength="20" bind:value={radicalValue} autocomplete="off" /></div>
-    <div class="field"><label for="{uid}-strokes">{t('field.strokes')}</label><input id="{uid}-strokes" class="input" name="strokes" type="number" min="0" max="199" placeholder={sum === null ? undefined : `≈ ${sum}`} bind:value={strokesValue} /></div>
+    <div class="field"><label for="{uid}-strokes">{t('field.strokes')}</label><input id="{uid}-strokes" class="input" name="strokes" type="number" min="0" max={STROKES_MAX} step="1" placeholder={sum === null ? undefined : `≈ ${sum}`} bind:value={strokesValue} /></div>
   </div>
 </FactLine>
 <FactLine label={t('field.encodings')} stated={encoded.length > 0} bind:open={encodedOpen}>

@@ -14,7 +14,7 @@ import { DOCULECTS } from '$lib/doculects'
 import { cleanNote, cleanTag, COLLECTIONS, DEFAULT_SCRIPT_TAG, TAG_IMPLIES_MAX, TAG_LENGTH_MAX, TAG_NOTE_MAX, TAG_TYPES, type Tag } from '$lib/tags'
 import { isLocale, LOCALES, translate } from '$lib/i18n'
 import { cleanIds, composeKeepingShapes, IDS_LENGTH_MAX, primaryIds } from '$lib/ids'
-import { ADD_SIGHTINGS_MAX, BOXES_MAX, MEDIA_MAX, PICTURES_BODY_MAX } from '$lib/limits'
+import { ADD_SIGHTINGS_MAX, BOXES_MAX, MEDIA_MAX, PICTURES_BODY_MAX, STROKES_MAX } from '$lib/limits'
 import { REGISTRIES } from '$lib/registries'
 import { RELATION_KINDS } from '$lib/related'
 import { dateOrderWarnings } from '$lib/cites'
@@ -527,7 +527,16 @@ function entryForm(input: Json, tags: readonly string[], cite: (value: unknown) 
       form.append('ids', sequence)
     }
   }
-  for (const name of ['description', 'radical', 'strokes']) if (given(name)) form.set(name, text(input[name]))
+  for (const name of ['description', 'radical']) if (given(name)) form.set(name, text(input[name]))
+  if (given('strokes')) {
+    if (input.strokes === null || input.strokes === '') {
+      form.set('strokes', '')
+    } else if (typeof input.strokes === 'number' || typeof input.strokes === 'string') {
+      form.set('strokes', String(input.strokes))
+    } else {
+      throw new Refusal(said('strokes'))
+    }
+  }
 
   if (given('composition')) {
     if (input.composition === null) {
@@ -1838,7 +1847,7 @@ function recordFields(evidence?: Json, key?: Json) {
     },
     description: { type: 'string', description: 'What is notable about the form, in prose.' },
     radical: { type: 'string', description: 'The radical, when the source states one.' },
-    strokes: { type: 'integer', minimum: 0, description: 'Total strokes.' },
+    strokes: { type: ['integer', 'null'], minimum: 0, maximum: STROKES_MAX, description: `Total strokes (0 to ${STROKES_MAX}). Pass null to clear; omit to keep unchanged.` },
     meanings: { type: 'array', items: { type: 'object', required: ['text'], properties: { ...own, text: { type: 'string' }, ...cited } } },
     readings: { type: 'array', items: { type: 'object', required: ['text'], properties: {
       ...own,

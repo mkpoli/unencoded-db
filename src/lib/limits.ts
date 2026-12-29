@@ -13,3 +13,5 @@ export const ADD_SIGHTINGS_MAX = 5
 export const PICTURES_BODY_MAX = 32 * 1024 * 1024
 /** The most marks one picture holds. */
 export const BOXES_MAX = 8
+/** The highest total stroke count a record accepts. */
+export const STROKES_MAX = 199

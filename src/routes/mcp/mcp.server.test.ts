@@ -1641,3 +1641,37 @@ test('add_record takes a self-made character with its publication and a response
   expect((await call('edit_sighting', { record: 1, sighting: 1, rev: value.sightings[0].rev, page: '2', agent })).failed).toBe(false)
   expect(raw.query('SELECT page, reaction_by, reaction_where FROM sightings').all()).toEqual([{ page: '2', reaction_by: '某讀者', reaction_where: 'a letter in 某刊 3' }])
 })
+
+test('out-of-range or invalid strokes are refused without clearing the existing stroke count', async () => {
+  const { call, send } = fixture()
+  const { result } = await (await send({ jsonrpc: '2.0', id: 2, method: 'tools/list' })).json() as any
+  for (const name of ['add_record', 'edit_record', 'split_sighting']) {
+    const tool = result.tools.find((t: { name: string }) => t.name === name)
+    expect(tool.inputSchema.properties.strokes).toMatchObject({ type: ['integer', 'null'], minimum: 0, maximum: 199 })
+  }
+
+  // add_record rejects out-of-range strokes.
+  expect(await call('add_record', { ids: ['⿰木木'], strokes: 10000000, sightings: [sighting] })).toMatchObject({
+    failed: true,
+    value: expect.stringContaining('0 to 199'),
+  })
+
+  // Create a record with 199 strokes.
+  expect((await call('add_record', { ids: ['⿰木木'], strokes: 199, sightings: [sighting] })).failed).toBe(false)
+  expect((await call('get_record', { record: 1 })).value.strokes).toBe(199)
+
+  // Large, negative, fractional, non-numeric, and boolean stroke values are all refused and preserve 199.
+  for (const bad of [10000000, 200, -1, 12.5, 'abc', true, {}]) {
+    expect(await call('edit_record', { record: 1, rev: 1, strokes: bad })).toMatchObject({
+      failed: true,
+      value: expect.stringContaining('0 to 199'),
+    })
+    expect((await call('get_record', { record: 1 })).value).toMatchObject({ rev: 1, strokes: 199 })
+  }
+
+  // Omitting strokes preserves 199; explicit null clears it.
+  expect((await call('edit_record', { record: 1, rev: 1, description: 'Kept.' })).failed).toBe(false)
+  expect((await call('get_record', { record: 1 })).value).toMatchObject({ rev: 2, strokes: 199 })
+  expect((await call('edit_record', { record: 1, rev: 2, strokes: null })).failed).toBe(false)
+  expect((await call('get_record', { record: 1 })).value).toMatchObject({ rev: 3, strokes: null })
+})
