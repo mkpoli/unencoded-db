@@ -44,7 +44,7 @@ export const load: PageServerLoad = async (event) => {
   const parts = removedEntry || merged ? [] : duplicates
   const joined = await unmergeable(db, viewer, parts)
   const thanked = viewer ? await thankedOf(db, viewer.id, rows.map(row => row.id)) : []
-  return { id, rev: found.entry.rev, updated_at: found.entry.updated_at, merged, removedEntry, standing, mayPutBack: standing !== null && mayPutBack(standing), rows, duplicates: joined.ids, locked: joined.ids.length < parts.length ? { ids: parts.filter(id => !joined.ids.includes(id)), standing: joined.standing } : null, removed: removedEntry ? [] : removed.map(({ id, title, place }) => ({ id, name: title || place })), thanked, dates: await revisionDates(db, rows), next, tags: tags.map(({ name, label, type }) => ({ name, label, type })) }
+  return { id, rev: found.entry.rev, updated_at: found.entry.updated_at, merged, removedEntry, waiting: isWaiting(found.entry), standing, mayPutBack: standing !== null && mayPutBack(standing), rows, duplicates: joined.ids, locked: joined.ids.length < parts.length ? { ids: parts.filter(id => !joined.ids.includes(id)), standing: joined.standing } : null, removed: removedEntry ? [] : removed.map(({ id, title, place }) => ({ id, name: title || place })), thanked, dates: await revisionDates(db, rows), next, tags: tags.map(({ name, label, type }) => ({ name, label, type })) }
 }
 
 export const actions: Actions = {

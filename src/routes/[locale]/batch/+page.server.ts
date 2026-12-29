@@ -1,3 +1,4 @@
+import { checkOf } from '$lib/server/checks'
 import { fail, redirect } from '@sveltejs/kit'
 import { valuesOf } from '$lib/claims'
 import { recordCode } from '$lib/code'
@@ -294,6 +295,8 @@ export const actions: Actions = {
         values: { ...values, rows: failed.map(item => item.input) },
       })
     }
-    redirect(303, `/${event.params.locale}/${batchImport ? `imports/${batchImport.id}` : recordCode(first)}`)
+    // An import holds nothing to show while its records wait.
+    const waiting = batchImport && await checkOf(DB, person)
+    redirect(303, `/${event.params.locale}/${waiting ? `imports/checks/${waiting.id}` : batchImport ? `imports/${batchImport.id}` : recordCode(first)}`)
   },
 }

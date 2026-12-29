@@ -20,7 +20,7 @@
       <span class="badge">{t('imports.pendingCount', { n: data.check.waiting })}</span>
       <span>{data.check.ended_at ? t('hold.over') : t('check.streak', { n: data.check.streak, of: CHECK_PASSES })}</span>
     </div>
-    {#if data.moderator}<p class="note">{data.check.note}</p>{/if}
+    {#if data.moderator || data.hold || data.check.ended_at}<p class="note">{data.check.note}</p>{/if}
   </div>
   {#if form?.error === 'stale'}<p class="notice bad" role="alert"><a class="text-link" href="{href(`/${form.code}`)}#check">{form.code}</a><span class="stale">{t('check.stale')}</span></p>
   {:else if form?.error}<section class="panel"><h2>{form.code}</h2><RefuseForm action="?/refuse" entry={form.entry} version={form.version} failed={form} /></section>{/if}

@@ -17,9 +17,11 @@ export async function startCheck(db: D1Database, id: string, by: Person, note: s
     FROM people p WHERE p.id = ? AND p.merged_into IS NULL`).bind(id).first<{ role: string; atlas_sub: string | null; ip_hash: string | null }>()
   if (!person) return 'missing'
   if (person.role === 'moderator') return 'moderator'
-  const made = await db.prepare('INSERT INTO checks(person, at, by, note, ip_hash) SELECT ?1, ?2, ?3, ?4, ?5 WHERE NOT EXISTS (SELECT 1 FROM checks WHERE person = ?1 AND ended_at IS NULL) RETURNING id')
+  const made = await db.prepare('INSERT INTO checks(person, at, by, note, ip_hash) SELECT ?1, ?2, ?3, ?4, ?5 WHERE NOT EXISTS (SELECT 1 FROM checks WHERE person = ?1 AND ended_at IS NULL) AND EXISTS (SELECT 1 FROM people WHERE id = ?1 AND merged_into IS NULL) RETURNING id')
     .bind(id, now(), by.id, note, person.atlas_sub ? null : person.ip_hash).first()
-  return made ? 'done' : 'checked'
+  if (made) return 'done'
+  // The person may have signed in to another account meanwhile.
+  return await db.prepare('SELECT 1 FROM people WHERE id = ? AND merged_into IS NULL').bind(id).first() ? 'checked' : 'missing'
 }
 
 /** Ends a check. Records that still wait go on waiting: ending it passes none of them. */

@@ -2256,7 +2256,8 @@ async function relocate(db: D1Database, from: number, id: number, baseRev: numbe
     } catch (error) {
       const overtaken = (await revisionMark(db, from)) !== marks[0] || (await revisionMark(db, into)) !== marks[1] || (made && await nextEntry(db) !== into)
       if (overtaken && attempt < 4) continue
-      if (overtaken && made) return 'conflict'
+      // A check that began meanwhile stops the making of a record too.
+      if (made && (overtaken || await runningCheck(db, who.actor) !== null)) return 'conflict'
       throw error
     }
   }
@@ -2340,6 +2341,8 @@ async function setVisible<R>(db: D1Database, target: { entry: number; sighting?:
 export async function setHidden(db: D1Database, target: { entry: number; sighting?: number | null }, hidden: boolean, who: Who, summary: string | null) {
   return await setVisible(db, target, { hidden }, who, summary, (entry, sighting) => {
     if (!entry || (target.sighting != null && !sighting)) return 'missing' as const
+    // A record that waits is shown by settling it, which its check counts.
+    if (!sighting && !hidden && isWaiting(entry)) return 'missing' as const
     const now = sighting ? sighting.hidden_at : entry.hidden_at
     const wasRemoved = sighting ? sighting.removed_by : entry.removed_by
     return Boolean(now) === hidden && !(hidden && wasRemoved) ? 'same' as const : null
