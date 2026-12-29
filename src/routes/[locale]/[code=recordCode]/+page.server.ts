@@ -17,6 +17,7 @@ import { proposedBack } from '$lib/server/restore'
 import { writer } from '$lib/server/people'
 import { relatedRecords } from '$lib/server/related-records'
 import { mayPutBack, retirementOf, retiring } from '$lib/server/retire'
+import { getCheck, mayRead } from '$lib/server/checks'
 import { archivesOfSources } from '$lib/server/source-archives'
 import { irgSourcesFor } from '$lib/server/unihan'
 import { positiveId, recordIdParam } from '../../_submission.server'
@@ -28,13 +29,17 @@ export const load: PageServerLoad = async (event) => {
   if (!id) error(404)
   const db = env(event).DB
   const found = await getEntry(db, id)
-  if (!found || (found.entry.hidden_at && !found.entry.removed_by)) error(404)
-  if (found.entry.merged_into || found.entry.hidden_at) {
+  if (!found) error(404)
+  const { check_id } = found.entry
+  if (check_id === null ? found.entry.hidden_at && !found.entry.removed_by : !await mayRead(db, check_id, event.locals.person)) error(404)
+  const waiting = check_id === null ? null : await getCheck(db, check_id)
+  if (check_id === null && (found.entry.merged_into || found.entry.hidden_at)) {
     const removal = await retirementOf(db, id)
     if (!removal) error(404)
     const standing = await retiring(db, event.locals.person, removal.kind === 'merged' ? removal.by_id : found.entry.removed_by)
     return {
       removed: true,
+      waiting: null,
       removal,
       standing,
       mayPutBack: mayPutBack(standing),
@@ -101,7 +106,7 @@ export const load: PageServerLoad = async (event) => {
     retiring(db, event.locals.person),
   ])
   const derivedShapeCodes = resolveShapeCodes(valuesOf(found.claims, 'ids'), shapeCodeClaimsOf(found.claims))
-  return { removed: false, removal: null, standing, mayPutBack: false, lacksSource: false, proposedBack: false, added: [], dates, archives, idsAdd, related, about, comments, irgSources, derivedShapeCodes, entry: found.entry, claims: found.claims, sightings, filed, ...(await taxonomy(env(event).DB)), earliest: earliest && { year: earliest.text, kind: earliest.kind, sighting: earliest.sighting.id } }
+  return { removed: false, waiting: waiting && { check: waiting.id, person: waiting.person, name: waiting.name }, removal: null, standing, mayPutBack: false, lacksSource: false, proposedBack: false, added: [], dates, archives, idsAdd, related, about, comments, irgSources, derivedShapeCodes, entry: found.entry, claims: found.claims, sightings, filed, ...(await taxonomy(env(event).DB)), earliest: earliest && { year: earliest.text, kind: earliest.kind, sighting: earliest.sighting.id } }
 }
 
 async function commentVisibility(event: RequestEvent, hidden: boolean) {

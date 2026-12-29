@@ -1,4 +1,5 @@
 <script lang="ts">
+  import CheckNotice from '$lib/components/CheckNotice.svelte'
   import HoldNotice from '$lib/components/HoldNotice.svelte'
   import '../app.css'
   import { afterNavigate } from '$app/navigation'
@@ -186,7 +187,7 @@
 </header>
 
 <main>
-  {#if data.hold}<HoldNotice hold={data.hold} />{/if}
+  {#if data.hold}<HoldNotice hold={data.hold} />{:else if data.check}<CheckNotice check={data.check} listed={path.startsWith('/imports/checks/')} />{/if}
   {#if !data.hold || !writes}{@render children()}{/if}
 </main>
 

@@ -1,6 +1,7 @@
 <script lang="ts">
   import AgentBadge from '$lib/components/AgentBadge.svelte'
   import HistoryList from '$lib/components/HistoryList.svelte'
+  import CheckList from '$lib/components/CheckList.svelte'
   import HoldList from '$lib/components/HoldList.svelte'
   import WarningList from '$lib/components/WarningList.svelte'
   import { WARNING_NOTE_MAX } from '$lib/warning'
@@ -71,6 +72,20 @@
           <div><button class="button">{t('warning.send')}</button></div>
         </form>
       </details>
+    </section>
+  {/if}
+  {#if data.checks}
+    <section class="warned">
+      <h2>{t('check.title')}</h2>
+      <CheckList checks={data.checks} />
+      {#if data.checks.every(check => check.ended_at)}<details open={Boolean(form && 'check' in form)}>
+        <summary>{t('check.give')}</summary>
+        <form class="merge" method="POST" action="?/check">
+          <div class="field"><label for="check-note">{t('hold.reason')}</label><textarea id="check-note" class="input" name="note" rows="3" required maxlength={WARNING_NOTE_MAX}>{form && 'check' in form ? form.note : ''}</textarea></div>
+          {#if form && 'check' in form && form.check}<p class="notice bad" role="alert">{t(({ note: 'hold.noReason', moderator: 'check.moderator', checked: 'check.already', missing: 'error.notFound' } as const)[form.check])}</p>{/if}
+          <div><button class="button">{t('check.start')}</button></div>
+        </form>
+      </details>{/if}
     </section>
   {/if}
   {#if data.holds}

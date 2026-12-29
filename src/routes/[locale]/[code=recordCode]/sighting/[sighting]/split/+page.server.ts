@@ -2,6 +2,7 @@ import { error, fail, redirect, type RequestEvent } from '@sveltejs/kit'
 import { isDescription } from 'ids-input'
 import { recordCode } from '$lib/code'
 import { getEntry, readEntryFields, splitSighting, standsAlone } from '$lib/server/entries'
+import { checkOf } from '$lib/server/checks'
 import { env, guardWrite, ipHash } from '$lib/server/guard'
 import { citedBy, notifyIndexNow } from '$lib/server/indexnow'
 import { writer } from '$lib/server/people'
@@ -31,6 +32,8 @@ export const actions: Actions = {
     const { id, sighting } = await target(event)
     const form = await event.request.formData()
     const { DB } = env(event)
+    // Evidence already shown does not go out of sight, so a new record is not made of it without a moderator.
+    if (await checkOf(DB, event.locals.person)) error(403, 'checked')
     const { fields, error: claimError } = readEntryFields(form, (await taxonomy(DB)).tags)
     const summary = String(form.get('summary') ?? '').trim().slice(0, 500)
     const reject = (status: 400 | 404 | 409, code: string) => fail(status, { error: code, described: null as number | null, values: fields, summary })

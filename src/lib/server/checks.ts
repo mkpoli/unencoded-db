@@ -33,7 +33,30 @@ const GIVEN = `SELECT c.id, c.at, c.note, c.streak, c.person, c.ended_at, p.name
   FROM checks c JOIN people p ON p.id = c.person JOIN people b ON b.id = c.by LEFT JOIN people e ON e.id = c.ended_by`
 export const getCheck = (db: D1Database, id: number) => db.prepare(`${GIVEN} WHERE c.id = ?`).bind(id).first<GivenCheck>()
 
+/** Whether a person may see a record that waits under a check: a moderator, or the person whose record it is. */
+export const mayRead = async (db: D1Database, check: number, person: Pick<Person, 'id' | 'moderator' | 'banned'> | null | undefined) =>
+  Boolean(person && (person.moderator && !person.banned || await db.prepare(`SELECT 1 FROM checks WHERE id = ?2 AND person = ${ACCOUNT}`).bind(person.id, check).first()))
+
+/** The checks under which records wait for a picture's reader to see it, or none. */
+export async function mayReadPicture(db: D1Database, key: string, person: Person | null) {
+  if (!person) return false
+  const rows = (table: string, column: string) => `SELECT sighting_id FROM ${table} WHERE ${column} = ?1`
+  const { results } = await db.prepare(`SELECT DISTINCT e.check_id AS id FROM (${rows('sighting_media', 'image_key')} UNION ${rows('sighting_media', 'thumb_key')} UNION ${rows('sighting_via_media', 'image_key')} UNION ${rows('sighting_via_media', 'thumb_key')}) m
+    JOIN sightings s ON s.id = m.sighting_id JOIN entries e ON e.id = s.entry_id WHERE e.check_id IS NOT NULL AND s.hidden_at IS NULL`).bind(key).all<{ id: number }>()
+  for (const { id } of results) if (await mayRead(db, id, person)) return true
+  return false
+}
+
 export const CHECKS_PAGE = 50
+/** The checks that go on or still have records waiting, newest first: all of them for a moderator, else the reader's own. */
+export async function openChecks(db: D1Database, person: Pick<Person, 'id' | 'moderator' | 'banned'> | null | undefined) {
+  if (!person) return []
+  const all = person.moderator && !person.banned
+  const { results } = await db.prepare(`SELECT * FROM (${GIVEN} ${all ? '' : `WHERE c.person = ${ACCOUNT}`}) WHERE ended_at IS NULL OR waiting > 0 ORDER BY id DESC LIMIT ${CHECKS_PAGE}`)
+    .bind(...(all ? [] : [person.id])).all<GivenCheck>()
+  return results
+}
+
 /** Checks from the newest down, of everybody or of one person: for moderators. */
 export async function checksPage(db: D1Database, { person = null, before = null }: { person?: string | null; before?: number | null } = {}) {
   const { results } = await db.prepare(`${GIVEN} WHERE c.id < ?1 ${person ? 'AND c.person = ?2' : ''} ORDER BY c.id DESC LIMIT ${CHECKS_PAGE + 1}`)

@@ -1,6 +1,7 @@
 <script lang="ts">
   import ReactionFacts from '$lib/components/ReactionFacts.svelte'
   import AgentBadge from '$lib/components/AgentBadge.svelte'
+  import RefuseForm from '$lib/components/RefuseForm.svelte'
   import RetireGate from '$lib/components/RetireGate.svelte'
   import RelatedRecords from '$lib/components/RelatedRecords.svelte'
   import SourceQuotations from '$lib/components/SourceQuotations.svelte'
@@ -177,15 +178,16 @@
     history.replaceState(history.state, '', '#edit-ids')
     addIds()
   }
-  onMount(() => { if (data.idsAdd && !data.hold) addIds(data.idsAdd) })
+  onMount(() => { if (data.idsAdd && !held) addIds(data.idsAdd) })
   // Closing the form drops what was typed: a new draft mounts the fields again from the record as it stands.
   // Without scripts the link loads the record afresh, which does the same.
   let draft = $state(0)
   // Somebody whose editing is paused reads the record without its ways to edit, save that of adding a source it needs.
-  const held = $derived(Boolean(data.hold))
+  // So does a reader of one that waits for a moderator.
+  const held = $derived(Boolean(data.hold || data.waiting))
   // A record of an import nobody has marked, and that is not waiting to be, says nothing about a review.
   const reviewState = $derived(entry.reviewed_at === null ? 'awaiting' : entry.reviewed_by ? 'reviewed' : null)
-  const maySource = $derived(!data.hold || data.hold !== 'signin' && data.hold.named.some(record => record.id === entry.id && record.state === 'open'))
+  const maySource = $derived(!data.waiting && (!data.hold || data.hold !== 'signin' && data.hold.named.some(record => record.id === entry.id && record.state === 'open')))
   let editSummary = $state<HTMLElement>()
   async function cancelEdit(event: MouseEvent) {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
@@ -436,12 +438,20 @@
   </section>
 </div>
 {:else}
-<Seo data={structured} title={seoTitle} description={seoDescription} image={href(`/${recordCode(entry.id)}/card.png?v=${encodeURIComponent(entry.updated_at)}`)} imageAlt={seoTitle} />
+<Seo noindex={Boolean(data.waiting)} data={structured} title={seoTitle} description={seoDescription} image={href(`/${recordCode(entry.id)}/card.png?v=${encodeURIComponent(entry.updated_at)}`)} imageAlt={seoTitle} />
 <div class="page narrow stack">
-  <div class="row"><a class="text-link back" href={backHref} onclick={returnToBrowse}>← {t('nav.browse')}</a><a class="text-link" href={href(`/${recordCode(entry.id)}/history`)}>{t('entry.history')}</a><a class="text-link" href="#discussion">{t('discussion.title')}{#if shownComments}{' '}<span class="count">{shownComments}</span>{/if}</a><a class="text-link" href={href(`/${recordCode(entry.id)}/duplicate`)}>{t('entry.duplicate')}</a>{#if data.standing.may}<a class="text-link" href={href(`/${recordCode(entry.id)}/remove`)}>{t('entry.removeLink')}</a>{:else}<RetireGate link label={t('entry.removeLink')} changes={data.standing.changes} signedIn={data.standing.signedIn} /><a class="text-link" href={href(`/${recordCode(entry.id)}/remove`)}>{t('entry.proposeRemove')}</a>{/if}<a class="text-link" href={href(`/${recordCode(entry.id)}/report`)}>{t('entry.report')}</a></div>
-  <div class="heading"><div class="stack title"><h1><span class="code">{recordCode(entry.id)}</span> <span class="code-name" lang="zh-Hant">{recordName(entry.id)}</span></h1>{#if entry.status || extK || data.earliest}<div class="row">{#if entry.status}<span class="badge {entry.status}">{t(`status.${entry.status}`)}</span>{/if}{#if extK}<a class="badge planned" href={browseHref(href(), { block: EXT_K })} title={t('unicodeBlock.plannedNote')}>{t(`unicodeBlock.${EXT_K}`)}</a>{/if}{#if data.earliest}<a class="first-seen" href="#sighting-{data.earliest.sighting}" title={t(data.earliest.kind === 'original' ? 'field.originalDate' : 'field.reportDate')}>{t('entry.firstSeen', { year: yearName(Number(data.earliest.year), true) })}</a>{/if}</div>{/if}</div><div class="row"><ShareRecord id={entry.id} /><FavouriteButton id={entry.id} initial={data.favourites.includes(entry.id)} onerror={message => favError = message} /></div></div>
+  <div class="row"><a class="text-link back" href={backHref} onclick={returnToBrowse}>← {t('nav.browse')}</a>{#if !data.waiting}<a class="text-link" href={href(`/${recordCode(entry.id)}/history`)}>{t('entry.history')}</a><a class="text-link" href="#discussion">{t('discussion.title')}{#if shownComments}{' '}<span class="count">{shownComments}</span>{/if}</a><a class="text-link" href={href(`/${recordCode(entry.id)}/duplicate`)}>{t('entry.duplicate')}</a>{#if data.standing.may}<a class="text-link" href={href(`/${recordCode(entry.id)}/remove`)}>{t('entry.removeLink')}</a>{:else}<RetireGate link label={t('entry.removeLink')} changes={data.standing.changes} signedIn={data.standing.signedIn} /><a class="text-link" href={href(`/${recordCode(entry.id)}/remove`)}>{t('entry.proposeRemove')}</a>{/if}<a class="text-link" href={href(`/${recordCode(entry.id)}/report`)}>{t('entry.report')}</a>{/if}</div>
+  <div class="heading"><div class="stack title"><h1><span class="code">{recordCode(entry.id)}</span> <span class="code-name" lang="zh-Hant">{recordName(entry.id)}</span></h1>{#if entry.status || extK || data.earliest}<div class="row">{#if entry.status}<span class="badge {entry.status}">{t(`status.${entry.status}`)}</span>{/if}{#if extK}<a class="badge planned" href={browseHref(href(), { block: EXT_K })} title={t('unicodeBlock.plannedNote')}>{t(`unicodeBlock.${EXT_K}`)}</a>{/if}{#if data.earliest}<a class="first-seen" href="#sighting-{data.earliest.sighting}" title={t(data.earliest.kind === 'original' ? 'field.originalDate' : 'field.reportDate')}>{t('entry.firstSeen', { year: yearName(Number(data.earliest.year), true) })}</a>{/if}</div>{/if}</div>{#if !data.waiting}<div class="row"><ShareRecord id={entry.id} /><FavouriteButton id={entry.id} initial={data.favourites.includes(entry.id)} onerror={message => favError = message} /></div>{/if}</div>
   {#if favError}<p class="notice bad" role="alert">{favError}</p>{/if}
-  {#if entry.hidden_at}<p class="notice bad">{t('entry.hidden')}</p>{/if}
+  {#if data.waiting}
+    <section class="panel stack" id="check">
+      <div class="row"><span class="badge">{t('review.awaiting')}</span><a class="text-link" href={href(`/imports/checks/${data.waiting.check}`)}>{t('check.title')}{#if data.person?.moderator}{' · '}{data.waiting.name}{/if}</a></div>
+      {#if data.person?.moderator}
+        <form method="POST" action="{href(`/imports/checks/${data.waiting.check}`)}?/pass"><input type="hidden" name="entry" value={entry.id} /><button class="button primary" type="submit">{t('check.pass')}</button></form>
+        <details><summary>{t('check.refuse')}</summary><RefuseForm action="{href(`/imports/checks/${data.waiting.check}`)}?/refuse" entry={entry.id} /></details>
+      {:else}<p class="muted">{t('check.wait')}</p>{/if}
+    </section>
+  {:else if entry.hidden_at}<p class="notice bad">{t('entry.hidden')}</p>{/if}
   {#if entry.merged_into}<p class="notice quiet"><a class="text-link" href={href(`/${recordCode(entry.merged_into)}`)}>{t('entry.mergedInto', { id: recordCode(entry.merged_into) })}</a></p>{/if}
   {#if entry.import_id !== null && entry.import_name}
     <div class="import-bar">
@@ -694,7 +704,7 @@
             <a class="text-link small" href={href(`/batch?sighting=${sighting.id}`)}>{t('sighting.addSeveral')}</a>
           {/if}
           <a class="text-link small" href="{href(`/${recordCode(entry.id)}?about=${sighting.id}`)}#discussion">{t('sighting.discuss')}</a>
-          <a class="text-link small" href={href(`/${recordCode(entry.id)}/report?sighting=${sighting.id}`)}>{t('entry.report')}</a>
+          {#if !data.waiting}<a class="text-link small" href={href(`/${recordCode(entry.id)}/report?sighting=${sighting.id}`)}>{t('entry.report')}</a>{/if}
         </div>
       </article>
     {/snippet}
@@ -704,7 +714,7 @@
     {#if maySource}<div class="row"><a class="button primary" href={href(`/${recordCode(entry.id)}/sighting/new`)}>{t('entry.addSighting')}</a></div>{/if}
   </section>
   {#if data.related.length}<section class="stack" id="related"><h2>{t('entry.related')}</h2><RelatedRecords records={data.related} /></section>{/if}
-  <Discussion entry={entry.id} comments={data.comments} sightings={data.sightings.map(sighting => sighting.id)} about={commenting && form && 'about' in form ? form.about : data.about} moderator={Boolean(data.person?.moderator)} error={commenting ? form?.error : null} draft={commenting && form && 'comment' in form ? form.comment : ''} />
+  {#if !data.waiting}<Discussion entry={entry.id} comments={data.comments} sightings={data.sightings.map(sighting => sighting.id)} about={commenting && form && 'about' in form ? form.about : data.about} moderator={Boolean(data.person?.moderator)} error={commenting ? form?.error : null} draft={commenting && form && 'comment' in form ? form.comment : ''} />{/if}
 </div>
 {/if}
 <style>

@@ -1160,6 +1160,7 @@ async function splitSightingFrom(event: RequestEvent, input: Json) {
   const elsewhere = (described: number) => new Refusal(described === id ? 'The record it is on describes this form already.' : `${said('described', { id: recordCode(described) })} Move the evidence there with move_sighting.`)
   const described = await describedBy(DB, fields.claims)
   if (described !== null) throw elsewhere(described)
+  if (await checkOf(DB, event.locals.person)) throw new Refusal(said('checked'))
   const person = await agentWriter(event, DB, agentSaid(input))
   const result = await splitSighting(DB, id, sighting.id, rev, fields, { actor: person.id, ip: await ipHash(event) }, summaryOf(input))
   if (typeof result === 'string') throw await stayed(DB, sighting.id, rev, result)

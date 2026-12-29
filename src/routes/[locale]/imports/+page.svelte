@@ -1,5 +1,6 @@
 <script lang="ts">
   import Seo from '$lib/components/Seo.svelte'
+  import { CHECK_PASSES } from '$lib/hold'
   import { day, href, t } from '$lib/t'
   let { data } = $props()
 </script>
@@ -7,8 +8,22 @@
 <Seo title={t('imports.title')} />
 <div class="page narrow stack">
   <h1>{t('imports.title')}</h1>
-  {#if data.imports.length}
+  {#if data.imports.length || data.checks.length}
     <ul class="imports">
+      {#each data.checks as check (check.id)}
+        <li>
+          <a class="item" href={href(`/imports/checks/${check.id}`)}>
+            <span class="main">
+              <span class="name">{t('check.title')}{#if data.moderator}{' · '}{check.name}{/if}</span>
+              <span class="meta"><time datetime={check.at}>{day(check.at)}</time>{#if data.moderator}<span aria-hidden="true">·</span><span>{check.by_name}</span>{/if}</span>
+            </span>
+            <span class="counts">
+              <span class="badge">{t('imports.pendingCount', { n: check.waiting })}</span>
+              <span class="total">{check.ended_at ? t('hold.over') : t('check.streak', { n: check.streak, of: CHECK_PASSES })}</span>
+            </span>
+          </a>
+        </li>
+      {/each}
       {#each data.imports as item (item.id)}
         <li>
           <a class="item" href={href(`/imports/${item.id}`)}>
