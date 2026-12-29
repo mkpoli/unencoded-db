@@ -2,7 +2,8 @@ import { fail, redirect } from '@sveltejs/kit'
 import { valuesOf } from '$lib/claims'
 import { recordCode } from '$lib/code'
 import { BATCH_ROWS_MAX } from '$lib/limits'
-import { addSighting, citesEvidence, createEntry, getEntryRow, readBoxes, readEntryFields, readSightingFields, SightingLimitError, SIGHTINGS_MAX, validateCiteTargets, type StoredImage } from '$lib/server/entries'
+import { addSighting, citesEvidence, createEntry, evidenceError, getEntry, readBoxes, readEntryFields, readSightingFields, sightingError, SightingLimitError, SIGHTINGS_MAX, tagSelfMade, validateCiteTargets, type StoredImage } from '$lib/server/entries'
+import { SELF_MADE_TAG } from '$lib/scripts'
 import { chargeWrites, env, guardWrite, ipHash } from '$lib/server/guard'
 import { archiveCited } from '$lib/server/archive'
 import { MAX_IMAGE, MAX_THUMB, prepareImage, storeImage } from '$lib/server/image'
@@ -10,20 +11,23 @@ import { notifyIndexNow } from '$lib/server/indexnow'
 import { writer } from '$lib/server/people'
 import { taxonomy } from '$lib/server/tags'
 import { loadBatchSightingSeed, loadSourceSeed, readImages, readViaPictures, recordNamed, storeImages, type ReadImage } from '../../_submission.server'
+import { forgetRefusals, heed, openWarning, recordRefusal } from '$lib/server/warning'
+import { isUnsourced, type Warning } from '$lib/warning'
 import type { Actions, PageServerLoad } from './$types'
 
 export const load: PageServerLoad = async (event) => {
   const { DB } = env(event)
-  const [{ tags, groups }, seed, sourceSeed] = await Promise.all([
+  const [{ tags, groups }, seed, sourceSeed, warning] = await Promise.all([
     taxonomy(DB),
     loadBatchSightingSeed(DB, event.url.searchParams.get('sighting')),
     loadSourceSeed(DB, event.url.searchParams.get('source')),
+    openWarning(DB, event.locals.person),
   ])
-  return { tags, groups, seed, sourceSeed: seed ? null : sourceSeed }
+  return { tags, groups, seed, sourceSeed: seed ? null : sourceSeed, warning }
 }
 
 // Row 0 names no row.
-const reject = <Values>(status: 400 | 429, error: string, values: Values, row = 0) => fail(status, { error, row, values })
+const reject = <Values>(status: 400 | 429, error: string, values: Values, row = 0, warning: Warning | null = null) => fail(status, { error, row, warning, values })
 const filled = (value: FormDataEntryValue | null | undefined) => value instanceof File && value.size > 0
 type Prepared = NonNullable<Awaited<ReturnType<typeof prepareImage>>>
 
@@ -59,7 +63,7 @@ export const actions: Actions = {
       related: related[i] ?? '',
       relationship: relationships[i] ?? 'uncertain',
     }))
-    const sharedTags = valuesOf(base.claims, 'tag')
+    const sharedTags = [...new Set([...valuesOf(base.claims, 'tag'), ...(form.has('self_made') ? [SELF_MADE_TAG] : [])])]
     const sharedCollections = valuesOf(base.claims, 'collection')
     const values = { tags: sharedTags, collections: sharedCollections, ...shared, rows: typed }
     if (baseError) return reject(400, baseError, values)
@@ -120,6 +124,13 @@ export const actions: Actions = {
       ownPictures: ReadImage[]
     }
 
+    // Marked as self-made, the shared evidence tags the records the rows add to as well.
+    const made = form.has('self_made')
+    const idsOf = (fields: NonNullable<PlannedRow['fields']>) => valuesOf(fields.claims, 'ids')
+    const unsourcedAt = async (error: string, index: number, fields: PlannedRow['fields']) => {
+      if (fields && isUnsourced(error)) await recordRefusal(DB, await writer(event, DB), idsOf(fields), await ipHash(event))
+      return reject(400, error, values, index + 1, await openWarning(DB, event.locals.person))
+    }
     const rows: PlannedRow[] = []
     const targetCounts = new Map<number, number>()
     for (const row of chosen) {
@@ -131,11 +142,14 @@ export const actions: Actions = {
         if (row.related.trim()) return reject(400, 'relatedCharacters', values, row.index + 1)
         targetId = recordNamed(targetText)
         if (!targetId) return reject(400, 'batchRecord', values, row.index + 1)
-        const existing = await getEntryRow(DB, targetId)
-        if (!existing || existing.hidden_at || existing.merged_into) return reject(400, 'batchRecord', values, row.index + 1)
+        const found = await getEntry(DB, targetId)
+        const existing = found?.entry
+        if (!found || !existing || existing.hidden_at || existing.merged_into) return reject(400, 'batchRecord', values, row.index + 1)
         const nextCount = (targetCounts.get(targetId) ?? existing.sightings) + 1
         if (nextCount > SIGHTINGS_MAX) return reject(400, 'sightingLimit', values, row.index + 1)
         targetCounts.set(targetId, nextCount)
+        const refused = sightingError(cited, hasSharedPicture || row.picture, found, undefined, made)
+        if (refused) return reject(400, refused, values, row.index + 1)
       } else {
         const entry = new FormData()
         entry.set('ids', row.ids)
@@ -156,7 +170,9 @@ export const actions: Actions = {
         fields = read.fields
       }
 
-      if (!hasSharedPicture && !row.picture && !citesEvidence(cited)) return reject(400, 'evidence', values, row.index + 1)
+      if (!hasSharedPicture && !row.picture && !citesEvidence(cited)) return unsourcedAt('evidence', row.index, fields)
+      const unsourced = fields && evidenceError([cited], [hasSharedPicture || Boolean(row.picture)], fields.claims)
+      if (unsourced) return unsourcedAt(unsourced.error, row.index, fields)
 
       let sharedBox: string | null = null
       let sharedThumb: Prepared | null = null
@@ -188,6 +204,9 @@ export const actions: Actions = {
       rows.push({ index: row.index, note: row.note, targetId, fields, sharedBox, sharedThumb, ownPictures })
     }
 
+    const added = rows.flatMap(row => row.fields ? [idsOf(row.fields)] : [])
+    const warning = added.length ? await heed(DB, event.locals.person, form.get('warning'), added) : null
+    if (warning) return reject(400, 'warning', values, 0, warning)
     if (!(await chargeWrites(event, 'ADDS', rows.length - 1))) return reject(429, 'slow', values)
 
     const badCite = await validateCiteTargets(DB, cited.cites)
@@ -247,6 +266,7 @@ export const actions: Actions = {
           }
           throw cause
         }
+        if (made) await tagSelfMade(DB, row.targetId, who)
         first ||= row.targetId
         touched.push(row.targetId)
       } else {
@@ -255,6 +275,7 @@ export const actions: Actions = {
         touched.push(id)
       }
     }
+    await forgetRefusals(DB, person, added)
     if (!touched.length && failed.length) return reject(400, failed[0].error, values, failed[0].row)
     notifyIndexNow(event, { entries: [...new Set(touched)] })
     archiveCited(event, person.id, [cited])

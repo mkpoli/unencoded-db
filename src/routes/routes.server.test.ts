@@ -197,7 +197,7 @@ test('browse search field supports #tag filters and plain-text tag label/alias m
 test('submission needs a picture or a link', async () => {
   const { db } = openTestDb()
   const form = new FormData()
-  const event = { request: { formData: async () => form }, url: new URL('https://example.test/en'), locals: {}, platform: { env: { DB: db, MEDIA: {} } }, getClientAddress: () => '127.0.0.1' } as any
+  const event = { request: { formData: async () => form }, url: new URL('https://example.test/en'), cookies: { set() {} }, locals: {}, platform: { env: { DB: db, MEDIA: {} } }, getClientAddress: () => '127.0.0.1' } as any
   expect((await createActions.default(event) as any).data.error).toBe('evidence')
   form.set('place', 'A book')
   expect((await createActions.default(event) as any).data.error).toBe('evidence')
@@ -362,8 +362,8 @@ test('a record code typed into search opens its record', async () => {
   for (const q of ['R+0022', 'r+0022', '天天玄玄']) await expect(browseLoad(event(q))).rejects.toMatchObject({ status: 303, location: '/ja/R+0022' })
   // A plus sign left bare in the address arrives as a space.
   await expect(browseLoad(at('q=R+0022'))).rejects.toMatchObject({ status: 303, location: '/ja/R+0022' })
-  // A merged record opens the record it was merged into.
-  await expect(browseLoad(event('R+0024'))).rejects.toMatchObject({ status: 303, location: '/ja/R+0022' })
+  // A merged number opens its own page, which names the record it was merged into.
+  await expect(browseLoad(event('R+0024'))).rejects.toMatchObject({ status: 303, location: '/ja/R+0024' })
   // A code of a hidden record, of one merged into a hidden record, or of none, is searched as text.
   for (const q of ['R+0023', '天天玄黃', 'R+0025', 'R+0999']) expect(await browseLoad(event(q))).toMatchObject({ tiles: [] })
   // A later page of results is never left for a record.

@@ -1,6 +1,9 @@
 <script lang="ts">
   import AgentBadge from '$lib/components/AgentBadge.svelte'
   import HistoryList from '$lib/components/HistoryList.svelte'
+  import HoldList from '$lib/components/HoldList.svelte'
+  import WarningList from '$lib/components/WarningList.svelte'
+  import { WARNING_NOTE_MAX } from '$lib/warning'
   import Seo from '$lib/components/Seo.svelte'
   import { day, href, t } from '$lib/t'
   let { data, form } = $props()
@@ -52,8 +55,38 @@
           {#if form.agent}<AgentBadge name={form.agent} model={form.model || null} />{/if}
         </p>
       {/if}
-      {#if form && 'merge' in form && form.merge}<p class="notice bad" role="alert">{t(({ missing: 'person.mergeMissing', self: 'person.mergeSelf', banned: 'person.mergeBanned', agent: 'person.mergeAgentInvalid', model: 'person.mergeModelInvalid' } as const)[form.merge])}</p>{/if}
+      {#if form && 'merge' in form && form.merge}<p class="notice bad" role="alert">{t(({ missing: 'person.mergeMissing', self: 'person.mergeSelf', banned: 'person.mergeBanned', stopped: 'person.mergeStopped', agent: 'person.mergeAgentInvalid', model: 'person.mergeModelInvalid' } as const)[form.merge])}</p>{/if}
     </form>
+  {/if}
+  {#if data.warnings}
+    <section class="warned">
+      <h2>{t('warning.list')}</h2>
+      <WarningList warnings={data.warnings} />
+      <details open={Boolean(form && 'warn' in form)}>
+        <summary>{t('warning.send')}</summary>
+        <form class="merge" method="POST" action="?/warn">
+          <div class="field"><label for="warn-records">{t('nav.browse')}</label><input id="warn-records" class="input" name="records" required autocomplete="off" placeholder="R+0006, R+0007" value={form && 'warn' in form ? form.records : ''} /></div>
+          <div class="field"><label for="warn-note">{t('warning.note')}</label><textarea id="warn-note" class="input" name="note" rows="3" maxlength={WARNING_NOTE_MAX}>{form && 'warn' in form ? form.note : ''}</textarea></div>
+          {#if form && 'warn' in form}<p class="notice bad" role="alert">{t('warning.unknown')}</p>{/if}
+          <div><button class="button">{t('warning.send')}</button></div>
+        </form>
+      </details>
+    </section>
+  {/if}
+  {#if data.holds}
+    <section class="warned">
+      <h2>{t('hold.list')}</h2>
+      <HoldList holds={data.holds} admin={data.admin} />
+      <details open={Boolean(form && 'hold' in form)}>
+        <summary>{t('hold.give')}</summary>
+        <form class="merge" method="POST" action="?/hold">
+          <div class="field"><label for="hold-records">{t('nav.browse')}</label><input id="hold-records" class="input" name="records" autocomplete="off" placeholder="R+0006, R+0007" value={form && 'hold' in form ? form.records : ''} /></div>
+          <div class="field"><label for="hold-note">{t('hold.reason')}</label><textarea id="hold-note" class="input" name="note" rows="3" required maxlength={WARNING_NOTE_MAX}>{form && 'hold' in form ? form.note : ''}</textarea></div>
+          {#if form && 'hold' in form && form.hold}<p class="notice bad" role="alert">{t(({ records: 'warning.unknown', note: 'hold.noReason', moderator: 'hold.moderator', warning: 'hold.warnFirst', held: 'hold.already', missing: 'error.notFound' } as const)[form.hold])}</p>{/if}
+          <div class="row"><button class="button" name="kind" value="pause">{t('hold.pause')}</button>{#if data.admin}<button class="button danger" name="kind" value="stop">{t('hold.stop')}</button>{/if}</div>
+        </form>
+      </details>
+    </section>
   {/if}
   <nav class="by"><a class="chip" class:on={data.flat} aria-current={data.flat ? 'true' : undefined} href={data.flat ? '?' : '?flat=1'}>{t('history.every')}</a></nav>
   <HistoryList query={data.flat ? 'flat=1&' : ''} dates={data.dates} items={data.items} newer={data.newer} paged={data.paged} tags={data.tags} showEntry showActor={false} empty={t('person.empty')} next={data.older} />
@@ -66,5 +99,9 @@
   .agent-list { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none }
   .merge { display: grid; gap: 10px; max-width: 560px }
   .merge .row { display: flex; gap: 8px }
+  .warned { display: grid; gap: 10px }
+  .warned h2 { margin: 0; font-size: 18px }
+  .warned summary { cursor: pointer }
+  .warned details[open] summary { margin-block-end: 10px }
   .preview { display: flex; flex-wrap: wrap; align-items: center; gap: 6px }
 </style>

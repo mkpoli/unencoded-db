@@ -10,6 +10,9 @@ export type SiteLink = { name: string; href: string; title?: string }
 const codes = (text: string) => [...text].map(char => 'U+' + char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')).join('-')
 const atlas = (text: string, locale: string): SiteLink => ({ name: 'Glyph Atlas', href: `https://glyphatlas.org/${locale}/character/${codes(text)}` })
 
+/** Unihan's own page of an encoded character. */
+export const unihanUrl = (char: string) => `https://www.unicode.org/cgi-bin/GetUnihanData.pl?codepoint=${char.codePointAt(0)!.toString(16).toUpperCase()}`
+
 /** The pages for one encoded character, plus IRG Working Set and UAX #45 links when Unihan IRG sources are known. */
 export function characterLinks(char: string, locale: string, sources?: readonly string[]): SiteLink[] {
   const hex = char.codePointAt(0)!.toString(16).toUpperCase()

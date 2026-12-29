@@ -1,13 +1,15 @@
 import type { RequestEvent } from '@sveltejs/kit'
 import { AGENT_UNKNOWN } from '$lib/agent'
 import { hashHex } from './image'
+import { joinHolds } from './hold'
+import { joinWarnings } from './warning'
 
 // Who did something: an agent row shows as the person it is merged into, with the agent and its model beside them.
 export const WHO = (column: string) => `LEFT JOIN people p ON p.id = ${column} LEFT JOIN people m ON m.id = p.merged_into`
 export const WHO_COLUMNS = "COALESCE(m.id, p.id) AS by_id, COALESCE(m.name, p.name) AS by_name, CASE WHEN p.agent = 1 THEN p.name END AS by_agent, CASE WHEN p.agent = 1 THEN NULLIF(p.agent_model, '') END AS by_model"
 
-export type Person = { id: string; name: string; atlas: boolean; moderator: boolean; banned: boolean }
-type Row = { id: string; name: string; atlas_sub: string | null; role: string; banned_at: string | null }
+export type Person = { id: string; name: string; atlas: boolean; moderator: boolean; banned: boolean; /** A moderator who may also stop a person without an end. */ admin?: boolean }
+type Row = { id: string; name: string; atlas_sub: string | null; role: string; banned_at: string | null; admin?: number }
 
 export const SESSION_COOKIE = '__Host-ug.session'
 export const loopback = (url: URL) => ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
@@ -19,13 +21,13 @@ export function secureOrigin(event: Pick<RequestEvent, 'url'>) {
 export const sessionName = (event: Pick<RequestEvent, 'url'>) => secureOrigin(event) ? SESSION_COOKIE : 'ug.session'
 const YEAR = 60 * 60 * 24 * 365
 
-const shape = (row: Row): Person => ({ id: row.id, name: row.name, atlas: Boolean(row.atlas_sub), moderator: row.role === 'moderator', banned: Boolean(row.banned_at) })
+const shape = (row: Row): Person => ({ id: row.id, name: row.name, atlas: Boolean(row.atlas_sub), moderator: row.role === 'moderator', banned: Boolean(row.banned_at), admin: row.role === 'moderator' && row.admin === 1 })
 const randomHex = (bytes: number) => [...crypto.getRandomValues(new Uint8Array(bytes))].map(b => b.toString(16).padStart(2, '0')).join('')
 export const newSessionToken = () => randomHex(32)
 
 export async function personOf(db: D1Database, token: string | undefined): Promise<Person | null> {
   if (!token) return null
-  const row = await db.prepare(`SELECT p.id, p.name, p.atlas_sub, p.role, p.banned_at, s.created_at FROM sessions s JOIN people p ON p.id = s.person WHERE s.token_hash = ?`)
+  const row = await db.prepare(`SELECT p.id, p.name, p.atlas_sub, p.role, p.banned_at, p.admin, s.created_at FROM sessions s JOIN people p ON p.id = s.person WHERE s.token_hash = ?`)
     .bind(await hashHex(token)).first<Row & { created_at: string }>()
   if (!row) return null
   const created = Date.parse(row.created_at)
@@ -209,15 +211,18 @@ function belongings(db: D1Database, from: string, into: string, agent: string | 
     // A notice both people hold of one thing stays the joined person's own.
     db.prepare(`UPDATE OR IGNORE notifications SET person = ?2 WHERE person = ?1 AND ${joined}`).bind(from, into),
     db.prepare(`DELETE FROM notifications WHERE person = ?1 AND ${joined}`).bind(from, into),
+    ...joinWarnings(db, from, into),
+    ...joinHolds(db, from, into),
   ]
 }
 
-export type JoinRefusal = 'missing' | 'self' | 'banned' | 'agent' | 'model'
+export type JoinRefusal = 'missing' | 'self' | 'banned' | 'agent' | 'model' | 'stopped'
 
 /** A moderator joins a person who never signed in to another, as signing in would. People already joined
  * to them follow, and their browsers and agents are signed out. Naming an agent (and optional model)
- * marks the merged row as an agent acting for the target while keeping those labels on its edits. */
-export async function joinPerson(db: D1Database, from: string, into: string, options?: { agent?: string | null; model?: string | null }): Promise<JoinRefusal | null> {
+ * marks the merged row as an agent acting for the target while keeping those labels on its edits. A stop without
+ * an end goes along with the person, so only whoever may give one (`stops`) joins somebody who has it. */
+export async function joinPerson(db: D1Database, from: string, into: string, options?: { agent?: string | null; model?: string | null; stops?: boolean }): Promise<JoinRefusal | null> {
   if (from === into) return 'self'
   const agent = options?.agent == null ? null : cleanAgentName(options.agent)
   if (options?.agent != null && !agent) return 'agent'
@@ -228,10 +233,13 @@ export async function joinPerson(db: D1Database, from: string, into: string, opt
   const source = results.find(row => row.id === from), target = results.find(row => row.id === into)
   if (!source || !target || source.atlas_sub || source.merged_into || target.merged_into) return 'missing'
   if (source.banned_at || target.banned_at) return 'banned'
+  const stopped = "EXISTS (SELECT 1 FROM holds WHERE person = ?1 AND kind = 'stop' AND ended_at IS NULL)"
+  if (!options?.stops && await db.prepare(`SELECT 1 WHERE ${stopped}`).bind(from).first()) return 'stopped'
+  const free = options?.stops ? '' : `AND NOT ${stopped}`
   const joined = 'EXISTS (SELECT 1 FROM people WHERE id = ?1 AND merged_into = ?2)'
   const merge = agent
-    ? db.prepare('UPDATE people SET merged_into = ?2, agent = 1, name = ?3, agent_model = ?4 WHERE id = ?1 AND atlas_sub IS NULL AND merged_into IS NULL AND banned_at IS NULL AND EXISTS (SELECT 1 FROM people WHERE id = ?2 AND merged_into IS NULL AND banned_at IS NULL) RETURNING id').bind(from, into, agent, model ?? '')
-    : db.prepare('UPDATE people SET merged_into = ?2 WHERE id = ?1 AND atlas_sub IS NULL AND merged_into IS NULL AND banned_at IS NULL AND EXISTS (SELECT 1 FROM people WHERE id = ?2 AND merged_into IS NULL AND banned_at IS NULL) RETURNING id').bind(from, into)
+    ? db.prepare(`UPDATE people SET merged_into = ?2, agent = 1, name = ?3, agent_model = ?4 WHERE id = ?1 AND atlas_sub IS NULL AND merged_into IS NULL AND banned_at IS NULL AND EXISTS (SELECT 1 FROM people WHERE id = ?2 AND merged_into IS NULL AND banned_at IS NULL) ${free} RETURNING id`).bind(from, into, agent, model ?? '')
+    : db.prepare(`UPDATE people SET merged_into = ?2 WHERE id = ?1 AND atlas_sub IS NULL AND merged_into IS NULL AND banned_at IS NULL AND EXISTS (SELECT 1 FROM people WHERE id = ?2 AND merged_into IS NULL AND banned_at IS NULL) ${free} RETURNING id`).bind(from, into)
   const [result] = await db.batch([
     merge,
     // Signing in shows that two people are one; a moderator's word does not carry what `from` was allowed

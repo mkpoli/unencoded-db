@@ -377,3 +377,16 @@ test('rejects a related character on a row that names an existing record', async
   expect(result.data).toMatchObject({ error: 'relatedCharacters', row: 1 })
   expect(count('sightings')).toBe(1)
 })
+
+test('a row for a new record needs more than a composition page; a row for an existing record does not', async () => {
+  const { event, count } = fixture()
+  const shared = { place: 'zi.tools', url: 'https://zi.tools/?secondary=ids' }
+  await expect(actions.default(event(form([{ ids: '⿰山東', picture: true }], shared)))).rejects.toMatchObject({ status: 303 })
+  expect(await actions.default(event(form([{ ids: '⿱木木', picture: true }, { ids: '⿰死扁' }], shared)))).toMatchObject({ status: 400, data: { error: 'compositionLink', row: 2 } })
+  expect(count('entries')).toBe(1)
+  const existing = form([{ note: 'existing' }], shared)
+  existing.append('row_record', 'R+0001')
+  await expect(actions.default(event(existing))).rejects.toMatchObject({ status: 303 })
+  expect(count('entries')).toBe(1)
+  expect(count('sightings')).toBe(2)
+})

@@ -3,7 +3,11 @@ import { personRecord, personScope } from '$lib/server/entries'
 import { env, guardWrite } from '$lib/server/guard'
 import { agentsOf, cleanAgentName, joinPerson, PERSON_ID } from '$lib/server/people'
 import { tagList } from '$lib/server/tags'
+import { endHold, hold, holdsPage, type HoldRefusal } from '$lib/server/hold'
 import { feedCursor, feedPage } from '$lib/server/revisions'
+import { warn, warningsPage } from '$lib/server/warning'
+import { WARNING_NOTE_MAX } from '$lib/warning'
+import { recordNamed } from '../../../_submission.server'
 import type { Actions, PageServerLoad } from './$types'
 
 export const load: PageServerLoad = async (event) => {
@@ -15,10 +19,15 @@ export const load: PageServerLoad = async (event) => {
   const person = await personRecord(db, id)
   if (!person) error(404)
   if (person.merged_into) redirect(302, `/${event.params.locale}/u/${person.merged_into}`)
-  const [page, tags, agents] = await Promise.all([feedPage(db, personScope(id), cursor), tagList(db), agentsOf(db, id)])
+  const [page, tags, agents, warned, held] = await Promise.all([feedPage(db, personScope(id), cursor), tagList(db), agentsOf(db, id), moderating(event) ? warningsPage(db, { person: id }) : null, moderating(event) ? holdsPage(db, { person: id }) : null])
   return {
     person: { id: person.id, name: person.name, created_at: person.created_at },
     agents,
+    // For moderators: the warnings this person has had, and the form that sends one.
+    warnings: warned?.warnings ?? null,
+    // The pauses and stops, and whether the reader may stop a person without an end.
+    holds: held?.holds ?? null,
+    admin: Boolean(event.locals.person?.admin),
     // Only a person who never signed in can join another.
     mergeable: moderating(event) && !person.atlas_sub && !person.banned_at,
     ...page,
@@ -38,7 +47,51 @@ function named(value: FormDataEntryValue | null) {
   return PERSON_ID.test(id) ? id : null
 }
 
+// The records a moderator's form names, each of which has to exist, or null.
+async function recordsNamed(db: D1Database, typed: string) {
+  const names = typed.split(/[\s,，、]+/u).filter(Boolean), records = names.map(recordNamed)
+  if (!names.length || names.length > 100 || records.some(id => id === null)) return null
+  const known = new Set((await db.prepare('SELECT id FROM entries WHERE id IN (SELECT value FROM json_each(?))').bind(JSON.stringify(records)).all<{ id: number }>()).results.map(row => row.id))
+  return records.every(id => known.has(id!)) ? [...new Set(records as number[])] : null
+}
+
 export const actions: Actions = {
+  // A moderator pauses the adding and editing of this person; an admin may stop it without an end.
+  hold: async event => {
+    await guardWrite(event, 'EDITS', true)
+    const form = await event.request.formData()
+    const typed = String(form.get('records') ?? ''), note = String(form.get('note') ?? '').trim().slice(0, WARNING_NOTE_MAX), kind = form.get('kind') === 'stop' ? 'stop' : 'pause'
+    const by = event.locals.person!
+    if (kind === 'stop' && !by.admin) error(403)
+    const db = env(event).DB, again = (hold: 'records' | 'note' | HoldRefusal) => fail(400, { hold, records: typed, note })
+    // Somebody whose records were all refused has none to name.
+    const records = typed.trim() ? await recordsNamed(db, typed) : []
+    if (!records) return again('records')
+    if (!note) return again('note')
+    const done = await hold(db, event.params.id, by, kind, note, records)
+    if (done === 'missing') error(404)
+    if (done !== 'done') return again(done)
+    redirect(303, `/${event.params.locale}/u/${event.params.id}`)
+  },
+  endHold: async event => {
+    await guardWrite(event, 'EDITS', true)
+    const id = Number((await event.request.formData()).get('hold'))
+    if (!Number.isSafeInteger(id) || !await endHold(env(event).DB, id, event.params.id, event.locals.person!, Boolean(event.locals.person!.admin))) error(404)
+    redirect(303, `/${event.params.locale}/u/${event.params.id}`)
+  },
+  // A moderator warns the person of this page, naming the records it is about.
+  warn: async event => {
+    await guardWrite(event, 'EDITS', true)
+    const form = await event.request.formData()
+    const typed = String(form.get('records') ?? ''), note = String(form.get('note') ?? '').trim().slice(0, WARNING_NOTE_MAX)
+    const db = env(event).DB
+    const person = await personRecord(db, event.params.id)
+    if (!person || person.merged_into) error(404)
+    const records = await recordsNamed(db, typed)
+    if (!records) return fail(400, { warn: 'records' as const, records: typed, note })
+    await warn(db, person.id, event.locals.person!, note || null, records)
+    redirect(303, `/${event.params.locale}/u/${person.id}`)
+  },
   // A moderator names who this person is, and is shown that person before joining them.
   merge: async event => {
     await guardWrite(event, 'EDITS', true)
@@ -62,7 +115,7 @@ export const actions: Actions = {
       if (target.banned_at) return fail(400, { merge: 'banned' as const, into, agent: agent ?? '', model: model ?? '' })
       return { target: { id: target.id, name: target.name, changes: target.changes }, into, agent: agent ?? '', model: model ?? '' }
     }
-    const refused = await joinPerson(db, event.params.id, into, { agent, model })
+    const refused = await joinPerson(db, event.params.id, into, { agent, model, stops: Boolean(event.locals.person!.admin) })
     if (refused) return fail(400, { merge: refused, into, agent: agent ?? '', model: model ?? '' })
     redirect(303, `/${event.params.locale}/u/${into}`)
   },

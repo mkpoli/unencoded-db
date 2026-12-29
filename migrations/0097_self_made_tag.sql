@@ -1,0 +1,3 @@
+-- The tag every self-made character takes.
+INSERT OR IGNORE INTO tags(name, label, type, position, rev) VALUES ('自造字', '自造字', 'form', 0, 0);
+UPDATE tags SET names = json_patch('{"zh-Hant": "自造字", "zh-Hans": "自造字", "en": "Self-made", "ja": "自造字", "ko": "자조자", "vi": "Chữ tự chế"}', COALESCE(NULLIF(names, ''), '{}')), notes = json_patch('{"zh-Hant":"作者自己造出、已公開發布並有他人回應的字。","zh-Hans":"作者自己造出、已公开发布并有他人回应的字。","en":"Characters made up by their author, published, and taken up by someone else.","ja":"作者が自ら造り、公開し、他者の反応があった字。","ko":"만든 이가 스스로 지어 공개하고 다른 사람이 반응한 글자.","vi":"Chữ do tác giả tự chế, đã công bố và được người khác hưởng ứng."}', COALESCE(NULLIF(notes, ''), '{}')), rev = rev + 1 WHERE name = '自造字';

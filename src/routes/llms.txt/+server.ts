@@ -35,12 +35,14 @@ ${tools}
 
 - [Browse records](${origin}/en): Search by IDS, character, reading, meaning, tag, or source
 - [About](${origin}/en/about): Project scope and community links
+- [Rules](${origin}/en/rules): What evidence a record needs, when a number is retired, and who may do what
 - [PUA fonts](${origin}/en/fonts): Preview and download generated TTF/OTF fonts
 - [Parts and radicals](${origin}/en/radicals): Browse records by radical and component function
 - [Tags](${origin}/en/tags): Typed tag taxonomy
 - [Sources](${origin}/en/sources): Cited works and digitized copies
 - [Source quotation graph](${origin}/en/sources/graph): Work-to-work quotation lineage across cited sources
 - [Timeline](${origin}/en/chronology): Records ordered by earliest attestation
+- [Homographs](${origin}/en/homographs): Forms shared by unrelated words across languages
 `
 
   return new Response(body, {
