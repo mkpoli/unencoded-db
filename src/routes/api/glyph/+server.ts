@@ -7,6 +7,8 @@ import { cleanMatrices, layoutForStyle, layoutText } from '$lib/layout'
 import { env } from '$lib/server/guard'
 import { drawGlyph, UndrawableError } from '$lib/server/glyphs'
 import { entrySnapshot } from '$lib/server/revisions'
+import { personOf, sessionName } from '$lib/server/people'
+import { SEES } from '$lib/server/waiting'
 import { inWorkingSet } from '$lib/server/working-sets'
 import type { RequestHandler } from './$types'
 
@@ -58,24 +60,26 @@ export const GET: RequestHandler = async (event) => {
   // Match the layout of this face on a visible claim. An empty face map can explicitly
   // override a legacy shared layout, so test for its presence before looking at the shared map.
   const facePath = `$.layout.faces."${style}"`
-  const visible = await bindings.DB.prepare(`
-    SELECT 1 FROM claims k CROSS JOIN entries e ON e.id = k.entry_id
-    WHERE k.kind = 'ids' AND k.value = ? AND e.hidden_at IS NULL AND e.merged_into IS NULL
+  const stated = (shown: string) => `SELECT 1 FROM claims k CROSS JOIN entries e ON e.id = k.entry_id
+    WHERE k.kind = 'ids' AND k.value = ?2 AND ${shown} AND e.merged_into IS NULL
       AND CASE
-        WHEN json_type(k.data, ?) = 'object' THEN NULLIF(json_extract(k.data, ?), '{}')
+        WHEN json_type(k.data, ?3) = 'object' THEN NULLIF(json_extract(k.data, ?3), '{}')
         WHEN json_type(k.data, '$.layout.faces') = 'object' THEN json_extract(k.data, '$.layout.shared')
         ELSE json_extract(k.data, '$.layout')
-      END IS ?
-    LIMIT 1
-  `).bind(ids, facePath, facePath, layout).first()
-  let authorized = Boolean(visible)
+      END IS ?4
+    LIMIT 1`
+  const visible = await bindings.DB.prepare(stated('?1 IS NULL AND e.hidden_at IS NULL')).bind(null, ids, facePath, layout).first()
+  // A record that waits for a moderator draws for those who may see it. Only such an asker is looked up.
+  const token = visible ? undefined : event.cookies.get(sessionName(event))
+  const person = token ? (await personOf(bindings.DB, token))?.id ?? null : null
+  let authorized = Boolean(visible) || person !== null && Boolean(await bindings.DB.prepare(stated(`e.check_id IS NOT NULL AND ${SEES('e.check_id')}`)).bind(person, ids, facePath, layout).first())
   if (!authorized && rev !== null) {
     const past = await bindings.DB.prepare(`
       SELECT r.snapshot FROM revisions r JOIN entries e ON e.id = r.entry_id
-      WHERE r.id = ? AND r.sighting_id IS NULL AND r.redacted_at IS NULL
-        AND (e.hidden_at IS NULL OR e.removed_by IS NOT NULL AND e.check_id IS NULL) AND e.merged_into IS NULL
+      WHERE r.id = ?2 AND r.sighting_id IS NULL AND r.redacted_at IS NULL
+        AND (e.hidden_at IS NULL OR e.removed_by IS NOT NULL AND e.check_id IS NULL OR e.check_id IS NOT NULL AND ${SEES('e.check_id')}) AND e.merged_into IS NULL
       LIMIT 1
-    `).bind(rev).first<{ snapshot: string }>()
+    `).bind(person, rev).first<{ snapshot: string }>()
     const snapshot = past && entrySnapshot(past.snapshot)
     if (snapshot) {
       authorized = claimsOf(snapshot.claims, 'ids').some(
@@ -92,17 +96,20 @@ export const GET: RequestHandler = async (event) => {
     }
   }
   if (!authorized && !listed) return new Response(null, { status: 404 })
+  // What only some may see is remembered nowhere.
+  const shared = Boolean(visible) || listed
+  const failed = () => shared || person === null ? undrawable(event) : json({ undrawable: true }, { status: 404, headers: { 'cache-control': 'no-store' } })
   let path
   const ctx = event.platform?.ctx
   const later = ctx ? (work: Promise<unknown>) => ctx.waitUntil(work) : undefined
   try {
     path = await drawGlyph(bindings.MEDIA, { ids, layout, parts }, { assets: bindings.ASSETS, origin: event.url.origin, style, later })
   } catch (error) {
-    if (error instanceof UndrawableError) return undrawable(event)
+    if (error instanceof UndrawableError) return failed()
     return new Response(null, { status: 503, headers: { 'cache-control': 'no-store' } })
   }
-  if (!path) return undrawable(event)
+  if (!path) return failed()
   // Revision-only drawings bypass the edge cache so redacting a revision takes effect immediately.
-  const cacheControl = visible || listed ? 'public, max-age=31536000, immutable' : 'no-store'
+  const cacheControl = shared ? 'public, max-age=31536000, immutable' : 'no-store'
   return json({ d: path }, { headers: { 'cache-control': cacheControl } })
 }

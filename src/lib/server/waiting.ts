@@ -8,7 +8,8 @@ export const runningCheck = async (db: D1Database, person: string) => (await db.
 /** Whether a person is a moderator, by id. */
 export const isModerator = async (db: D1Database, person: string) => Boolean(await db.prepare(`SELECT 1 FROM people WHERE id = ${ACCOUNT} AND role = 'moderator' AND banned_at IS NULL`).bind(person).first())
 
-const SEES = (check: string) => `(EXISTS (SELECT 1 FROM people WHERE id = ${ACCOUNT} AND role = 'moderator' AND banned_at IS NULL) OR EXISTS (SELECT 1 FROM checks WHERE id = ${check} AND person = ${ACCOUNT}))`
+/** In a query whose first value is a person: whether they may see what stands under the check. */
+export const SEES = (check: string) => `(EXISTS (SELECT 1 FROM people WHERE id = ${ACCOUNT} AND role = 'moderator' AND banned_at IS NULL) OR EXISTS (SELECT 1 FROM checks WHERE id = ${check} AND person = ${ACCOUNT}))`
 /** Whether a person may see what waits, or was not passed, under a check: a moderator, or the person whose record it is. */
 export const mayRead = async (db: D1Database, check: number, person: string | null | undefined) =>
   Boolean(person && (await db.prepare(`SELECT ${SEES('?2')} AS sees`).bind(person, check).first<{ sees: number }>())!.sees)
