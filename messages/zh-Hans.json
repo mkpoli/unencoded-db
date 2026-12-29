@@ -128,7 +128,6 @@
   "imports.from": "导入批次",
   "imports.pendingCount": "{n}条待审核",
   "imports.totalCount": "共{n}条",
-  "imports.allReviewed": "已全部审核",
   "imports.allRecords": "全部记录",
   "imports.empty": "暂无批量导入。",
   "imports.emptyPending": "此批次已无待审核记录。",

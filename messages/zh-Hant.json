@@ -128,7 +128,6 @@
   "imports.from": "匯入批次",
   "imports.pendingCount": "{n}筆待審核",
   "imports.totalCount": "共{n}筆",
-  "imports.allReviewed": "已全部審核",
   "imports.allRecords": "全部記錄",
   "imports.empty": "尚無批次匯入。",
   "imports.emptyPending": "此批次已無待審核記錄。",

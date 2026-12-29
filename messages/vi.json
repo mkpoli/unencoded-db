@@ -128,7 +128,6 @@
   "imports.from": "Đợt nhập",
   "imports.pendingCount": "{n} chờ duyệt",
   "imports.totalCount": "Tổng {n}",
-  "imports.allReviewed": "Đã duyệt hết",
   "imports.allRecords": "Tất cả mục từ",
   "imports.empty": "Chưa có đợt nhập hàng loạt nào.",
   "imports.emptyPending": "Không còn mục từ nào chờ duyệt trong đợt nhập này.",

@@ -128,7 +128,6 @@
   "imports.from": "가져오기",
   "imports.pendingCount": "검토 대기 {n}건",
   "imports.totalCount": "전체 {n}건",
-  "imports.allReviewed": "모두 검토 완료",
   "imports.allRecords": "모든 기록",
   "imports.empty": "아직 일괄 가져오기가 없습니다.",
   "imports.emptyPending": "이 가져오기에 검토 대기 중인 기록이 없습니다.",

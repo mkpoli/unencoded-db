@@ -128,7 +128,6 @@
   "imports.from": "インポート",
   "imports.pendingCount": "確認待ち{n}件",
   "imports.totalCount": "全{n}件",
-  "imports.allReviewed": "すべて確認済み",
   "imports.allRecords": "すべての記録",
   "imports.empty": "一括インポートはまだありません。",
   "imports.emptyPending": "このインポートに確認待ちの記録はありません。",

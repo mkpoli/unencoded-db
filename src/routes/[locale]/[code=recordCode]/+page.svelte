@@ -183,6 +183,8 @@
   let draft = $state(0)
   // Somebody whose editing is paused reads the record without its ways to edit, save that of adding a source it needs.
   const held = $derived(Boolean(data.hold))
+  // A record of an import nobody has marked, and that is not waiting to be, says nothing about a review.
+  const reviewState = $derived(entry.reviewed_at === null ? 'awaiting' : entry.reviewed_by ? 'reviewed' : null)
   const maySource = $derived(!data.hold || data.hold !== 'signin' && data.hold.named.some(record => record.id === entry.id && record.state === 'open'))
   let editSummary = $state<HTMLElement>()
   async function cancelEdit(event: MouseEvent) {
@@ -442,20 +444,18 @@
   {#if entry.hidden_at}<p class="notice bad">{t('entry.hidden')}</p>{/if}
   {#if entry.merged_into}<p class="notice quiet"><a class="text-link" href={href(`/${recordCode(entry.merged_into)}`)}>{t('entry.mergedInto', { id: recordCode(entry.merged_into) })}</a></p>{/if}
   {#if entry.import_id !== null && entry.import_name}
-    <div class="import-bar" class:pending={entry.reviewed_at === null}>
-      <div class="import-info">
+    <div class="import-bar">
+      <span class="import-info">
         <span class="import-label">{t('imports.from')}</span>
         <a class="text-link" href={href(`/imports/${entry.import_id}`)}>{entry.import_name}</a>
-        {#if entry.reviewed_at}
-          <span class="badge reviewed">{t('review.reviewed')}</span>
-        {:else}
-          <span class="badge review">{t('review.awaiting')}</span>
-        {/if}
-      </div>
-      {#if !held}<form method="POST" action="?/review">
-        <input type="hidden" name="reviewed" value={entry.reviewed_at ? '0' : '1'} />
-        <button class="button small" class:primary={!entry.reviewed_at} type="submit">{t(entry.reviewed_at ? 'review.unmark' : 'review.markReviewed')}</button>
-      </form>{/if}
+      </span>
+      {#if reviewState}<div class="review">
+        <span class="badge">{t(reviewState === 'reviewed' ? 'review.reviewed' : 'review.awaiting')}</span>
+        {#if !held}<form method="POST" action="?/review">
+          <input type="hidden" name="reviewed" value={reviewState === 'reviewed' ? '0' : '1'} />
+          <button class="button small" type="submit">{t(reviewState === 'reviewed' ? 'review.unmark' : 'review.markReviewed')}</button>
+        </form>{/if}
+      </div>{/if}
     </div>
   {/if}
   <section class="panel stack">
@@ -790,14 +790,10 @@
   .first-seen { align-self:center; font-size:13px; color:var(--muted); font-variant-numeric:tabular-nums; text-decoration:underline; text-decoration-color:var(--line-strong); text-underline-offset:3px }
   .first-seen:hover { color:var(--ink) }
   .badge.earliest { background:var(--accent-light); color:var(--accent) }
-  .badge.review { background:var(--uncertain-badge); color:var(--uncertain-ink) }
-  .import-bar .badge.review { background:var(--surface) }
-  .badge.reviewed { background:var(--good-light); color:var(--good) }
-  .import-bar { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px 16px; padding:11px 14px; border:1px solid var(--line); border-radius:8px; background:var(--surface-sunken) }
-  .import-bar.pending { border-color:color-mix(in srgb, var(--uncertain-ink) 30%, var(--line)); background:var(--uncertain-badge) }
+  .import-bar { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; font-size:12.5px }
   .import-info { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; min-width:0 }
-  .import-label { color:var(--muted); font-size:12.5px }
-  .import-bar.pending .import-label { color:var(--uncertain-ink) }
+  .import-bar .review { display:flex; align-items:center; gap:10px }
+  .import-label { color:var(--muted) }
   .badge.planned { background:none; box-shadow:inset 0 0 0 1px var(--accent); color:var(--accent); text-decoration:none }
   .badge.closeness { background:none; box-shadow:inset 0 0 0 1px var(--line) }
   .attribution { display:flex; flex-wrap:wrap; align-items:center; gap:6px }
