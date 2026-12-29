@@ -1,6 +1,7 @@
 import type { RequestEvent } from '@sveltejs/kit'
 import { AGENT_UNKNOWN } from '$lib/agent'
 import { hashHex } from './image'
+import { joinWarnings } from './warning'
 
 // Who did something: an agent row shows as the person it is merged into, with the agent and its model beside them.
 export const WHO = (column: string) => `LEFT JOIN people p ON p.id = ${column} LEFT JOIN people m ON m.id = p.merged_into`
@@ -209,6 +210,7 @@ function belongings(db: D1Database, from: string, into: string, agent: string | 
     // A notice both people hold of one thing stays the joined person's own.
     db.prepare(`UPDATE OR IGNORE notifications SET person = ?2 WHERE person = ?1 AND ${joined}`).bind(from, into),
     db.prepare(`DELETE FROM notifications WHERE person = ?1 AND ${joined}`).bind(from, into),
+    ...joinWarnings(db, from, into),
   ]
 }
 

@@ -268,3 +268,19 @@ test('a moderator merges an agent into its commander, keeping agent and model se
     { name: 'DSH', model: 'DeepSeek Flash' },
   ])
 })
+
+test('a moderator warns a person by hand, naming records; nobody else may or sees it', async () => {
+  const { db } = openTestDb()
+  const person = await createPerson(db), moderator = { ...await createPerson(db), moderator: true }
+  const id = await createEntry(db, fields, sighting, [], { actor: person.id, ip: null })
+  const post = (records: string, who: unknown = moderator) => {
+    const form = new FormData(); form.set('records', records); form.set('note', 'Please name the book.')
+    return { ...event(db, person.id), url: new URL(`http://localhost/en/u/${person.id}?/warn`), request: { formData: async () => form }, locals: { person: who }, getClientAddress: () => '127.0.0.1' } as any
+  }
+  await expect(actions.warn(post('R+0001', person))).rejects.toMatchObject({ status: 403 })
+  for (const records of ['', 'R+0099', 'nothing']) expect(await actions.warn(post(records))).toMatchObject({ status: 400, data: { warn: 'records' } })
+  await expect(actions.warn(post(`R+000${id}, ${id}`))).rejects.toMatchObject({ status: 303 })
+  expect((await load(event(db, person.id)) as any).warnings).toBeNull()
+  const seen = await load({ ...event(db, person.id), locals: { person: moderator } }) as any
+  expect(seen.warnings).toMatchObject([{ records: [{ id }], note: 'Please name the book.', by_name: moderator.name, confirmed_at: null }])
+})

@@ -46,7 +46,7 @@ export function writeLimitFor(event: RequestEvent): WriteLimit | null {
     case '/[locale]/[code=recordCode]/sighting/[sighting]/edit': return action === 'default' ? 'EDITS' : null
     case '/[locale]/[code=recordCode]/duplicate': return action === 'merge' || action === 'apart' ? 'EDITS' : null
     case '/[locale]/[code=recordCode]/history': return ['restore', 'redact', 'thank', 'putBack', 'unmerge'].includes(action) ? 'EDITS' : null
-    case '/[locale]/u/[id]': return action === 'merge' ? 'EDITS' : null
+    case '/[locale]/u/[id]': return action === 'merge' || action === 'warn' ? 'EDITS' : null
     case '/[locale]/moderate': return ['restoreEntry', 'restoreSighting', 'hide', 'unhide', 'resolve'].includes(action) ? 'EDITS' : null
     default: return null
   }
@@ -57,7 +57,7 @@ export function moderationAction(event: RequestEvent) {
   if (event.route?.id === '/[locale]/moderate') return true
   const route = event.route?.id
   if (route !== '/[locale]/[code=recordCode]' && route !== '/[locale]/u/[id]') return false
-  for (const [key] of event.url.searchParams) if (key.startsWith('/')) return route === '/[locale]/u/[id]' ? key === '/merge' : key === '/hideComment' || key === '/unhideComment'
+  for (const [key] of event.url.searchParams) if (key.startsWith('/')) return route === '/[locale]/u/[id]' ? key === '/merge' || key === '/warn' : key === '/hideComment' || key === '/unhideComment'
   return false
 }
 

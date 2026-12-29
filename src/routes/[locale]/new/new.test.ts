@@ -44,12 +44,12 @@ test('the form starts from a visible sighting', async () => {
   await expect(actions.default(event(form))).rejects.toMatchObject({ status: 303 })
   const tags = await tagList(db)
   expect(tags).toHaveLength(59)
-  expect(await load(event(undefined, '?sighting=1'))).toEqual({ seed: { id: 1, entry: 1, values: { url: 'https://example.test/book', title: 'Book', author: null, publisher: null, report_date: null, container: null, source_kind: null, publication_kind: 'website', volume: null, number: null, vias: [], place: 'A dictionary', original_date: '1617', page: '12' }, pictures: [] }, atlasPrefill: null, tags, groups: [] })
-  expect(await load(event())).toEqual({ seed: null, atlasPrefill: null, tags, groups: [] })
-  expect(await load(event(undefined, '?sighting=9'))).toEqual({ seed: null, atlasPrefill: null, tags, groups: [] })
+  expect(await load(event(undefined, '?sighting=1'))).toEqual({ seed: { id: 1, entry: 1, values: { url: 'https://example.test/book', title: 'Book', author: null, publisher: null, report_date: null, container: null, source_kind: null, publication_kind: 'website', volume: null, number: null, vias: [], place: 'A dictionary', original_date: '1617', page: '12' }, pictures: [] }, atlasPrefill: null, tags, groups: [], warning: null })
+  expect(await load(event())).toEqual({ seed: null, atlasPrefill: null, tags, groups: [], warning: null })
+  expect(await load(event(undefined, '?sighting=9'))).toEqual({ seed: null, atlasPrefill: null, tags, groups: [], warning: null })
   const moderator = (raw.query('SELECT id FROM people LIMIT 1').get() as { id: string }).id
   await setHidden(db, { entry: 1 }, true, { actor: moderator, ip: null }, null)
-  expect(await load(event(undefined, '?sighting=1'))).toEqual({ seed: null, atlasPrefill: null, tags, groups: [] })
+  expect(await load(event(undefined, '?sighting=1'))).toEqual({ seed: null, atlasPrefill: null, tags, groups: [], warning: null })
 })
 
 test('a via link satisfies the picture or link rule, must be a web link, and is seeded', async () => {
@@ -269,7 +269,8 @@ test('a new record needs more than a link to the composition page of an IDS site
   quoted.append('quote_text', 'a variant of 八')
   expect(await actions.default(event(quoted))).toMatchObject(refused)
   expect(count('entries')).toBe(0)
-  expect(count('people')).toBe(0)
+  // Each of these visitors came without a cookie, so each is a person of their own whose refusal is kept.
+  expect(count('people')).toBe(count('refusals'))
 
   for (const form of [
     page([{ place: 'A sign', url: composed, pictures: [picture()] }]),
@@ -307,4 +308,22 @@ test('a self-made character names where it was published and who responded where
   await expect(actions.default(event(page([{ ...post, ...answer, self_made: '1' }])))).rejects.toMatchObject({ status: 303 })
   expect(raw.query('SELECT reaction_by, reaction_where FROM sightings').all()).toEqual([answer])
   expect(raw.query("SELECT value FROM claims WHERE kind = 'tag'").all()).toContainEqual({ value: '自造字' })
+})
+
+test('a third character without a source brings a warning that holds back the next record until it is confirmed', async () => {
+  const { event, raw, db } = fixture()
+  const form = (ids: string, section: Section, more: Record<string, string> = {}) => page([section], { ids, ...more })
+  const tool: Section = { via_url: 'https://zi.tools/?secondary=ids' }, book: Section = { url: 'https://example.test/book', title: 'Book' }
+  const first = event(form('⿰一一', tool))
+  expect(await actions.default(first)).toMatchObject({ status: 400, data: { error: 'compositionLink', warning: null } })
+  const person = first.locals.person
+  const as = (sent: FormData) => { const next = event(sent); next.locals.person = person; return next }
+  expect(await actions.default(as(form('⿰一二', tool)))).toMatchObject({ data: { warning: null } })
+  expect(await actions.default(as(form('⿰一三', tool)))).toMatchObject({ data: { error: 'compositionLink', warning: { records: [{}, {}, {}] } } })
+  const held = await actions.default(as(form('⿰人人', book))) as { data: { error: string; warning: { id: number } } }
+  expect(held).toMatchObject({ status: 400, data: { error: 'warning' } })
+  expect(raw.query('SELECT count(*) AS n FROM entries').get()).toEqual({ n: 0 })
+  await expect(actions.default(as(form('⿰人人', book, { warning: String(held.data.warning.id) })))).rejects.toMatchObject({ status: 303 })
+  await expect(actions.default(as(form('⿰一二', book)))).rejects.toMatchObject({ status: 303 })
+  expect(await db.prepare('SELECT count(*) AS n FROM refusals').first<{ n: number }>()).toEqual({ n: 2 })
 })

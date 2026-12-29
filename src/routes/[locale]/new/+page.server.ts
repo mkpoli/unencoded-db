@@ -1,6 +1,6 @@
 import { createTag, taxonomy } from '$lib/server/tags'
 import { fail, redirect } from '@sveltejs/kit'
-import { mapSightings, newClaim } from '$lib/claims'
+import { mapSightings, newClaim, valuesOf } from '$lib/claims'
 import { recordCode } from '$lib/code'
 import { readNewTag } from '$lib/tags'
 import { ADD_SIGHTINGS_MAX } from '$lib/limits'
@@ -11,6 +11,8 @@ import { archiveCited } from '$lib/server/archive'
 import { loadAtlasPrefill } from '$lib/server/atlas-prefill'
 import { notifyIndexNow } from '$lib/server/indexnow'
 import { writer } from '$lib/server/people'
+import { forgetRefusals, heed, openWarning, recordRefusal } from '$lib/server/warning'
+import { isUnsourced, type Warning } from '$lib/warning'
 import { loadSightingSeed, readImages, readViaPictures, sightingForms, storeImages, type ReadImage } from '../../_submission.server'
 import type { Actions, PageServerLoad } from './$types'
 
@@ -19,7 +21,7 @@ import type { Actions, PageServerLoad } from './$types'
 export const load: PageServerLoad = async (event) => {
   const bindings = env(event)
   const { DB } = bindings
-  const [{ tags, groups }, seed] = await Promise.all([taxonomy(DB), loadSightingSeed(DB, event.url.searchParams.get('sighting'))])
+  const [{ tags, groups }, seed, warning] = await Promise.all([taxonomy(DB), loadSightingSeed(DB, event.url.searchParams.get('sighting')), openWarning(DB, event.locals.person)])
   const atlasPrefill = seed
     ? null
     : await loadAtlasPrefill(DB, bindings, {
@@ -27,7 +29,7 @@ export const load: PageServerLoad = async (event) => {
       crop: event.url.searchParams.get('atlas_crop'),
       grapheme: event.url.searchParams.get('atlas_grapheme'),
     })
-  return { seed, atlasPrefill, tags, groups }
+  return { seed, atlasPrefill, tags, groups, warning }
 }
 
 const filled = (form: FormData, fields: SightingFields) => Object.values({ ...fields, vias: fields.vias.length, cites: fields.cites?.length ?? 0 }).some(Boolean) || [...form.getAll('image'), ...form.getAll('via_image')].some(file => file instanceof File && file.size > 0)
@@ -73,10 +75,16 @@ export const actions: Actions = {
       fields.cites?.some(cite => cite.draft != null) ? { ...fields, cites: fields.cites.map(remapDraftCite) } : fields
     const sightings = sections.map(section => remapSightingDrafts(section.fields))
     // `sighting` numbers the one an error is about; 0 names none.
-    const reject = (status: 400 | 429, error: string, sighting = 0) => fail(status, { error, sighting, values: { ...entry, sightings } })
+    const reject = (status: 400 | 429, error: string, sighting = 0, warning: Warning | null = null) => fail(status, { error, sighting, warning, values: { ...entry, sightings } })
+    const ids = valuesOf(claims, 'ids')
+    // Refused for want of a source: kept, since a third one within days brings a warning.
+    const unsourcedAt = async (error: string, sighting: number) => {
+      if (isUnsourced(error)) await recordRefusal(DB, await writer(event, DB), ids)
+      return reject(400, error, sighting, await openWarning(DB, event.locals.person))
+    }
     if (claimError) return reject(400, claimError)
     if (fresh === 'invalid' || (fresh && fresh.group !== null && !groups.some(group => group.id === fresh.group))) return reject(400, 'tag')
-    if (!sections.length) return reject(400, 'evidence', 1)
+    if (!sections.length) return unsourcedAt('evidence', 1)
     if (sections.length > ADD_SIGHTINGS_MAX) return reject(400, 'sightingsMax')
     const badBatchCite = validateBatchCites(sightings)
     if (badBatchCite) return reject(400, badBatchCite.error, badBatchCite.sighting)
@@ -90,12 +98,14 @@ export const actions: Actions = {
       if (badCite) return reject(400, badCite, index + 1)
       const images = await readImages(section.form)
       if (images === 'invalid') return reject(400, 'image', index + 1)
-      if (!images.length && !citesEvidence(fields)) return reject(400, 'evidence', index + 1)
+      if (!images.length && !citesEvidence(fields)) return unsourcedAt('evidence', index + 1)
       cited.push({ fields, files: shots.files })
       pictures.push(images)
     }
     const unsourced = evidenceError(cited.map(({ fields }) => fields), pictures.map(images => images.length > 0), entry.claims)
-    if (unsourced) return reject(400, unsourced.error, unsourced.sighting)
+    if (unsourced) return unsourcedAt(unsourced.error, unsourced.sighting)
+    const warning = await heed(DB, event.locals.person, form.get('warning'), [ids])
+    if (warning) return reject(400, 'warning', 0, warning)
     if (!(await chargeWrites(event, 'ADDS', sections.length - 1))) return reject(429, 'slow')
 
     const drafts = []
@@ -107,6 +117,7 @@ export const actions: Actions = {
     const who = { actor: person.id, ip: await ipHash(event) }
     if (fresh && !(await createTag(DB, tags, fresh, who, groups)).ok) return reject(400, 'tag')
     const id = await createEntry(DB, entry, drafts[0].fields, drafts[0].media, who, drafts.slice(1))
+    await forgetRefusals(DB, person, [ids])
     notifyIndexNow(event, { entries: [id] })
     archiveCited(event, person.id, drafts.map(draft => draft.fields))
     redirect(303, `/${event.params.locale}/${recordCode(id)}`)

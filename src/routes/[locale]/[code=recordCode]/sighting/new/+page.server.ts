@@ -4,6 +4,7 @@ import { archiveCited } from '$lib/server/archive'
 import { addSighting, citesEvidence, CiteValidationError, getEntry, loadFulfillTarget, readSightingFields, sightingError, SightingLimitError, SIGHTINGS_MAX, tagSelfMade, validateCiteTargets } from '$lib/server/entries'
 import { env, guardWrite, ipHash } from '$lib/server/guard'
 import { notifyIndexNow } from '$lib/server/indexnow'
+import { lacksSource, restore, sourceError } from '$lib/server/restore'
 import { writer } from '$lib/server/people'
 import { loadSightingSeed, positiveId, readViaPictures, recordIdParam, storeImages, uploadedImages } from '../../../../_submission.server'
 import type { Actions, PageServerLoad } from './$types'
@@ -16,14 +17,16 @@ export const load: PageServerLoad = async (event) => {
   if (!id) error(404)
   const { DB } = env(event)
   const found = await getEntry(DB, id)
-  if (!found || found.entry.hidden_at || found.entry.merged_into) error(404)
-  const fulfillId = positiveId(event.url.searchParams.get('fulfills'))
+  if (!found || found.entry.merged_into || (found.entry.hidden_at && !await lacksSource(DB, found.entry))) error(404)
+  // What a retired record holds is not shown here either.
+  const retired = Boolean(found.entry.hidden_at)
+  const fulfillId = retired ? null : positiveId(event.url.searchParams.get('fulfills'))
   const [loaded, fulfill] = await Promise.all([
     loadSightingSeed(DB, event.url.searchParams.get('sighting')),
     fulfillId ? loadFulfillTarget(DB, id, fulfillId) : Promise.resolve(null),
   ])
   const seed = loaded && loaded.entry !== id ? loaded : null
-  const siblings = found.sightings.filter(s => !s.hidden_at).map(({ id, title, place, report_date, original_date }) => ({ id, title, place, report_date, original_date }))
+  const siblings = found.sightings.filter(s => !s.hidden_at && !retired).map(({ id, title, place, report_date, original_date }) => ({ id, title, place, report_date, original_date }))
   return { id, ids: found.entry.ids, seed, fulfill, siblings }
 }
 
@@ -34,7 +37,11 @@ export const actions: Actions = {
     if (!id) error(404)
     const { DB, MEDIA } = env(event)
     const found = await getEntry(DB, id)
-    if (!found || found.entry.hidden_at || found.entry.merged_into) error(404)
+    if (!found || found.entry.merged_into) error(404)
+    // A number retired for want of a source takes one, and comes back with it.
+    const retired = Boolean(found.entry.hidden_at)
+    const mark = retired ? await lacksSource(DB, found.entry) : null
+    if (retired && mark === null) error(404)
     const form = await event.request.formData()
     // The pictures of the chain of the sighting the form started from may be kept, while it can be seen.
     const seed = await loadSightingSeed(DB, String(form.get('seed') ?? ''))
@@ -52,22 +59,23 @@ export const actions: Actions = {
     if (media === 'invalid') return fail(400, { error: 'image', values, fulfillChecked })
     if (!media.length && !citesEvidence(fields)) return fail(400, { error: 'evidence', values, fulfillChecked })
     const made = form.has('self_made')
-    const refused = sightingError(fields, media.length > 0, found, undefined, made)
+    const refused = (retired ? sourceError(fields, media.length > 0 || fields.vias.some(via => via.pictures?.length), media.length > 0) : null) ?? sightingError(fields, media.length > 0, found, undefined, made)
     if (refused) return fail(400, { error: refused, values, fulfillChecked })
     await storeImages(MEDIA, shots.files)
     const person = await writer(event, DB)
     const who = { actor: person.id, ip: await ipHash(event) }
     let sighting: number | null
     try {
-      sighting = await addSighting(DB, id, fields, media, who, { fulfillSourceId })
+      sighting = await addSighting(DB, id, fields, media, who, { fulfillSourceId, toRetired: retired })
     } catch (cause) {
       if (cause instanceof SightingLimitError) return fail(400, { error: 'sightingLimit', values, fulfillChecked })
       if (cause instanceof CiteValidationError) return fail(400, { error: cause.code, values, fulfillChecked })
       throw cause
     }
     if (!sighting) return fail(404, { error: 'missing', values, fulfillChecked })
-    if (made) await tagSelfMade(DB, id, who)
-    notifyIndexNow(event, { entries: [id], ...(fulfillSourceId ? { sources: [fulfillSourceId] } : {}) })
+    const back = mark === null || await restore(DB, found.entry, person, who, mark) === 'back'
+    if (made && back) await tagSelfMade(DB, id, who)
+    if (back) notifyIndexNow(event, { entries: [id], ...(fulfillSourceId ? { sources: [fulfillSourceId] } : {}) })
     archiveCited(event, person.id, [fields])
     redirect(303, `/${event.params.locale}/${recordCode(id)}`)
   },
