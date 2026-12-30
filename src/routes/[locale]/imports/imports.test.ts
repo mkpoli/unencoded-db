@@ -16,6 +16,7 @@ import {
   rejectedImportEntriesStatement,
   setEntryReviewed,
 } from '$lib/server/imports'
+import { writeLimitFor } from '$lib/server/guard'
 import { createPerson } from '$lib/server/people'
 import { openTestDb } from '$lib/server/testdb'
 import { load as browseLoad } from '../+page.server'
@@ -484,4 +485,18 @@ test('authorized reviewers can reject and restore imported records directly from
   expect(afterRestore.batch).toMatchObject({ total: 2, pending: 2 })
   expect(afterRestore.rejectedCount).toBe(0)
   expect(afterRestore.entries.map((e: any) => e.id)).toEqual([second, first])
+
+  // writeLimitFor guards review, refuse, and restore as EDITS (even with view/after query params).
+  for (const query of ['?/review', '?/refuse', '?/refuse&view=all', '?/restore&view=rejected']) {
+    expect(writeLimitFor({
+      request: new Request(`https://example.test/en/imports/${batch.id}${query}`, { method: 'POST' }),
+      url: new URL(`https://example.test/en/imports/${batch.id}${query}`),
+      route: { id: '/[locale]/imports/[id]' },
+    } as never)).toBe('EDITS')
+  }
+  expect(writeLimitFor({
+    request: new Request(`https://example.test/en/imports/${batch.id}?/unknown`, { method: 'POST' }),
+    url: new URL(`https://example.test/en/imports/${batch.id}?/unknown`),
+    route: { id: '/[locale]/imports/[id]' },
+  } as never)).toBeNull()
 })

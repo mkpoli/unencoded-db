@@ -26,7 +26,7 @@ export function writeLimitFor(event: RequestEvent): WriteLimit | null {
     case '/[locale]/new':
     case '/[locale]/batch': return action === 'default' ? 'ADDS' : null
     case '/[locale]/[code=recordCode]': return ['edit', 'comment', 'hideComment', 'unhideComment', 'putBack', 'review'].includes(action) ? 'EDITS' : null
-    case '/[locale]/imports/[id]': return action === 'review' ? 'EDITS' : null
+    case '/[locale]/imports/[id]': return ['review', 'refuse', 'restore'].includes(action) ? 'EDITS' : null
     case '/[locale]/[code=recordCode]/sighting/[sighting]/split':
     case '/[locale]/[code=recordCode]/sighting/new': return action === 'default' ? 'ADDS' : null
     case '/[locale]/source/[id]': return ['addAlias', 'removeAlias', 'addArchive', 'removeArchive', 'archiveNow', 'editCitation'].includes(action) ? 'EDITS' : null
