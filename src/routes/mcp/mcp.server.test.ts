@@ -899,8 +899,38 @@ test('edit_tag renames, moves, and updates implies/parent tags via MCP', async (
   expect(await call('edit_tag', { name: '建國後俗字', group: 999999, agent })).toMatchObject({ failed: true })
 })
 
+test('create_tag and edit_tag say what a tag means, by language', async () => {
+  const { call, raw } = fixture()
+  const agent = { harness: 'FishBot', model: 'TestModel' }
+  const listed = async (name: string) => (await call('list_tags', {})).value.tags.find((tag: { name: string }) => tag.name === name)
+
+  const created = await call('create_tag', { name: '證據薄弱', type: 'meta', notes: { 'zh-Hant': ' 尚未見到書頁。 ' }, agent })
+  expect(created.value).toMatchObject({ created: true, notes: { 'zh-Hant': '尚未見到書頁。' } })
+
+  // A language given is set, one left out stays, and an empty text removes the note.
+  const both = await call('edit_tag', { name: '證據薄弱', notes: { en: 'No page seen yet.' }, agent })
+  expect(both.value.notes).toEqual({ 'zh-Hant': '尚未見到書頁。', en: 'No page seen yet.' })
+  await call('edit_tag', { name: '證據薄弱', label: '證據不足', notes: { en: '' }, agent })
+  expect(await listed('證據薄弱')).toMatchObject({ label: '證據不足', notes: { 'zh-Hant': '尚未見到書頁。' } })
+  expect((await listed('證據薄弱')).notes.en).toBeUndefined()
+  expect((raw.query("SELECT count(*) AS n FROM tag_changes WHERE name = '證據薄弱' AND kind = 'note'").get() as { n: number }).n).toBe(3)
+
+  // A tag that is already there keeps its notes.
+  const again = await call('create_tag', { name: '證據薄弱', notes: { 'zh-Hant': '別的說明' }, agent })
+  expect(again.value).toMatchObject({ created: false, notes: { 'zh-Hant': '尚未見到書頁。' } })
+
+  // A bad note is refused before anything is written.
+  for (const notes of [{ fr: 'x' }, { en: 1 }, { en: 'x'.repeat(501) }, ['x'], 'x']) {
+    expect(await call('edit_tag', { name: '證據薄弱', label: '改名', notes, agent })).toMatchObject({ failed: true })
+  }
+  expect(await call('edit_tag', { name: '證據薄弱', notes: {}, agent })).toMatchObject({ failed: true })
+  expect(await call('create_tag', { name: '新標籤', notes: { fr: 'x' }, agent })).toMatchObject({ failed: true })
+  expect(await listed('新標籤')).toBeUndefined()
+  expect((await listed('證據薄弱')).label).toBe('證據不足')
+})
+
 test('remove_sighting, merge_records, unmerge_record, get_history, and restore_revision work via MCP', async () => {
-  const { call } = fixture()
+  const { raw, call } = fixture()
   await call('add_record', { ids: ['⿰山東'], description: 'First', sightings: [{ place: 'p. 1', url: 'https://example.test/1' }] })
   const added = await call('add_sighting', { record: 1, place: 'p. 2', url: 'https://example.test/2' })
   const secondId = added.value.sighting as number
@@ -941,6 +971,8 @@ test('remove_sighting, merge_records, unmerge_record, get_history, and restore_r
 
   // Merge two records (always higher into lower) and undo the merge.
   await call('add_record', { ids: ['⿰山東'], sightings: [{ place: 'p. 3', url: 'https://example.test/3' }] })
+  expect(await call('merge_records', { record: 2, duplicate_of: 1, agent: { harness: 'Test' } })).toMatchObject({ failed: true, value: expect.stringContaining('more than 100') })
+  raw.run("UPDATE people SET changes = 101 WHERE id = 'testcmd00001'")
   expect(await call('merge_records', { record: 1, duplicate_of: 2, summary: 'Same glyph', agent: { harness: 'Test' } })).toMatchObject({
     failed: false,
     value: { merged: { id: 2 }, into: { id: 1 } },
@@ -953,11 +985,16 @@ test('remove_sighting, merge_records, unmerge_record, get_history, and restore_r
   })
 
   // Remove a whole record and put it back via restore_revision.
-  expect(await call('remove_record', { record: 2, rev: 1, summary: 'Unsourced screenshot', agent: { harness: 'Test' } })).toMatchObject({
+  raw.run("UPDATE people SET changes = 100 WHERE id = 'testcmd00001'")
+  expect(await call('remove_record', { record: 2, rev: 1, summary: 'Unsourced screenshot', agent: { harness: 'Test' } })).toMatchObject({ failed: true, value: expect.stringContaining('This account has 100') })
+  raw.run("UPDATE people SET changes = 101 WHERE id = 'testcmd00001'")
+  expect(await call('remove_record', { record: 2, rev: 1, agent: { harness: 'Test' } })).toMatchObject({ failed: true, value: expect.stringContaining('summary') })
+  expect(await call('remove_record', { record: 2, rev: 1, reason: 'weak', summary: 'x', agent: { harness: 'Test' } })).toMatchObject({ failed: true, value: expect.stringContaining('reason') })
+  expect(await call('remove_record', { record: 2, rev: 1, reason: 'none', summary: 'Unsourced screenshot', agent: { harness: 'Test' } })).toMatchObject({
     failed: false,
     value: { record: { id: 2 }, removed: true },
   })
-  expect(await call('get_record', { record: 2 })).toMatchObject({ failed: false, value: { id: 2, removed: true } })
+  expect(await call('get_record', { record: 2 })).toMatchObject({ failed: false, value: { id: 2, removed: true, removed_by: 'Test Commander', reason: 'none', summary: 'Unsourced screenshot' } })
   const removedHist = (await call('get_history', { record: 2 })).value
   expect(removedHist.record_removed).toBe(true)
   expect(removedHist.rows[0]).toMatchObject({ kind: 'remove_record', summary: 'Unsourced screenshot' })
@@ -1017,6 +1054,7 @@ test('move_sighting and split_sighting check as their pages do and stand under t
   for (const row of written) expect(row).toMatchObject({ agent: 1, person: 1, agent_model: 'M 2', merged_into: 'testcmd00001' })
   expect(written.filter(row => row.entry_id === 3)).toMatchObject([{ summary: 'Another form' }])
 
+  raw.run("UPDATE people SET changes = 200 WHERE id = 'testcmd00001'")
   expect(await call('merge_records', { record: 3, duplicate_of: 1, agent })).toMatchObject({ failed: false })
   // Evidence that came with the merged record is all that record had.
   expect(await call('move_sighting', { ...move, to: 2 })).toMatchObject({ failed: true, value: expect.stringContaining('merged record') })
@@ -1113,7 +1151,8 @@ test('moderator MCP tools are advertised and callable only by unbanned moderator
 
   // Merged records are refused by set_hidden so duplicates stay reachable for unmerge.
   await unpaused.call('add_record', { ids: ['⿰山東'], sightings: [{ place: 'p. 2', url: 'https://example.test/2' }] })
-  await unpaused.call('merge_records', { record: 1, duplicate_of: 2, agent: { harness: 'Test' } })
+  unpaused.raw.run("UPDATE people SET changes = 200 WHERE id = 'testcmd00001'")
+  expect((await unpaused.call('merge_records', { record: 1, duplicate_of: 2, agent: { harness: 'Test' } })).failed).toBe(false)
   expect(await callMod('set_hidden', { record: 2, hidden: true, agent: { harness: 'Mod' } })).toMatchObject({ failed: true, value: expect.stringContaining('merged') })
 
   // Moderator tools still work under WRITES_PAUSED=1.
@@ -1522,4 +1561,117 @@ test('evidence is not moved to a record that shows the same picture and box alre
   raw.run(`UPDATE sighting_media SET box = '[[17,77,46,46],[17,77,46,46]]' WHERE sighting_id = 2`)
   expect(await call('move_sighting', { ...move, sighting: 2 })).toMatchObject({ failed: false, value: { moved: true } })
   expect(raw.query('SELECT entry_id FROM sightings WHERE id = 2').get()).toEqual({ entry_id: 2 })
+})
+
+test('add_record with import_name attaches records to a named import awaiting review', async () => {
+  const { call, raw, count } = fixture()
+  const first = await call('add_record', { ids: ['⿰山東'], sightings: [sighting], import_name: 'WS2026 list' })
+  const second = await call('add_record', { ids: ['⿰山西'], sightings: [sighting], import_name: 'WS2026 list' })
+  expect(first.failed).toBe(false)
+  expect(second.failed).toBe(false)
+  expect(count('imports')).toBe(1)
+  expect(raw.query('SELECT name, total, pending FROM imports WHERE id = 1').get()).toEqual({ name: 'WS2026 list', total: 2, pending: 2 })
+  expect(raw.query('SELECT id, import_id, reviewed_at FROM entries ORDER BY id').all()).toEqual([
+    { id: 1, import_id: 1, reviewed_at: null },
+    { id: 2, import_id: 1, reviewed_at: null },
+  ])
+  expect(raw.query("SELECT n FROM tag_counts WHERE tag = 'n:review'").get()).toEqual({ n: 2 })
+  expect((await call('get_record', { record: 1 })).value).toMatchObject({
+    id: 1,
+    import: { id: 1, name: 'WS2026 list' },
+    awaiting_review: true,
+  })
+  const tooLong = await call('add_record', { ids: ['⿰山南'], sightings: [sighting], import_name: 'a'.repeat(201) })
+  expect(tooLong.failed).toBe(true)
+  expect(tooLong.value).toContain('import_name')
+})
+
+test('add_record refuses a record whose only source is a composition page', async () => {
+  const { call, count } = fixture()
+  const composed = { place: 'zi.tools', url: 'https://zi.tools/?secondary=ids&seq=%E2%BF%B0%E6%AD%BB%E6%89%81' }
+  const agent = { harness: 'Test' }
+  expect(await call('add_record', { ids: ['⿰死扁'], sightings: [composed], agent })).toMatchObject({ failed: true, value: expect.stringContaining('composition tool') })
+  expect(count('entries')).toBe(0)
+  // Words nobody else can find are no publication; a message says the group it was sent to.
+  const message = { author: 'Someone', container: 'A group', publisher: 'QQ' }
+  expect((await call('add_record', { ids: ['⿰死扁'], sightings: [{ ...composed, author: 'Someone', quotes: [{ text: 'I made it' }] }], agent })).failed).toBe(true)
+  expect((await call('add_record', { ids: ['⿰死扁'], sightings: [{ ...composed, ...message }], agent })).failed).toBe(false)
+  expect((await call('add_record', { ids: ['⿰虎扁'], sightings: [{ ...composed, vias: [{ ...message, quote: 'seen on a sign' }] }], agent })).failed).toBe(false)
+  expect((await call('add_record', { ids: ['⿰山東'], sightings: [composed, sighting], agent })).failed).toBe(false)
+  expect((await call('add_sighting', { record: '1', ...composed, agent })).failed).toBe(false)
+  expect(count('entries')).toBe(3)
+})
+
+test('an agent hears of the warning of the account it acts for, and may confirm it', async () => {
+  const { call, count } = fixture()
+  const agent = { harness: 'Test' }, tool = { place: 'zi.tools', url: 'https://zi.tools/?secondary=ids' }
+  for (const ids of ['⿰死扁', '⿰虎扁']) expect((await call('add_record', { ids: [ids], sightings: [tool], agent })).value).not.toContain('confirm_warning')
+  expect(await call('add_record', { ids: ['⿰山東'], sightings: [tool], agent })).toMatchObject({ failed: true, value: expect.stringContaining('confirm_warning: 1') })
+  expect(await call('add_record', { ids: ['⿰人人'], sightings: [sighting], agent })).toMatchObject({ failed: true, value: expect.stringContaining('⿰虎扁') })
+  expect(count('entries')).toBe(0)
+  expect((await call('add_record', { ids: ['⿰人人'], sightings: [sighting], agent, confirm_warning: 1 })).failed).toBe(false)
+  expect((await call('add_record', { ids: ['⿰一人'], sightings: [sighting], agent })).failed).toBe(false)
+})
+
+test('a merged number says nothing once a moderator has hidden the record at the end of its way', async () => {
+  const { call, raw } = fixture()
+  const agent = { harness: 'Test' }
+  for (const ids of ['⿰死扁', '⿰虎扁', '⿰山東']) expect((await call('add_record', { ids: [ids], sightings: [sighting], agent })).failed).toBe(false)
+  raw.exec('UPDATE entries SET merged_into = id - 1 WHERE id > 1')
+  expect((await call('get_record', { record: 3 })).value).toMatchObject({ merged_into: { id: 2 } })
+  raw.exec("UPDATE entries SET hidden_at = '2026-01-01' WHERE id = 1")
+  for (const record of [2, 3]) {
+    const missing = { failed: true, value: (await call('get_record', { record: 99 })).value }
+    expect(await call('get_record', { record })).toMatchObject(missing)
+    expect(await call('get_history', { record })).toMatchObject(missing)
+    expect(await call('add_comment', { record, body: 'x', agent })).toMatchObject(missing)
+  }
+})
+
+test('add_record takes a self-made character with its publication and a response, and no page of this site', async () => {
+  const { call, count, raw } = fixture()
+  const agent = { harness: 'Test' }, post = { place: 'A post', url: 'https://example.test/post' }
+  const made = { ids: ['⿰死扁'], tags: ['自造字'], agent }
+  expect(await call('add_record', { ids: ['⿰死扁'], sightings: [{ place: 'R', url: 'https://rare.glyphatlas.org/en/R+0001' }], agent })).toMatchObject({ failed: true })
+  expect(await call('add_record', { ...made, sightings: [post] })).toMatchObject({ failed: true })
+  expect(count('entries')).toBe(0)
+  expect((await call('add_record', { ...made, sightings: [{ ...post, reaction_by: '某讀者', reaction_where: 'a letter in 某刊 3' }] })).failed).toBe(false)
+  const { value } = await call('get_record', { record: '1' }) as any
+  expect(value.sightings[0]).toMatchObject({ reaction_by: '某讀者', reaction_where: 'a letter in 某刊 3' })
+  expect((await call('edit_sighting', { record: 1, sighting: 1, rev: value.sightings[0].rev, page: '2', agent })).failed).toBe(false)
+  expect(raw.query('SELECT page, reaction_by, reaction_where FROM sightings').all()).toEqual([{ page: '2', reaction_by: '某讀者', reaction_where: 'a letter in 某刊 3' }])
+})
+
+test('out-of-range or invalid strokes are refused without clearing the existing stroke count', async () => {
+  const { call, send } = fixture()
+  const { result } = await (await send({ jsonrpc: '2.0', id: 2, method: 'tools/list' })).json() as any
+  for (const name of ['add_record', 'edit_record', 'split_sighting']) {
+    const tool = result.tools.find((t: { name: string }) => t.name === name)
+    expect(tool.inputSchema.properties.strokes).toMatchObject({ type: ['integer', 'null'], minimum: 0, maximum: 199 })
+  }
+
+  // add_record rejects out-of-range strokes.
+  expect(await call('add_record', { ids: ['⿰木木'], strokes: 10000000, sightings: [sighting] })).toMatchObject({
+    failed: true,
+    value: expect.stringContaining('0 to 199'),
+  })
+
+  // Create a record with 199 strokes.
+  expect((await call('add_record', { ids: ['⿰木木'], strokes: 199, sightings: [sighting] })).failed).toBe(false)
+  expect((await call('get_record', { record: 1 })).value.strokes).toBe(199)
+
+  // Large, negative, fractional, non-numeric, and boolean stroke values are all refused and preserve 199.
+  for (const bad of [10000000, 200, -1, 12.5, 'abc', true, {}]) {
+    expect(await call('edit_record', { record: 1, rev: 1, strokes: bad })).toMatchObject({
+      failed: true,
+      value: expect.stringContaining('0 to 199'),
+    })
+    expect((await call('get_record', { record: 1 })).value).toMatchObject({ rev: 1, strokes: 199 })
+  }
+
+  // Omitting strokes preserves 199; explicit null clears it.
+  expect((await call('edit_record', { record: 1, rev: 1, description: 'Kept.' })).failed).toBe(false)
+  expect((await call('get_record', { record: 1 })).value).toMatchObject({ rev: 2, strokes: 199 })
+  expect((await call('edit_record', { record: 1, rev: 2, strokes: null })).failed).toBe(false)
+  expect((await call('get_record', { record: 1 })).value).toMatchObject({ rev: 3, strokes: null })
 })

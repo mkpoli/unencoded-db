@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ReactionFacts from './ReactionFacts.svelte'
   import SourceQuotations from '$lib/components/SourceQuotations.svelte'
   // A past version of a record or a sighting, as it read then. A record's claims are listed by kind, each
   // with the claims it held under and the sightings it rested on.
@@ -79,6 +80,7 @@
       {#if contexts.length}<div><dt>{t('field.context')}</dt><dd>{contexts.map(context => t(`context.${context}`)).join(' · ')}</dd></div>{/if}
       {#if source.style}<div><dt>{t('field.style')}</dt><dd>{t(`style.${source.style}`)}</dd></div>{/if}
       {#if source.closeness}<div><dt>{t('field.closeness')}</dt><dd>{t(`closeness.${source.closeness}`)}</dd></div>{/if}
+      <ReactionFacts by={source.reaction_by} where={source.reaction_where} />
       {#if types.length}<div><dt>{t('field.sourceTypes')}</dt><dd>{types.map(type => t(`evidence.type.${type}`)).join(' · ')}</dd></div>{/if}
       {#if source.cites?.length}
         <div class="wide"><dt>{t('field.cites')}</dt><dd>

@@ -615,6 +615,8 @@ const SIGHTING_TEXT_FIELDS: readonly {
   { key: 'location', label: 'field.location' },
   { key: 'style', label: 'field.style', format: (value, t) => t(`style.${value}`) },
   { key: 'closeness', label: 'field.closeness', format: (value, t) => t(`closeness.${value}`) },
+  { key: 'reaction_by', label: 'field.reactionBy' },
+  { key: 'reaction_where', label: 'field.reactionWhere' },
 ]
 
 function formatCitationMeta(item: Pick<Via, 'title' | 'author' | 'container' | 'publisher' | 'volume' | 'number' | 'report_date' | 'url' | 'source_kind' | 'publication_kind'>, t: Translate): string {

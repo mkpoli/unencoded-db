@@ -191,8 +191,9 @@
       {:else}<span class="blank"><span class="small">{t('browse.noImage')}</span></span>{/if}
     </span>
     <span class="ids-line">{tile.ids ?? ''}</span>
-    {#if tile.types.length || tile.status}
+    {#if tile.awaitingReview || tile.types.length || tile.status}
       <span class="tags">
+        {#if tile.awaitingReview}<span class="tag">{t('review.awaiting')}</span>{/if}
         {#if tile.status}<span class="tag state {tile.status}" title={relationMark ? `${t(`status.${tile.status}`)}: ${tile.status_of}` : undefined}>{t(`browse.${tile.status}`)}{#if relationMark}<span class="of"><span aria-hidden="true">{relationMark}</span><span lang="zh" {@attach fallbackText(tile.status_of)}>{tile.status_of}</span></span>{/if}</span>{/if}
         {#each shown as type}<span class="tag">{label(type)}</span>{/each}
         {#if hidden > 0}<span class="tag" title={tile.types.map(label).join(' · ')}>+{hidden}</span>{/if}

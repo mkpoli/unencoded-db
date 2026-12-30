@@ -184,7 +184,7 @@ test('0005 gives every claim a key, a list of sightings and a scope, in claims a
   expect(journal.filter(row => !versions.some(version => version.id === row.id)).map(row => row.snapshot)).toEqual([sighting, '{}', '{"revision":4}', '{}', '{"from":3}'])
 
   // An old version is restored through the store, with its keys and the sighting it rested on.
-  for (const name of ['0006_registry_tags.sql', '0007_entry_marks.sql', '0010_entry_layout.sql', '0011_no_default_status.sql', '0012_tag_sightings.sql', '0013_tag_shuffle.sql', '0014_source_order.sql', '0019_via_chain.sql', '0016_tag_year.sql', '0018_first_sighting.sql', '0023_categories.sql', '0024_category_rows.sql', '0026_typed_tags.sql', '0027_date_readings.sql', '0028_publishers.sql', '0029_via_quote.sql', '0031_sighting_quotations.sql', '0041_source_container.sql', '0048_source_kind.sql', '0076_source_volume_number.sql', '0045_tag_aliases.sql', '0056_forms.sql', '0055_via_pictures.sql', '0058_agent_attribution.sql', '0060_agent_model.sql', '0065_sighting_cites.sql', '0066_sighting_closeness.sql', '0067_part_functions.sql', '0069_part_role_as_function.sql', '0071_source_citations.sql', '0072_irg_ws_mark.sql', '0073_hand_drawn_glyph.sql', '0074_sighting_location.sql', '0039_comments.sql', '0083_entry_fts.sql', '0084_part_script.sql', '0087_status_of.sql', '0091_entry_shape_codes.sql']) raw.exec(migration(name))
+  for (const name of ['0006_registry_tags.sql', '0007_entry_marks.sql', '0010_entry_layout.sql', '0011_no_default_status.sql', '0012_tag_sightings.sql', '0013_tag_shuffle.sql', '0014_source_order.sql', '0019_via_chain.sql', '0016_tag_year.sql', '0018_first_sighting.sql', '0023_categories.sql', '0024_category_rows.sql', '0026_typed_tags.sql', '0027_date_readings.sql', '0028_publishers.sql', '0029_via_quote.sql', '0031_sighting_quotations.sql', '0041_source_container.sql', '0048_source_kind.sql', '0076_source_volume_number.sql', '0045_tag_aliases.sql', '0056_forms.sql', '0055_via_pictures.sql', '0058_agent_attribution.sql', '0060_agent_model.sql', '0065_sighting_cites.sql', '0066_sighting_closeness.sql', '0067_part_functions.sql', '0069_part_role_as_function.sql', '0071_source_citations.sql', '0072_irg_ws_mark.sql', '0073_hand_drawn_glyph.sql', '0074_sighting_location.sql', '0039_comments.sql', '0083_entry_fts.sql', '0084_part_script.sql', '0087_status_of.sql', '0091_entry_shape_codes.sql', '0100_import_review.sql']) raw.exec(migration(name))
   const db = d1Over(raw)
   expect(await revertEntry(db, 1, 1, { actor: 'p', ip: null })).toEqual({ ok: true, rev: 5 })
   expect((await getEntry(db, 1))!.claims).toEqual(first)
@@ -977,7 +977,7 @@ test('0082 retires existing service identities without touching namesakes or los
   const raw = new Database(':memory:')
   raw.exec('PRAGMA foreign_keys = ON')
   for (const name of readdirSync(join(import.meta.dir, '../../../migrations')).sort()) {
-    if (name < '0082' || name === '0083_entry_fts.sql' || name === '0084_part_script.sql' || name === '0087_status_of.sql' || name === '0090_sighting_book_order.sql' || name === '0091_entry_shape_codes.sql') raw.exec(migration(name))
+    if (name < '0082' || name === '0083_entry_fts.sql' || name === '0084_part_script.sql' || name === '0087_status_of.sql' || name === '0090_sighting_book_order.sql' || name === '0091_entry_shape_codes.sql' || name === '0096_evidence_reaction.sql' || name === '0100_import_review.sql') raw.exec(migration(name))
   }
   raw.exec(`INSERT INTO people(id, name, agent, created_at) VALUES
     ('00000000a71a', 'Shared', 1, '2026'), ('00000000a4c1', 'Archive', 1, '2026'),
@@ -1161,4 +1161,72 @@ test('0092 backfills missing localizations and aliases on existing production-li
   expect((raw.query("SELECT rev FROM tags WHERE name = '缺筆避諱字'").get() as { rev: number }).rev).toBe(0)
   expect(raw.query('PRAGMA foreign_key_check').all()).toEqual([])
   raw.close()
+})
+
+test('0100 adds named imports and awaiting-review columns and indexes', () => {
+  const raw = new Database(':memory:')
+  raw.exec('PRAGMA foreign_keys = ON')
+  for (const name of readdirSync(join(import.meta.dir, '../../../migrations')).sort().filter(name => name < '0100')) raw.exec(migration(name))
+  raw.exec("INSERT INTO people(id, name, created_at) VALUES ('p', 'Person', '2026')")
+  raw.exec("INSERT INTO entries(created_by, created_at, updated_at) VALUES ('p', '2026', '2026')")
+  raw.exec(migration('0100_import_review.sql'))
+
+  const columns = (raw.query("SELECT name FROM pragma_table_info('entries')").all() as { name: string }[]).map(column => column.name)
+  expect(columns).toContain('import_id')
+  expect(columns).toContain('reviewed_at')
+  expect(columns).toContain('reviewed_by')
+  const indexes = (raw.query("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'entries' AND name LIKE 'entries_%import%' ORDER BY name").all() as { name: string }[]).map(row => row.name)
+  expect(indexes).toEqual(['entries_by_import', 'entries_import_pending'])
+  expect(raw.query('SELECT import_id, reviewed_at, reviewed_by FROM entries WHERE id = 1').get()).toEqual({ import_id: null, reviewed_at: null, reviewed_by: null })
+  expect(raw.query('PRAGMA foreign_key_check').all()).toEqual([])
+})
+
+test('0093 normalizes ⿱田⿺儿厶 to ⿷⿱田儿厶 across claims, entries, compositions and forms without touching IWDS mates', () => {
+  const raw = new Database(':memory:')
+  raw.exec('PRAGMA foreign_keys = ON')
+  const all = readdirSync(join(import.meta.dir, '../../../migrations')).sort()
+  for (const name of all.filter(name => name < '0093')) raw.exec(migration(name))
+  raw.exec("INSERT INTO people(id, name, created_at) VALUES ('p', 'Person', '2026')")
+  raw.exec(`INSERT INTO entries(id, ids, layout, created_by, created_at, updated_at) VALUES
+    (1, '⿰云⿱田⿺儿厶', '{"0":[1,0,0,1,10,0],"1.1.0":[1,0,0,1,5,0]}', 'p', '2026', '2026'),
+    (2, '⿷⿱田儿厶', NULL, 'p', '2026', '2026'),
+    (3, '⿱田⿺儿厶', NULL, 'p', '2026', '2026'),
+    (4, '⿱毌⿺儿厶', NULL, 'p', '2026', '2026')`)
+  raw.exec(`INSERT INTO claims(entry_id, position, key, kind, value, data, sightings) VALUES
+    (1, 0, 'aaaaaaaa', 'ids', '⿰云⿱田⿺儿厶', '{"layout":{"0":[1,0,0,1,10,0],"1.1.0":[1,0,0,1,5,0]}}', '[1]'),
+    (1, 1, 'bbbbbbbb', 'composition', '⿰云⿱田⿺儿厶', '{"parts":["云","⿱田⿺儿厶"],"roles":["phonetic","semantic"],"formation":null}', '[]'),
+    (2, 0, 'cccccccc', 'ids', '⿷⿱田儿厶', NULL, '[1]'),
+    (2, 1, 'dddddddd', 'ids', '⿱田⿺儿厶', NULL, '[2]'),
+    (3, 0, 'eeeeeeee', 'ids', '⿱田⿺儿厶', NULL, '[]'),
+    (4, 0, 'ffffffff', 'ids', '⿱毌⿺儿厶', NULL, '[]')`)
+  const oldForm = '⿱\u000183⿺\u0001119厶', newForm = '⿷⿱\u000183\u0001119厶'
+  raw.prepare('INSERT INTO forms(form, entry_id) VALUES (?, ?), (?, ?), (?, ?), (?, ?), (?, ?)').run(`⿰云${oldForm}`, 1, newForm, 2, oldForm, 2, oldForm, 3, oldForm, 4)
+
+  raw.exec(migration('0094_normalize_headless_gui.sql'))
+
+  expect(raw.query('SELECT id, ids, layout FROM entries ORDER BY id').all()).toEqual([
+    { id: 1, ids: '⿰云⿷⿱田儿厶', layout: '{"0":[1,0,0,1,10,0]}' },
+    { id: 2, ids: '⿷⿱田儿厶', layout: null },
+    { id: 3, ids: '⿷⿱田儿厶', layout: null },
+    { id: 4, ids: '⿱毌⿺儿厶', layout: null },
+  ])
+  expect(raw.query('SELECT entry_id, kind, value, data, sightings FROM claims ORDER BY entry_id, position').all()).toEqual([
+    { entry_id: 1, kind: 'ids', value: '⿰云⿷⿱田儿厶', data: '{"layout":{"0":[1,0,0,1,10,0]}}', sightings: '[1]' },
+    { entry_id: 1, kind: 'composition', value: '⿰云⿷⿱田儿厶', data: '{"parts":["云","⿷⿱田儿厶"],"roles":["phonetic","semantic"],"formation":null}', sightings: '[]' },
+    { entry_id: 2, kind: 'ids', value: '⿷⿱田儿厶', data: null, sightings: '[1,2]' },
+    { entry_id: 3, kind: 'ids', value: '⿷⿱田儿厶', data: null, sightings: '[]' },
+    { entry_id: 4, kind: 'ids', value: '⿱毌⿺儿厶', data: null, sightings: '[]' },
+  ])
+  expect(raw.query('SELECT form, entry_id FROM forms ORDER BY entry_id, form').all()).toEqual([
+    { form: `⿰云${newForm}`, entry_id: 1 },
+    { form: newForm, entry_id: 2 },
+    { form: newForm, entry_id: 3 },
+    { form: oldForm, entry_id: 4 },
+  ])
+  expect(raw.query('SELECT form, n, latest FROM form_counts ORDER BY form').all()).toEqual([
+    { form: `⿰云${newForm}`, n: 1, latest: 1 },
+    { form: oldForm, n: 1, latest: 4 },
+    { form: newForm, n: 2, latest: 3 },
+  ])
+  expect(raw.query('PRAGMA foreign_key_check').all()).toEqual([])
 })

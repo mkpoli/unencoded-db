@@ -18,7 +18,7 @@ import { decadeOf } from '$lib/dates'
 import { WS2024_ACTIVE } from '$lib/ext-k'
 import { recordCode } from '$lib/code'
 import { readDates, sightingDates } from './date-readings'
-import { type Via, evidenceOrder, foundPageStatement, addSighting, moveSighting, getSighting, claimedBy, counts, countsStatement, creatorCounts, creatorCountsStatement, createEntry, cursorOf, pageCount, pageCursor, pageOf, PAGES_MAX, PAGED_MAX, entryScriptTags, entryScriptTagsStatement, facetTag, editEntry, editSighting, entryFieldsOf, exportPage, getEntry, history, list, listStatement, mediaVisible, mergeEntry, mergedInto, readBoxes, redactRevision, readEntryFields, readSightingFields, refresh, restoreSighting, revertEntry, SEARCH_WINDOW, searchTotal, TOTAL_READ, totalStatement, wordSize, searchProblem, alsoSearchIds, alsoSearchParts, PART_ALSO_MAX, searchParts, ALSO_MAX, earliestSighting, CHRONICLE_PAGE, chronicleBackStatement, chroniclePlace, chronicleStatement, chronology, decadeCountsStatement, parseSourceCursor, radicalCounts, radicalCountsStatement, shuffleRanges, sourceList, sourcePage, SOURCES_PAGE, setHidden, SightingLimitError, terms, unmergeEntry, searchFound, foundStatements, D1_COMPOUND_TERMS_MAX, allUnicodeBlockCounts, allUnicodeBlockCountsStatement, unicodeBlockCounts, unicodeBlockCountsStatement, type EntryFields, type SightingFields, type StoredImage } from './entries'
+import { sameIds, type Via, evidenceOrder, foundPageStatement, addSighting, moveSighting, getSighting, claimedBy, counts, countsStatement, creatorCounts, creatorCountsStatement, createEntry, cursorOf, pageCount, pageCursor, pageOf, PAGES_MAX, PAGED_MAX, entryScriptTags, entryScriptTagsStatement, facetTag, editEntry, editSighting, entryFieldsOf, exportPage, getEntry, history, list, listStatement, mediaVisible, mergeEntry, mergedInto, readBoxes, redactRevision, readEntryFields, readSightingFields, refresh, restoreSighting, revertEntry, SEARCH_WINDOW, searchTotal, TOTAL_READ, totalStatement, wordSize, searchProblem, alsoSearchIds, alsoSearchParts, PART_ALSO_MAX, searchParts, ALSO_MAX, earliestSighting, CHRONICLE_PAGE, chronicleBackStatement, chroniclePlace, chronicleStatement, chronology, decadeCountsStatement, parseSourceCursor, radicalCounts, radicalCountsStatement, shuffleRanges, sourceList, sourcePage, SOURCES_PAGE, setHidden, SightingLimitError, terms, unmergeEntry, searchFound, foundStatements, D1_COMPOUND_TERMS_MAX, allUnicodeBlockCounts, allUnicodeBlockCountsStatement, unicodeBlockCounts, unicodeBlockCountsStatement, type EntryFields, type SightingFields, type StoredImage } from './entries'
 import { PAGE, PAGE_SIZES, pageSizeOf } from '$lib/order'
 import { joinAtlas, createPerson, personOf, startSession } from './people'
 import { addComment, setCommentHidden } from './comments'
@@ -87,6 +87,32 @@ test('omitted comparison controls preserve existing data; explicit empty control
   expect(readEntryFields(form, [], original).fields.claims).toEqual(original.claims)
   form.set('related_characters_present', '1')
   expect(readEntryFields(form, [], original).fields.claims).toEqual([])
+})
+
+test('readEntryFields validates total strokes and preserves existing value on invalid or out-of-range input', () => {
+  const original = fields({ strokes: 199 })
+
+  // Omitted field preserves base strokes.
+  expect(readEntryFields(new FormData(), [], original)).toMatchObject({ error: null, fields: { strokes: 199 } })
+
+  // Blank string explicitly clears strokes.
+  const blank = new FormData()
+  blank.set('strokes', '   ')
+  expect(readEntryFields(blank, [], original)).toMatchObject({ error: null, fields: { strokes: null } })
+
+  // Valid boundary values and integer numeric representations are accepted.
+  for (const [valid, expected] of [['0', 0], ['12', 12], ['12.0', 12], ['1e2', 100], ['199', 199]] as const) {
+    const form = new FormData()
+    form.set('strokes', valid)
+    expect(readEntryFields(form, [], original)).toMatchObject({ error: null, fields: { strokes: expected } })
+  }
+
+  // Out-of-range or malformed values fail with 'strokes' and never clear base.strokes.
+  for (const bad of ['10000000', '200', '-1', '12.5', '12abc', 'abc', '1e3', '0x10']) {
+    const form = new FormData()
+    form.set('strokes', bad)
+    expect(readEntryFields(form, [], original)).toMatchObject({ error: 'strokes', fields: { strokes: 199 } })
+  }
 })
 
 test('Unicode and IRG documents persist across create, edit, revert and search', async () => {
@@ -3265,4 +3291,25 @@ describe('full-text search', () => {
       expect(foundPlan.some(d => /entry_fts VIRTUAL TABLE INDEX \d+:M/.test(d))).toBe(true)
     }
   })
+})
+
+test('headless 鬼 normalises on write and matches either spelling on search and sameIds', async () => {
+  const form = new FormData()
+  form.set('ids', '⿰云⿱田⿺儿厶')
+  const { fields: read, error } = readEntryFields(form, [])
+  expect(error).toBeNull()
+  const canonical = await createEntry(db, read, seen(), [], who)
+  expect((await getEntry(db, canonical))!.entry.ids).toBe('⿰云⿷⿱田儿厶')
+
+  // Even a legacy row storing the un-migrated alternate spelling is found by either spelling.
+  const legacy = await createEntry(db, fields({ claims: [newClaim('ids', '⿰木木')] }), seen(), [], who)
+  raw.prepare("UPDATE entries SET ids = '⿰云⿱田⿺儿厶' WHERE id = ?").run(legacy)
+  raw.prepare("UPDATE claims SET value = '⿰云⿱田⿺儿厶' WHERE entry_id = ? AND kind = 'ids'").run(legacy)
+  // The derived tags are built from the claims on write; rebuild them after this raw legacy edit.
+  await refresh(db, legacy)
+
+  for (const query of ['⿰云⿷⿱田儿厶', '⿰云⿱田⿺儿厶']) {
+    expect((await list(db, { query }))!.tiles.map(tile => tile.id).sort((a, b) => a - b)).toEqual([canonical, legacy])
+    expect((await sameIds(db, query)).map(record => record.id)).toEqual([canonical, legacy])
+  }
 })

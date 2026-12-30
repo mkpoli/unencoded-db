@@ -1,4 +1,5 @@
 <script lang="ts">
+  import RetireGate from '$lib/components/RetireGate.svelte'
   import Seo from '$lib/components/Seo.svelte'
   import RecordPicker from '$lib/components/RecordPicker.svelte'
   import Tile from '$lib/components/Tile.svelte'
@@ -24,15 +25,15 @@
         </figure>
       {/each}
     </div>
-    <form method="POST" action="?/merge&of={other.id}" class="stack decision">
-      <input type="hidden" name="of" value={other.id} />
+    <form method="POST" action={data.standing.may ? `?/merge&of=${other.id}` : href(`/${recordCode(Math.max(data.id, other.id))}/report`)} class="stack decision">
+      <input type="hidden" name={data.standing.may ? 'of' : 'merge_with'} value={data.standing.may ? other.id : Math.min(data.id, other.id)} />
       <div class="field">
         <label for="summary">{t('form.summary')}</label>
-        <input class="input" id="summary" name="summary" maxlength="500" />
+        <input class="input" id="summary" name={data.standing.may ? 'summary' : 'reason'} maxlength="500" />
       </div>
-      <div><button class="button primary" type="submit">{t('duplicate.merge')}</button></div>
+      <div class="row">{#if data.standing.may}<button class="button primary" type="submit">{t('duplicate.merge')}</button>{:else}<button class="button primary" type="submit">{t('duplicate.propose')}</button><RetireGate label={t('duplicate.merge')} changes={data.standing.changes} signedIn={data.standing.signedIn} />{/if}</div>
     </form>
-    <form method="POST" action="?/apart&of={other.id}" class="stack decision">
+    {#if !data.hold}<form method="POST" action="?/apart&of={other.id}" class="stack decision">
       <input type="hidden" name="of" value={other.id} />
       <div class="grid-2">
         <div class="field">
@@ -48,7 +49,7 @@
         </div>
       </div>
       <div><button class="button" type="submit">{t('duplicate.apart')}</button></div>
-    </form>
+    </form>{/if}
     <a class="text-link back" href={href(`/${recordCode(data.id)}/duplicate`)}>{t('duplicate.other')}</a>
   {:else}
     {#if data.unknown}<p class="notice bad" role="alert">{t('error.missing')}</p>{/if}

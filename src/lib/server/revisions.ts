@@ -8,7 +8,7 @@ import { CITATION_FIELDS, entryFieldsOf, SIGHTING_FIELDS, VIA_INPUTS, VIA_IMAGE_
 export const entrySnapshot = (raw: string): EntryFields | null => entryFieldsOf(raw)
 
 // The chain of a snapshot: at most VIAS_MAX objects of the citation fields and an optional quote, each
-// link a web address or null. A snapshot written before quotes, containers, kinds or closeness were kept reads as one without them.
+// link a web address or null. A snapshot written before quotes, containers, kinds, closeness or reactions were kept reads as one without them.
 // What a version says a link's pictures were, which only places the pictures a sighting still holds.
 const isPicture = (raw: unknown): raw is ViaPicture => Boolean(raw) && typeof raw === 'object' && VIA_IMAGE_FIELDS.every(field => ['string', 'number'].includes(typeof (raw as Record<string, unknown>)[field]))
 function parseVias(raw: unknown): Via[] | null {
@@ -78,6 +78,8 @@ export function sightingSnapshot(raw: string): SightingFields | null {
     if (!('location' in value)) value.location = null
     if (!('lat' in value)) value.lat = null
     if (!('lng' in value)) value.lng = null
+    if (!('reaction_by' in value)) value.reaction_by = null
+    if (!('reaction_where' in value)) value.reaction_where = null
     for (const field of SIGHTING_FIELDS) {
       if (field === 'lat' || field === 'lng') {
         if (value[field] !== null && (typeof value[field] !== 'number' || !Number.isFinite(value[field]))) return null
@@ -110,7 +112,7 @@ const SIGHTING_KINDS = ['sighting', 'sighting_edit']
 export type SnapshotRow = { sighting_id: number | null; kind: string; snapshot: string; redacted_at?: string | null }
 
 // Whether a hide or an unhide is a reader's: evidence taken off its record or put back on it.
-const removal = ({ kind, snapshot }: SnapshotRow) => (kind === 'hide' || kind === 'unhide') && snapshot === '{"removed":true}'
+const removal = ({ kind, snapshot }: SnapshotRow) => (kind === 'hide' || kind === 'unhide') && snapshot.startsWith('{"removed":true')
 
 // A past version as the history shows it: the text, and none of the pictures it held.
 function shownSnapshot(raw: string) {

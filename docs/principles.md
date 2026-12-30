@@ -31,6 +31,24 @@ a claim to check against the image.
 Readings, meanings, variant relations and status are claims, each with its evidence and its author.
 Claims may disagree; none of them removes a record.
 
+## Published evidence
+
+Every record needs evidence that the character was published: a book, an inscription, a print, or a web page
+with its author and date. An IDS tool, "I made it" or "unknown" is no source, and the compendium itself never
+counts as evidence. A new record needs one sighting that carries it; the server refuses the save otherwise.
+A page of this site is refused as a source in every form and tool, on a new sighting and on an edited one.
+
+A character may be self-made when its evidence shows two things: the public, traceable place it was published
+in, and a response by somebody else (`reaction_by`, `reaction_where`). Such a record takes the tag 自造字.
+Diaries and drafts nobody else can see do not count.
+The tag is refused without such evidence, and the last sighting that shows it cannot lose it while the tag stands.
+
+Weak evidence is kept and marked with the tag 证据薄弱. A record without evidence is retired, as is one whose
+character was plainly made at random, without reading, meaning, or practical or artistic value, even if it was
+published and drew a response.
+
+The rules for readers are on `/rules`, in every language of the site. Change `RULES_CHANGED` with their text.
+
 ## Trace to the original
 
 Prefer the earliest attestation in its original source, with author, title, publisher, date and
@@ -58,8 +76,16 @@ Each record receives a sequential number, written `R+0001` (and in 千字文 dig
 fixed private-use code point starting at `U+E000`. Once assigned, a record code is permanent: records
 are never deleted, their numbers never change, and hidden or merged numbers are never reused.
 
-Duplicate records merge the later number into the earlier one. The later number retires and redirects
-to the earlier record; both the server and the database refuse a merge in the opposite direction.
+Duplicate records merge the later number into the earlier one; both the server and the database refuse a
+merge in the opposite direction.
+
+A number out of use is retired (廢號): its record was merged into another, or removed. Its page says so, with
+the reason, who retired it and when, and links the record it was merged into. Retired numbers appear in no
+list, count, search or export of records; `/retired` lists them, and `/api/export?format=merged` maps each merged
+number to its record. A signed-in account with more than 100 saved changes merges
+records, or removes one giving a reason: no evidence, only this site as evidence, invalid evidence, meaningless invention,
+or another in words. Weak evidence is not a reason. Any such account, or whoever retired the number, puts it
+back whole. Anyone else proposes a merge or a removal to the moderators.
 
 ## Open
 

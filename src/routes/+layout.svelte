@@ -1,4 +1,5 @@
 <script lang="ts">
+  import HoldNotice from '$lib/components/HoldNotice.svelte'
   import '../app.css'
   import { afterNavigate } from '$app/navigation'
   import { page } from '$app/state'
@@ -14,9 +15,13 @@
   let { data, children } = $props()
 
   const path = $derived(page.url.pathname.replace(/^\/[^/]+/, ''))
+  // Evidence for a record the pause names.
+  const sources = $derived(page.route.id === '/[locale]/[code=recordCode]/sighting/new' && data.hold && data.hold !== 'signin' && data.hold.named.some(record => record.state === 'open' && record.id === parseRecordUrlCode(path.split('/')[1] ?? '')))
+  // Pages that are nothing but a form for adding or editing stay closed to somebody who is held.
+  const writes = $derived(/\/(new|batch|links|edit|move|split|\[sighting\]\/remove)$/.test(page.route.id ?? '') && !sources)
   const localeSearch = $derived(path === '' ? cleanBrowseSearch(page.url.search) : page.url.search)
   const isRecord = $derived(parseRecordUrlCode(path.split('/')[1] ?? '') !== null)
-  const section = $derived(path.startsWith('/favourites') ? 'favourites' : path.startsWith('/blocks') ? 'blocks' : path.startsWith('/data') ? 'data' : path === '/u' || path.startsWith('/u/') ? 'people' : path.startsWith('/duplicates') ? 'duplicates' : path.startsWith('/mcp') ? 'mcp' : path.startsWith('/history') ? 'history' : path.startsWith('/source') ? 'sources' : path.startsWith('/radicals') || path.startsWith('/part/') ? 'parts' : path.startsWith('/tags') ? 'tags' : path.startsWith('/chronology') ? 'chronology' : path.startsWith('/map') ? 'map' : path.startsWith('/fonts') ? 'fonts' : path.startsWith('/input') ? 'input' : path.startsWith('/about') ? 'about' : path === '' || path === '/' || isRecord ? 'browse' : '')
+  const section = $derived(path.startsWith('/favourites') ? 'favourites' : path.startsWith('/blocks') ? 'blocks' : path.startsWith('/data') ? 'data' : path === '/u' || path.startsWith('/u/') ? 'people' : path.startsWith('/duplicates') ? 'duplicates' : path.startsWith('/imports') ? 'imports' : path.startsWith('/homographs') ? 'homographs' : path.startsWith('/retired') ? 'retired' : path.startsWith('/mcp') ? 'mcp' : path.startsWith('/history') ? 'history' : path.startsWith('/source') ? 'sources' : path.startsWith('/radicals') || path.startsWith('/part/') ? 'parts' : path.startsWith('/tags') ? 'tags' : path.startsWith('/chronology') ? 'chronology' : path.startsWith('/map') ? 'map' : path.startsWith('/fonts') ? 'fonts' : path.startsWith('/input') ? 'input' : path.startsWith('/about') ? 'about' : path === '' || path === '/' || isRecord ? 'browse' : '')
   $effect(() => { syncFavourites(data.person?.id ?? null, data.favourites) })
   type NavMode = 'full' | 'priority' | 'compact'
   let navMode = $state<NavMode>()
@@ -157,6 +162,9 @@
           <a href={href('/favourites')} class:on={section === 'favourites'} onclick={() => { if (menu) menu.open = false }}>{t('favourites.title')}</a>
           <a href={href('/u')} class:on={section === 'people'} aria-current={path === '/u' ? 'page' : undefined} onclick={() => { if (menu) menu.open = false }}>{t('people.title')}</a>
           <a href={href('/duplicates')} class:on={section === 'duplicates'} aria-current={section === 'duplicates' ? 'page' : undefined} onclick={() => { if (menu) menu.open = false }}>{t('duplicates.title')}</a>
+          <a href={href('/imports')} class:on={section === 'imports'} aria-current={section === 'imports' ? 'page' : undefined} onclick={() => { if (menu) menu.open = false }}>{t('imports.title')}</a>
+          <a href={href('/homographs')} class:on={section === 'homographs'} aria-current={section === 'homographs' ? 'page' : undefined} onclick={() => { if (menu) menu.open = false }}>{t('homographs.title')}</a>
+          <a href={href('/retired')} class:on={section === 'retired'} aria-current={section === 'retired' ? 'page' : undefined} onclick={() => { if (menu) menu.open = false }}>{t('retired.title')}</a>
           <a href={href('/blocks')} class:on={section === 'blocks'} aria-current={section === 'blocks' ? 'page' : undefined} onclick={() => { if (menu) menu.open = false }}>{t('unicodeBlock.title')}</a>
           <a href={href('/input')} class:on={section === 'input'} aria-current={section === 'input' ? 'page' : undefined} onclick={() => { if (menu) menu.open = false }}>{t('nav.input')}</a>
           <a href={href('/data')} class:on={section === 'data'} aria-current={section === 'data' ? 'page' : undefined} onclick={() => { if (menu) menu.open = false }}>{t('data.title')}</a>
@@ -177,7 +185,10 @@
   </div>
 </header>
 
-<main>{@render children()}</main>
+<main>
+  {#if data.hold}<HoldNotice hold={data.hold} />{/if}
+  {#if !data.hold || !writes}{@render children()}{/if}
+</main>
 
 <footer class="site-footer">
   <p>
@@ -185,6 +196,7 @@
     · {t('footer.images')} · {t('footer.code')}
     · <a class="text-link" href="https://glyphatlas.org/" target="_blank" rel="noopener">Glyph Atlas</a>
     · <a class="text-link" href={`https://writing-fails.mkpo.li/${locale() === 'en' ? '' : `${locale()}/`}`} target="_blank" rel="noopener">{t('footer.writingFails')}</a>
+    · <a class="text-link" href={href('/rules')}>{t('rules.title')}</a>
     · <a class="text-link" href={href('/data')}>{t('footer.data')}</a>
     · <a class="text-link" href={href('/mcp')}>{t('footer.mcp')}</a>
     · <a class="text-link" href="#feedback" data-feedback-open data-feedback-label>Feedback</a>
