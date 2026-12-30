@@ -47,7 +47,6 @@ export type RejectedImportEntry = {
   id: number
   ids: string | null
   layout: string | null
-  cover_key: string | null
   reason: RetireReason | null
   note: string | null
   redacted: boolean
@@ -109,23 +108,23 @@ export function importEntriesStatement(db: D1Database, id: number, { pendingOnly
 
 export const rejectedImportCountStatement = (db: D1Database, id: number) =>
   db.prepare(`SELECT count(*) AS n
-    FROM entries e INDEXED BY entries_hidden_moderation
-    WHERE e.hidden_at IS NOT NULL AND e.removed_by IS NOT NULL AND e.merged_into IS NULL AND e.import_id = ?`)
+    FROM entries e INDEXED BY entries_import_rejected
+    WHERE e.import_id = ? AND e.import_id IS NOT NULL AND e.hidden_at IS NOT NULL AND e.removed_by IS NOT NULL AND e.merged_into IS NULL`)
     .bind(id)
 
 export const rejectedImportEntriesStatement = (db: D1Database, id: number, { after = null }: { after?: number | null } = {}) =>
-  db.prepare(`SELECT e.id, e.ids, e.layout, e.cover_key, e.removed_by,
+  db.prepare(`SELECT e.id, e.ids, e.layout, e.removed_by,
       r.at AS retired_at,
       COALESCE(json_extract(r.snapshot, '$.reason'), 'other') AS reason,
       CASE WHEN r.redacted_at IS NULL THEN r.summary END AS note,
       r.redacted_at IS NOT NULL AS redacted,
       COALESCE(m.id, p.id) AS retired_by_id,
       COALESCE(m.name, p.name) AS retired_by_name
-    FROM entries e INDEXED BY entries_hidden_moderation
+    FROM entries e INDEXED BY entries_import_rejected
     LEFT JOIN revisions r ON r.id = (SELECT id FROM revisions WHERE entry_id = e.id AND sighting_id IS NULL AND kind = 'hide' ORDER BY id DESC LIMIT 1)
     LEFT JOIN people p ON p.id = r.actor
     LEFT JOIN people m ON m.id = p.merged_into
-    WHERE e.hidden_at IS NOT NULL AND e.removed_by IS NOT NULL AND e.merged_into IS NULL AND e.import_id = ? AND e.id < ?
+    WHERE e.import_id = ? AND e.import_id IS NOT NULL AND e.hidden_at IS NOT NULL AND e.removed_by IS NOT NULL AND e.merged_into IS NULL AND e.id < ?
     ORDER BY e.id DESC
     LIMIT ?`)
     .bind(id, after ?? Number.MAX_SAFE_INTEGER, IMPORT_ENTRIES_PAGE + 1)
@@ -186,10 +185,11 @@ export async function restoreImportEntry(
   importId: number,
   entryId: number,
   who: Who,
+  expected?: number | null,
 ): Promise<RemoveResult> {
   const entry = await getEntryRow(db, entryId)
   if (!entry || entry.import_id !== importId) return 'missing'
-  return putBackEntry(db, entryId, who)
+  return putBackEntry(db, entryId, who, expected)
 }
 
 /** Marks an imported live entry as reviewed or awaiting review, updating browse tags and import counts atomically. */

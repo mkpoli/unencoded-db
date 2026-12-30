@@ -12,6 +12,8 @@ import {
   importEntriesStatement,
   listImportsStatement,
   recountImport,
+  rejectedImportCountStatement,
+  rejectedImportEntriesStatement,
   setEntryReviewed,
 } from '$lib/server/imports'
 import { createPerson } from '$lib/server/people'
@@ -229,6 +231,9 @@ test('every imports query uses its index without temporary sorts or unindexed sc
     importEntriesStatement(db, batch.id, { pendingOnly: true, after: 10 }),
     importEntriesStatement(db, batch.id, { pendingOnly: false, after: null }),
     importEntriesStatement(db, batch.id, { pendingOnly: false, after: 10 }),
+    rejectedImportCountStatement(db, batch.id),
+    rejectedImportEntriesStatement(db, batch.id, { after: null }),
+    rejectedImportEntriesStatement(db, batch.id, { after: 10 }),
     adjustImportCounts(db, batch.id, 0, -1),
     recountImport(db, batch.id),
   ]
@@ -252,12 +257,24 @@ test('every imports query uses its index without temporary sorts or unindexed sc
     return (raw.query(`EXPLAIN QUERY PLAN ${sql}`).all(...(values as never[])) as { detail: string }[]).map(row => row.detail).join('\n')
   })()
   expect(allPlan).toContain('entries_by_import')
+  const rejectedPlan = (() => {
+    const { sql, values } = rejectedImportEntriesStatement(db, batch.id) as unknown as { sql: string; values: unknown[] }
+    return (raw.query(`EXPLAIN QUERY PLAN ${sql}`).all(...(values as never[])) as { detail: string }[]).map(row => row.detail).join('\n')
+  })()
+  expect(rejectedPlan).toContain('entries_import_rejected')
 
   for (const [index, pendingOnly] of [['entries_import_pending', true], ['entries_by_import', false]] as const) {
     const missing = await fixture()
     const b = await findOrCreateImport(missing.db, 'Drop check', missing.who)
     missing.raw.exec(`DROP INDEX ${index}`)
     expect(() => importEntriesStatement(missing.db, b.id, { pendingOnly })).toThrow(/no such index/)
+  }
+  {
+    const missing = await fixture()
+    const b = await findOrCreateImport(missing.db, 'Drop rejected check', missing.who)
+    missing.raw.exec('DROP INDEX entries_import_rejected')
+    expect(() => rejectedImportEntriesStatement(missing.db, b.id)).toThrow(/no such index/)
+    expect(() => rejectedImportCountStatement(missing.db, b.id)).toThrow(/no such index/)
   }
 })
 

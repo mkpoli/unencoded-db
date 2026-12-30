@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { page } from '$app/state'
   import IdsGlyph from '$lib/components/IdsGlyph.svelte'
   import Seo from '$lib/components/Seo.svelte'
   import { recordCode, recordPath } from '$lib/code'
@@ -16,6 +17,16 @@
       if ('note' in form && typeof form.note === 'string') refuseNote = form.note
     }
   })
+
+  function formAction(name: 'review' | 'refuse' | 'restore') {
+    const params = new URLSearchParams()
+    const view = page.url.searchParams.get('view')
+    const after = page.url.searchParams.get('after')
+    if (view) params.set('view', view)
+    if (after) params.set('after', after)
+    const qs = params.toString()
+    return qs ? `?/${name}&${qs}` : `?/${name}`
+  }
 
   function toggleRefuse(id: number) {
     if (openRefuse === id) {
@@ -67,12 +78,8 @@
             <a class="plates" href={href(recordPath(record.id))} aria-label={t('entry.record', { id: recordCode(record.id) })}>
               <span class="plate">
                 {#if record.ids}<IdsGlyph ids={record.ids} layout={record.layout} path={data.glyphs?.[record.id]} />
-                {:else if record.cover_key}<img src={media(record.cover_key)} alt="" loading="lazy" decoding="async" />
                 {:else}<span class="blank">{t('browse.noImage')}</span>{/if}
               </span>
-              {#if record.ids && record.cover_key}
-                <span class="plate"><img src={media(record.cover_key)} alt="" loading="lazy" decoding="async" /></span>
-              {/if}
             </a>
             <div class="info">
               <div class="row about">
@@ -88,7 +95,7 @@
               {#if record.note}<p class="note">{record.note}</p>{/if}
             </div>
             {#if !data.hold && record.canRestore}
-              <form class="action" method="POST" action="?/restore">
+              <form class="action" method="POST" action={formAction('restore')}>
                 <input type="hidden" name="entry" value={record.id} />
                 <button class="button small" type="submit">{t('imports.restore')}</button>
               </form>
@@ -131,7 +138,7 @@
           {#if !data.hold && (record.awaitingReview || record.reviewed || data.canRefuse)}
             <div class="actions row">
               {#if record.awaitingReview || record.reviewed}
-                <form method="POST" action="?/review">
+                <form method="POST" action={formAction('review')}>
                   <input type="hidden" name="entry" value={record.id} />
                   <input type="hidden" name="reviewed" value={record.awaitingReview ? '1' : '0'} />
                   <input type="hidden" name="view" value={data.view} />
@@ -153,7 +160,7 @@
             </div>
           {/if}
           {#if !data.hold && data.canRefuse && openRefuse === record.id}
-            <form class="refuse-panel row" method="POST" action="?/refuse">
+            <form class="refuse-panel row" method="POST" action={formAction('refuse')}>
               <input type="hidden" name="entry" value={record.id} />
               <input type="hidden" name="rev" value={record.rev} />
               <input type="hidden" name="view" value={data.view} />

@@ -1,6 +1,6 @@
 import { error, fail, redirect } from '@sveltejs/kit'
 import { retireReason } from '$lib/retire'
-import { getEntryRow } from '$lib/server/entries'
+import { getEntryRow, retiredAt } from '$lib/server/entries'
 import { tileGlyphs } from '$lib/server/glyphs'
 import { env, guardWrite, ipHash } from '$lib/server/guard'
 import { getImport, importEntries, refuseImportEntry, rejectedImportCount, rejectedImportEntries, restoreImportEntry, setEntryReviewed } from '$lib/server/imports'
@@ -82,7 +82,7 @@ export const actions: Actions = {
     const person = await writer(event, DB)
     const result = await refuseImportEntry(DB, id, entryId, rev, { actor: person.id, ip: await ipHash(event) }, reason, note)
     if (result === 'reason') return fail(400, { error: 'reason', entry: entryId, reason, note: note ?? '' })
-    if (result === 'conflict') return fail(409, { error: 'conflict', entry: entryId })
+    if (result === 'conflict') return fail(409, { error: 'conflict', entry: entryId, reason, note: note ?? '' })
     if (result !== 'done') error(404)
     notifyIndexNow(event, { entries: [entryId] })
     redirect(303, `/${event.params.locale}/imports/${id}${view}`)
@@ -95,12 +95,13 @@ export const actions: Actions = {
     const entryId = positiveId(String(form.get('entry') ?? ''))
     if (!entryId) error(400)
     const { DB } = env(event)
+    const retired = await retiredAt(DB, entryId)
     const entry = await getEntryRow(DB, entryId)
-    if (!entry || entry.import_id !== id || !entry.hidden_at || !entry.removed_by) error(404)
+    if (!entry || entry.import_id !== id || !entry.hidden_at || !entry.removed_by || retired === null) error(404)
     const standing = await retiring(DB, event.locals.person, entry.removed_by)
     if (!mayPutBack(standing)) error(403)
     const person = await writer(event, DB)
-    const result = await restoreImportEntry(DB, id, entryId, { actor: person.id, ip: await ipHash(event) })
+    const result = await restoreImportEntry(DB, id, entryId, { actor: person.id, ip: await ipHash(event) }, retired)
     if (result === 'conflict') return fail(409, { error: 'conflict', entry: entryId })
     if (result !== 'done') error(404)
     notifyIndexNow(event, { entries: [entryId] })
