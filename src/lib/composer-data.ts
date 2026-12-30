@@ -12,6 +12,7 @@ import shuishu from 'han-compose/data/sources/shuishu/outlines.json.gz?url'
 import jurchen from 'han-compose/data/sources/jurchen/outlines.json.gz?url'
 import regularLatin from 'han-compose/data/sources/regular-latin/outlines.json.gz?url'
 import woodblockKatakana from 'han-compose/data/sources/woodblock-katakana/outlines.json.gz?url'
+import textMarks from 'han-compose/data/sources/text-marks/outlines.json.gz?url'
 import palette from 'han-compose/data/sources/palette/outlines.json.gz?url'
 import numbered from 'han-compose/data/numbered-sans-outlines.json.gz?url'
 import numberedContext from 'han-compose/data/numbered-five-context.json?url'
@@ -35,6 +36,7 @@ export const composerData: Record<string, string> = {
   'sources/jurchen/outlines.json.gz': jurchen,
   'sources/regular-latin/outlines.json.gz': regularLatin,
   'sources/woodblock-katakana/outlines.json.gz': woodblockKatakana,
+  'sources/text-marks/outlines.json.gz': textMarks,
   'sources/palette/outlines.json.gz': palette,
   'numbered-sans-outlines.json.gz': numbered,
   'numbered-five-context.json': numberedContext,
