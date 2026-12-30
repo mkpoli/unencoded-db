@@ -38,12 +38,12 @@ export const getCheck = (db: D1Database, id: number) => db.prepare(`${GIVEN} WHE
 
 export const CHECKS_PAGE = 50
 /** The checks that go on or still have records waiting, newest first: all of them for a moderator, else the reader's own. */
-export async function openChecks(db: D1Database, person: Pick<Person, 'id' | 'moderator' | 'banned'> | null | undefined) {
-  if (!person) return []
+export async function openChecks(db: D1Database, person: Pick<Person, 'id' | 'moderator' | 'banned'> | null | undefined, before: number | null = null) {
+  if (!person) return { checks: [] as GivenCheck[], next: null as number | null }
   const all = person.moderator && !person.banned
-  const { results } = await db.prepare(`${GIVEN} WHERE (c.ended_at IS NULL OR c.waiting > 0) ${all ? '' : 'AND c.person = (SELECT COALESCE(merged_into, id) FROM people WHERE id = ?1)'} ORDER BY c.id DESC LIMIT ${CHECKS_PAGE}`)
-    .bind(...(all ? [] : [person.id])).all<GivenCheck>()
-  return results
+  const { results } = await db.prepare(`${GIVEN} WHERE (c.ended_at IS NULL OR c.waiting > 0) AND c.id < ?1 ${all ? '' : 'AND c.person = (SELECT COALESCE(merged_into, id) FROM people WHERE id = ?2)'} ORDER BY c.id DESC LIMIT ${CHECKS_PAGE + 1}`)
+    .bind(before ?? Number.MAX_SAFE_INTEGER, ...(all ? [] : [person.id])).all<GivenCheck>()
+  return { checks: results.slice(0, CHECKS_PAGE), next: results.length > CHECKS_PAGE ? results[CHECKS_PAGE - 1].id : null }
 }
 
 /** Checks from the newest down, of everybody or of one person: for moderators. */
