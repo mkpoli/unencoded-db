@@ -192,6 +192,17 @@ describe('marked works', () => {
     expect((await counts(db))['r:unicode'] ?? 0).toBe(0)
   })
 
+  test('a record is listed in or out of the IVD only when it says which', async () => {
+    const held = await createEntry(db, fields({ claims: [newClaim('ivd', 'U+7D43 U+E0102')] }), seen(), [], who)
+    const none = await createEntry(db, fields({ claims: [newClaim('ivd', 'none')] }), seen(), [], who)
+    await createEntry(db, fields(), seen(), [], who)
+    expect(await ids({ within: ['ivd'] })).toEqual([held])
+    expect(await ids({ without: ['ivd'] })).toEqual([none])
+    expect(await counts(db)).toMatchObject({ 'r:ivd': 1, 'x:ivd': 1 })
+    await editEntry(db, none, 1, fields(), who, null)
+    expect(await ids({ without: ['ivd'] })).toEqual([])
+  })
+
   test('a short list is read by its own key, however long the others are', async () => {
     const rare = await createEntry(db, fields({ claims: [newClaim('relation', '哦', { relationship: 'homograph' })] }), seen(), [], who)
     for (let i = 0; i < SEARCH_WINDOW + 10; i++) await createEntry(db, fields(), seen(), [], who)

@@ -74,6 +74,11 @@ export const REGISTRIES: readonly Registry[] = [
 /** The works every record is counted in or out of. */
 export const MARKED = REGISTRIES.filter((registry): registry is Registry & { mark: string } => Boolean(registry.mark))
 
+/** The Ideographic Variation Database. A record is listed in it or out of it only when it says which. */
+export const IVD = 'ivd'
+/** The works a list can keep to or leave out. */
+export const LISTABLE = [...MARKED.map(({ id, label }) => ({ id, label })), { id: IVD, label: 'Ideographic Variation Database' }]
+
 export const OTHER_REGISTRY = 'other'
 
 export const registryOf = (id: string) => REGISTRIES.find(registry => registry.id === id) ?? null

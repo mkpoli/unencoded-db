@@ -25,7 +25,7 @@ import { EXT_K_TAG } from './ext-k-tags'
 import { compositionOf, creatorKey, encodingsOf, joinClaims, mapSightings, moveClaims, newClaim, parseClaims, partClaims, primaryIdsOf, primaryLayoutOf, readClaims, relationsTo, restoreClaims, shapeCodeClaimsOf, validCreator, valuesOf, type Brought, type Claim, type ClaimError } from '$lib/claims'
 import { partRoleRowsOf, partScriptsOf, type PartRole } from '$lib/composition'
 import { layoutText } from '$lib/layout'
-import { MARKED, registeredIn } from '$lib/registries'
+import { IVD, LISTABLE, MARKED, registeredIn } from '$lib/registries'
 import { FILE_ROWS, ensureTags, filedUnder } from './tags'
 import { WHO, WHO_COLUMNS } from './people'
 import type { Tag } from '$lib/tags'
@@ -550,6 +550,7 @@ export function facetTags(entry: Pick<Entry, 'status' | 'ids' | 'cover_key' | 'r
   for (const claim of claims) {
     if (claim.kind === 'collection') own.add(`c:${claim.value}`)
     if (claim.kind === 'creator') own.add(`m:${creatorKey(claim.value)}`)
+    if (claim.kind === 'ivd') own.add(`${claim.value === 'none' ? 'x' : 'r'}:${IVD}`)
   }
   // A record is counted in or out of every marked work, so a list of either is one range.
   const held = marksHeld(claims)
@@ -2684,10 +2685,10 @@ export function decadeTag(decade?: string | null) {
   return isDecade(decade) ? `y:${decade}` : undefined
 }
 
-// The marked works a list keeps to (`r:`) and leaves out (`x:`), as the keys they are listed under, or
-// null for a name that is no marked work.
+// The works a list keeps to (`r:`) and leaves out (`x:`), as the keys they are listed under, or null for a
+// name that is no listed work.
 export function markTags(within: readonly string[] = [], without: readonly string[] = []) {
-  if (![...within, ...without].every(id => MARKED.some(registry => registry.id === id))) return null
+  if (![...within, ...without].every(id => LISTABLE.some(work => work.id === id))) return null
   return [...new Set([...within.map(id => `r:${id}`), ...without.map(id => `x:${id}`)])]
 }
 
