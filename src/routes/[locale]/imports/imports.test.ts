@@ -373,3 +373,98 @@ test('the dataset leaves out the review of an import', async () => {
   expect(entry.ids).toBe('⿰山東')
   for (const key of ['import_id', 'reviewed_at', 'reviewed_by', 'review_rev']) expect(entry).not.toHaveProperty(key)
 })
+
+test('authorized reviewers can reject and restore imported records directly from the import page', async () => {
+  const { db, raw, reviewer, who, add } = await fixture()
+  const moderator = { ...(await createPerson(db, 'sub-mod', 'Mod')), moderator: true }
+  raw.prepare("UPDATE people SET role = 'moderator' WHERE id = ?").run(moderator.id)
+
+  const batch = await findOrCreateImport(db, 'Taboo Batch', who)
+  const otherBatch = await findOrCreateImport(db, 'Other Batch', who)
+  const first = await add('⿰山東', batch.id)
+  const second = await add('⿱木木', batch.id)
+  const foreign = await add('⿰木木', otherBatch.id)
+
+  const loadAs = (person: unknown, query = '') =>
+    importLoad({
+      url: new URL(`https://example.test/en/imports/${batch.id}${query}`),
+      params: { locale: 'en', id: String(batch.id) },
+      locals: { glyphStyle: 'sans', person },
+      platform: { env: { DB: db } },
+    } as never) as Promise<any>
+
+  const post = (action: 'refuse' | 'restore', person: unknown, fields: Record<string, string>) => {
+    const form = new FormData()
+    for (const [k, v] of Object.entries(fields)) form.set(k, v)
+    return importActions[action]({
+      request: new Request(`https://example.test/en/imports/${batch.id}?/${action}`, { method: 'POST', body: form }),
+      params: { locale: 'en', id: String(batch.id) },
+      url: new URL(`https://example.test/en/imports/${batch.id}?/${action}`),
+      locals: { person },
+      platform: { env: { DB: db } },
+      cookies: { set() {} },
+      getClientAddress: () => '127.0.0.1',
+    } as never)
+  }
+
+  // Unqualified member cannot refuse (canRefuse=false, action returns 403).
+  expect((await loadAs(reviewer)).canRefuse).toBe(false)
+  await expect(post('refuse', reviewer, { entry: String(first), rev: '1', reason: 'invalid' })).rejects.toMatchObject({ status: 403 })
+
+  // Moderator sees canRefuse=true.
+  const initial = await loadAs(moderator)
+  expect(initial.canRefuse).toBe(true)
+  expect(initial.rejectedCount).toBe(0)
+
+  // Reason 'other' without note returns 400 fail.
+  expect(await post('refuse', moderator, { entry: String(first), rev: '1', reason: 'other', note: '   ' })).toMatchObject({
+    status: 400,
+    data: { error: 'reason', entry: first },
+  })
+
+  // Stale rev returns 409 conflict.
+  expect(await post('refuse', moderator, { entry: String(first), rev: '99', reason: 'invalid' })).toMatchObject({
+    status: 409,
+    data: { error: 'conflict', entry: first },
+  })
+
+  // Entry from another import batch returns 404.
+  await expect(post('refuse', moderator, { entry: String(foreign), rev: '1', reason: 'invalid' })).rejects.toMatchObject({ status: 404 })
+
+  // Refusing first succeeds, updates counts, records revision, and moves it to view=rejected.
+  await expect(post('refuse', moderator, { entry: String(first), rev: '1', reason: 'invalid', note: 'Wrong crop', view: 'pending' })).rejects.toMatchObject({
+    status: 303,
+    location: `/en/imports/${batch.id}`,
+  })
+
+  const afterRefuse = await loadAs(moderator)
+  expect(afterRefuse.batch).toMatchObject({ total: 1, pending: 1 })
+  expect(afterRefuse.rejectedCount).toBe(1)
+  expect(afterRefuse.entries.map((e: any) => e.id)).toEqual([second])
+
+  const rejectedTab = await loadAs(moderator, '?view=rejected')
+  expect(rejectedTab.view).toBe('rejected')
+  expect(rejectedTab.rejected).toHaveLength(1)
+  expect(rejectedTab.rejected[0]).toMatchObject({
+    id: first,
+    reason: 'invalid',
+    note: 'Wrong crop',
+    retired_by_name: 'Mod',
+    canRestore: true,
+  })
+
+  // Unqualified reviewer cannot restore.
+  expect((await loadAs(reviewer, '?view=rejected')).rejected[0].canRestore).toBe(false)
+  await expect(post('restore', reviewer, { entry: String(first) })).rejects.toMatchObject({ status: 403 })
+
+  // Moderator restores first cleanly back into the batch.
+  await expect(post('restore', moderator, { entry: String(first) })).rejects.toMatchObject({
+    status: 303,
+    location: `/en/imports/${batch.id}?view=rejected`,
+  })
+
+  const afterRestore = await loadAs(moderator)
+  expect(afterRestore.batch).toMatchObject({ total: 2, pending: 2 })
+  expect(afterRestore.rejectedCount).toBe(0)
+  expect(afterRestore.entries.map((e: any) => e.id)).toEqual([second, first])
+})
