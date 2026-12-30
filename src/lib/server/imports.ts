@@ -1,17 +1,22 @@
 // Named bulk imports and the awaiting-review workflow for records added through them.
+import { retireReason, type RetireReason } from '$lib/retire'
 import {
   adjustImportCounts,
   checkChanged,
   checkMark,
   claimRows,
   getEntryRow,
+  putBackEntry,
   recountImport,
   reindex,
+  removeEntry,
   revisionMark,
   sightingRows,
   TILE_COLUMNS,
   toTile,
   type Entry,
+  type RemoveResult,
+  type RetireResult,
   type Tile,
   type TileRow,
   type Who,
@@ -35,6 +40,20 @@ export type ImportSummary = {
 /** `reviewed` only when somebody marked the record: one that is not awaiting review may never have been looked at. */
 export type ImportEntry = Tile & {
   reviewed: boolean
+  rev: number
+}
+
+export type RejectedImportEntry = {
+  id: number
+  ids: string | null
+  layout: string | null
+  reason: RetireReason | null
+  note: string | null
+  redacted: boolean
+  retired_at: string | null
+  retired_by_id: string | null
+  retired_by_name: string | null
+  removed_by: string | null
 }
 
 export type ReviewResult = { ok: true; importId: number } | { ok: false; code: 'missing' | 'merged' | 'notImported' }
@@ -79,13 +98,36 @@ export const getImportStatement = (db: D1Database, id: number) =>
 export function importEntriesStatement(db: D1Database, id: number, { pendingOnly = true, after = null }: { pendingOnly?: boolean; after?: number | null } = {}) {
   const index = pendingOnly ? 'entries_import_pending' : 'entries_by_import'
   const pending = pendingOnly ? ' AND e.reviewed_at IS NULL' : ''
-  return db.prepare(`SELECT ${TILE_COLUMNS}, e.reviewed_by
+  return db.prepare(`SELECT ${TILE_COLUMNS}, e.reviewed_by, e.rev
     FROM entries e INDEXED BY ${index}
     WHERE e.import_id = ? AND e.import_id IS NOT NULL${pending} AND e.merged_into IS NULL AND e.hidden_at IS NULL AND e.id < ?
     ORDER BY e.id DESC
     LIMIT ?`)
     .bind(id, after ?? Number.MAX_SAFE_INTEGER, IMPORT_ENTRIES_PAGE + 1)
 }
+
+export const rejectedImportCountStatement = (db: D1Database, id: number) =>
+  db.prepare(`SELECT count(*) AS n
+    FROM entries e INDEXED BY entries_import_rejected
+    WHERE e.import_id = ? AND e.import_id IS NOT NULL AND e.hidden_at IS NOT NULL AND e.removed_by IS NOT NULL AND e.merged_into IS NULL`)
+    .bind(id)
+
+export const rejectedImportEntriesStatement = (db: D1Database, id: number, { after = null }: { after?: number | null } = {}) =>
+  db.prepare(`SELECT e.id, e.ids, e.layout, e.removed_by,
+      r.at AS retired_at,
+      COALESCE(json_extract(r.snapshot, '$.reason'), 'other') AS reason,
+      CASE WHEN r.redacted_at IS NULL THEN r.summary END AS note,
+      r.redacted_at IS NOT NULL AS redacted,
+      COALESCE(m.id, p.id) AS retired_by_id,
+      COALESCE(m.name, p.name) AS retired_by_name
+    FROM entries e INDEXED BY entries_import_rejected
+    LEFT JOIN revisions r ON r.id = (SELECT id FROM revisions WHERE entry_id = e.id AND sighting_id IS NULL AND kind = 'hide' ORDER BY id DESC LIMIT 1)
+    LEFT JOIN people p ON p.id = r.actor
+    LEFT JOIN people m ON m.id = p.merged_into
+    WHERE e.import_id = ? AND e.import_id IS NOT NULL AND e.hidden_at IS NOT NULL AND e.removed_by IS NOT NULL AND e.merged_into IS NULL AND e.id < ?
+    ORDER BY e.id DESC
+    LIMIT ?`)
+    .bind(id, after ?? Number.MAX_SAFE_INTEGER, IMPORT_ENTRIES_PAGE + 1)
 
 export async function listImports(db: D1Database, after?: number | null) {
   const { results } = await listImportsStatement(db, after).all<ImportSummary>()
@@ -96,13 +138,58 @@ export async function listImports(db: D1Database, after?: number | null) {
 export const getImport = (db: D1Database, id: number) => getImportStatement(db, id).first<ImportSummary>()
 
 export async function importEntries(db: D1Database, id: number, options: { pendingOnly?: boolean; after?: number | null } = {}) {
-  const { results } = await importEntriesStatement(db, id, options).all<TileRow & Pick<Entry, 'reviewed_by'>>()
+  const { results } = await importEntriesStatement(db, id, options).all<TileRow & Pick<Entry, 'reviewed_by' | 'rev'>>()
   const page = results.slice(0, IMPORT_ENTRIES_PAGE)
   const entries: ImportEntry[] = page.map(tile => ({
     ...toTile(tile),
     reviewed: Boolean(tile.reviewed_by),
+    rev: tile.rev,
   }))
   return { entries, next: results.length > IMPORT_ENTRIES_PAGE ? entries.at(-1)!.id : null }
+}
+
+export const rejectedImportCount = async (db: D1Database, id: number) =>
+  (await rejectedImportCountStatement(db, id).first<{ n: number }>())?.n ?? 0
+
+type RejectedRow = Omit<RejectedImportEntry, 'reason' | 'redacted'> & { reason: string | null; redacted: number }
+
+export async function rejectedImportEntries(db: D1Database, id: number, options: { after?: number | null } = {}) {
+  const { results } = await rejectedImportEntriesStatement(db, id, options).all<RejectedRow>()
+  const page = results.slice(0, IMPORT_ENTRIES_PAGE)
+  const entries: RejectedImportEntry[] = page.map(row => ({
+    ...row,
+    reason: retireReason(row.reason),
+    redacted: Boolean(row.redacted),
+  }))
+  return { entries, next: results.length > IMPORT_ENTRIES_PAGE ? entries.at(-1)!.id : null }
+}
+
+/** Rejects an imported live record by retiring its number with a reason and optional note. */
+export async function refuseImportEntry(
+  db: D1Database,
+  importId: number,
+  entryId: number,
+  baseRev: number,
+  who: Who,
+  reason: RetireReason,
+  note: string | null,
+): Promise<RetireResult> {
+  const entry = await getEntryRow(db, entryId)
+  if (!entry || entry.import_id !== importId) return 'missing'
+  return removeEntry(db, entryId, baseRev, who, reason, note)
+}
+
+/** Restores a previously rejected imported record back into its import batch. */
+export async function restoreImportEntry(
+  db: D1Database,
+  importId: number,
+  entryId: number,
+  who: Who,
+  expected?: number | null,
+): Promise<RemoveResult> {
+  const entry = await getEntryRow(db, entryId)
+  if (!entry || entry.import_id !== importId) return 'missing'
+  return putBackEntry(db, entryId, who, expected)
 }
 
 /** Marks an imported live entry as reviewed or awaiting review, updating browse tags and import counts atomically. */

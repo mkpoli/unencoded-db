@@ -12,8 +12,11 @@ import {
   importEntriesStatement,
   listImportsStatement,
   recountImport,
+  rejectedImportCountStatement,
+  rejectedImportEntriesStatement,
   setEntryReviewed,
 } from '$lib/server/imports'
+import { writeLimitFor } from '$lib/server/guard'
 import { createPerson } from '$lib/server/people'
 import { openTestDb } from '$lib/server/testdb'
 import { load as browseLoad } from '../+page.server'
@@ -229,6 +232,9 @@ test('every imports query uses its index without temporary sorts or unindexed sc
     importEntriesStatement(db, batch.id, { pendingOnly: true, after: 10 }),
     importEntriesStatement(db, batch.id, { pendingOnly: false, after: null }),
     importEntriesStatement(db, batch.id, { pendingOnly: false, after: 10 }),
+    rejectedImportCountStatement(db, batch.id),
+    rejectedImportEntriesStatement(db, batch.id, { after: null }),
+    rejectedImportEntriesStatement(db, batch.id, { after: 10 }),
     adjustImportCounts(db, batch.id, 0, -1),
     recountImport(db, batch.id),
   ]
@@ -252,12 +258,24 @@ test('every imports query uses its index without temporary sorts or unindexed sc
     return (raw.query(`EXPLAIN QUERY PLAN ${sql}`).all(...(values as never[])) as { detail: string }[]).map(row => row.detail).join('\n')
   })()
   expect(allPlan).toContain('entries_by_import')
+  const rejectedPlan = (() => {
+    const { sql, values } = rejectedImportEntriesStatement(db, batch.id) as unknown as { sql: string; values: unknown[] }
+    return (raw.query(`EXPLAIN QUERY PLAN ${sql}`).all(...(values as never[])) as { detail: string }[]).map(row => row.detail).join('\n')
+  })()
+  expect(rejectedPlan).toContain('entries_import_rejected')
 
   for (const [index, pendingOnly] of [['entries_import_pending', true], ['entries_by_import', false]] as const) {
     const missing = await fixture()
     const b = await findOrCreateImport(missing.db, 'Drop check', missing.who)
     missing.raw.exec(`DROP INDEX ${index}`)
     expect(() => importEntriesStatement(missing.db, b.id, { pendingOnly })).toThrow(/no such index/)
+  }
+  {
+    const missing = await fixture()
+    const b = await findOrCreateImport(missing.db, 'Drop rejected check', missing.who)
+    missing.raw.exec('DROP INDEX entries_import_rejected')
+    expect(() => rejectedImportEntriesStatement(missing.db, b.id)).toThrow(/no such index/)
+    expect(() => rejectedImportCountStatement(missing.db, b.id)).toThrow(/no such index/)
   }
 })
 
@@ -372,4 +390,113 @@ test('the dataset leaves out the review of an import', async () => {
   const [entry] = (await exportPage(db, 0, 10)).entries
   expect(entry.ids).toBe('⿰山東')
   for (const key of ['import_id', 'reviewed_at', 'reviewed_by', 'review_rev']) expect(entry).not.toHaveProperty(key)
+})
+
+test('authorized reviewers can reject and restore imported records directly from the import page', async () => {
+  const { db, raw, reviewer, who, add } = await fixture()
+  const moderator = { ...(await createPerson(db, 'sub-mod', 'Mod')), moderator: true }
+  raw.prepare("UPDATE people SET role = 'moderator' WHERE id = ?").run(moderator.id)
+
+  const batch = await findOrCreateImport(db, 'Taboo Batch', who)
+  const otherBatch = await findOrCreateImport(db, 'Other Batch', who)
+  const first = await add('⿰山東', batch.id)
+  const second = await add('⿱木木', batch.id)
+  const foreign = await add('⿰木木', otherBatch.id)
+
+  const loadAs = (person: unknown, query = '') =>
+    importLoad({
+      url: new URL(`https://example.test/en/imports/${batch.id}${query}`),
+      params: { locale: 'en', id: String(batch.id) },
+      locals: { glyphStyle: 'sans', person },
+      platform: { env: { DB: db } },
+    } as never) as Promise<any>
+
+  const post = (action: 'refuse' | 'restore', person: unknown, fields: Record<string, string>) => {
+    const form = new FormData()
+    for (const [k, v] of Object.entries(fields)) form.set(k, v)
+    return importActions[action]({
+      request: new Request(`https://example.test/en/imports/${batch.id}?/${action}`, { method: 'POST', body: form }),
+      params: { locale: 'en', id: String(batch.id) },
+      url: new URL(`https://example.test/en/imports/${batch.id}?/${action}`),
+      locals: { person },
+      platform: { env: { DB: db } },
+      cookies: { set() {} },
+      getClientAddress: () => '127.0.0.1',
+    } as never)
+  }
+
+  // Unqualified member cannot refuse (canRefuse=false, action returns 403).
+  expect((await loadAs(reviewer)).canRefuse).toBe(false)
+  await expect(post('refuse', reviewer, { entry: String(first), rev: '1', reason: 'invalid' })).rejects.toMatchObject({ status: 403 })
+
+  // Moderator sees canRefuse=true.
+  const initial = await loadAs(moderator)
+  expect(initial.canRefuse).toBe(true)
+  expect(initial.rejectedCount).toBe(0)
+
+  // Reason 'other' without note returns 400 fail.
+  expect(await post('refuse', moderator, { entry: String(first), rev: '1', reason: 'other', note: '   ' })).toMatchObject({
+    status: 400,
+    data: { error: 'reason', entry: first },
+  })
+
+  // Stale rev returns 409 conflict.
+  expect(await post('refuse', moderator, { entry: String(first), rev: '99', reason: 'invalid' })).toMatchObject({
+    status: 409,
+    data: { error: 'conflict', entry: first },
+  })
+
+  // Entry from another import batch returns 404.
+  await expect(post('refuse', moderator, { entry: String(foreign), rev: '1', reason: 'invalid' })).rejects.toMatchObject({ status: 404 })
+
+  // Refusing first succeeds, updates counts, records revision, and moves it to view=rejected.
+  await expect(post('refuse', moderator, { entry: String(first), rev: '1', reason: 'invalid', note: 'Wrong crop', view: 'pending' })).rejects.toMatchObject({
+    status: 303,
+    location: `/en/imports/${batch.id}`,
+  })
+
+  const afterRefuse = await loadAs(moderator)
+  expect(afterRefuse.batch).toMatchObject({ total: 1, pending: 1 })
+  expect(afterRefuse.rejectedCount).toBe(1)
+  expect(afterRefuse.entries.map((e: any) => e.id)).toEqual([second])
+
+  const rejectedTab = await loadAs(moderator, '?view=rejected')
+  expect(rejectedTab.view).toBe('rejected')
+  expect(rejectedTab.rejected).toHaveLength(1)
+  expect(rejectedTab.rejected[0]).toMatchObject({
+    id: first,
+    reason: 'invalid',
+    note: 'Wrong crop',
+    retired_by_name: 'Mod',
+    canRestore: true,
+  })
+
+  // Unqualified reviewer cannot restore.
+  expect((await loadAs(reviewer, '?view=rejected')).rejected[0].canRestore).toBe(false)
+  await expect(post('restore', reviewer, { entry: String(first) })).rejects.toMatchObject({ status: 403 })
+
+  // Moderator restores first cleanly back into the batch.
+  await expect(post('restore', moderator, { entry: String(first) })).rejects.toMatchObject({
+    status: 303,
+    location: `/en/imports/${batch.id}?view=rejected`,
+  })
+
+  const afterRestore = await loadAs(moderator)
+  expect(afterRestore.batch).toMatchObject({ total: 2, pending: 2 })
+  expect(afterRestore.rejectedCount).toBe(0)
+  expect(afterRestore.entries.map((e: any) => e.id)).toEqual([second, first])
+
+  // writeLimitFor guards review, refuse, and restore as EDITS (even with view/after query params).
+  for (const query of ['?/review', '?/refuse', '?/refuse&view=all', '?/restore&view=rejected']) {
+    expect(writeLimitFor({
+      request: new Request(`https://example.test/en/imports/${batch.id}${query}`, { method: 'POST' }),
+      url: new URL(`https://example.test/en/imports/${batch.id}${query}`),
+      route: { id: '/[locale]/imports/[id]' },
+    } as never)).toBe('EDITS')
+  }
+  expect(writeLimitFor({
+    request: new Request(`https://example.test/en/imports/${batch.id}?/unknown`, { method: 'POST' }),
+    url: new URL(`https://example.test/en/imports/${batch.id}?/unknown`),
+    route: { id: '/[locale]/imports/[id]' },
+  } as never)).toBeNull()
 })
