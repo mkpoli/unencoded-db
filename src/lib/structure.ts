@@ -7,7 +7,7 @@ import { idsAtLevel, isNode, parse, unalias, type IdsPart } from 'ids-input'
 import { assimilationEquivalents } from 'han-compose/assimilation-forms'
 import { canonicalizeIds, composeKeepingShapes } from './ids'
 import { radicalEquivalent } from './radicals'
-import { treeOf, write, type Tree } from './similar'
+import { treeOf, type Tree } from './similar'
 
 /** The part of a key that stands for any part. */
 export const OPEN = '？'
@@ -17,8 +17,24 @@ export const STRUCTURE_KEYS_MAX = 160
 export const PATTERN_KEYS_MAX = 6
 
 const OPERATOR = /^[⿰-⿿㇯〾]$/u
+const OPERATOR_NOTE = /(?<=[⿰-⿿㇯〾])\[[^\]]*\]/gu
 /** Whether a character is an operator of a description. */
 export const isOperator = (char: string | undefined) => char !== undefined && OPERATOR.test(char)
+
+/** Canonical operator head for indexing and search keys: normalizes equivalent `⿿` angles (e.g. `⿿[-90]` → `⿿[270]`, `⿿[90d]` → `⿿[90]`, `⿿[180]` → `⿿`). */
+function canonicalOperatorHead(op: string, note?: string): string {
+  if (!note) return op
+  if (op === '⿿') {
+    const stripped = note.replace(/[±d]/gu, '')
+    if (/^-?[0-9]{1,3}$/.test(stripped)) {
+      const angle = ((Number(stripped) % 360) + 360) % 360
+      return angle === 180 ? '⿿' : `⿿[${angle}]`
+    }
+  }
+  return `${op}[${note}]`
+}
+
+const writeCanonical = (tree: Tree): string => typeof tree === 'string' ? tree : canonicalOperatorHead(tree.op, tree.note) + tree.parts.map(writeCanonical).join('')
 
 /** The keys of every structure in a description, outermost first. A text that is no description gives its operators. */
 export function structureKeys(ids: string): string[] {
@@ -29,13 +45,15 @@ export function structureKeys(ids: string): string[] {
   for (let at = 0; at < waiting.length; at++) {
     const node = waiting[at]
     if (typeof node === 'string') continue
+    const head = canonicalOperatorHead(node.op, node.note)
     keys.add(node.op)
-    const texts = node.parts.map(part => write(part))
+    if (head !== node.op) keys.add(head)
+    const texts = node.parts.map(writeCanonical)
     // Overlaid parts are written in either order.
     for (const order of node.op === '⿻' && texts.length === 2 ? [texts, [texts[1], texts[0]]] : [texts]) {
       for (let open = 0; open < (1 << order.length) - 1; open++) {
         const parts = order.map((text, index) => open >> index & 1 ? OPEN : text)
-        if (parts.some(part => part !== OPEN)) keys.add(node.op + parts.join(''))
+        if (parts.some(part => part !== OPEN)) keys.add(head + parts.join(''))
       }
     }
     waiting.push(...node.parts)
@@ -43,8 +61,8 @@ export function structureKeys(ids: string): string[] {
   return [...keys].slice(0, STRUCTURE_KEYS_MAX)
 }
 
-/** The parts of a description: its characters other than the operators and spaces, radical code points as the ideographs they stand for. */
-export const partsOf = (ids: string) => [...new Set([...ids].filter(char => !/[\s\u2FF0-\u2FFF\u31EF]/u.test(char)).map(radicalEquivalent))]
+/** The parts of a description: its characters other than the operators, operator notes, and spaces, radical code points as the ideographs they stand for. */
+export const partsOf = (ids: string) => [...new Set([...ids.replace(OPERATOR_NOTE, '')].filter(char => !/[\s\u2FF0-\u2FFF\u31EF〾]/u.test(char)).map(radicalEquivalent))]
 /** The rows a record is found by for a description it states: one for each part, then one for each structure. */
 export const partRowsOf = (ids: string) => [...new Set([...partsOf(ids), ...structureKeys(ids)])].map(key => `p:${key}`)
 
@@ -78,16 +96,17 @@ export function abstractStructureRows(ids: string): string[] {
   return abstract.filter(key => !own.has(key)).map(key => `p:s:${key}`)
 }
 
-type Pattern = null | string | { op: string; parts: Pattern[] }
+type Pattern = null | string | { op: string; note?: string; parts: Pattern[] }
 // A part left open reads as null, as a missing one does.
-const patternOf = (part: IdsPart | undefined): Pattern => part === null || part === undefined || part === OPEN || part === '⬚' || part === '＋' ? null : isNode(part) ? { op: part.op, parts: part.parts.map(patternOf) } : part
+const patternOf = (part: IdsPart | undefined): Pattern => part === null || part === undefined || part === OPEN || part === '⬚' || part === '＋' ? null : isNode(part) ? (part.note ? { op: part.op, note: part.note, parts: part.parts.map(patternOf) } : { op: part.op, parts: part.parts.map(patternOf) }) : part
 const isOpen = (pattern: Pattern): boolean => pattern === null || (typeof pattern !== 'string' && pattern.parts.some(isOpen))
-const written = (pattern: Pattern): string => pattern === null ? OPEN : typeof pattern === 'string' ? pattern : pattern.op + pattern.parts.map(written).join('')
+const written = (pattern: Pattern): string => pattern === null ? OPEN : typeof pattern === 'string' ? pattern : canonicalOperatorHead(pattern.op, pattern.note) + pattern.parts.map(written).join('')
 
 function patternKeys(pattern: Pattern, keys: string[]) {
   if (pattern === null || typeof pattern === 'string') return
+  const head = canonicalOperatorHead(pattern.op, pattern.note)
   const shut = pattern.parts.filter(part => !isOpen(part))
-  keys.push(shut.length ? pattern.op + pattern.parts.map(part => isOpen(part) ? OPEN : written(part)).join('') : pattern.op)
+  keys.push(shut.length ? head + pattern.parts.map(part => isOpen(part) ? OPEN : written(part)).join('') : head)
   for (const part of pattern.parts) if (part !== null && isOpen(part)) patternKeys(part, keys)
 }
 
@@ -130,6 +149,10 @@ export function assimilationStructures(key: string, max = 6): string[] {
   const out: string[] = []
   const seen = new Set([key])
   for (let i = 0; i < chars.length; i++) {
+    if (chars[i] === '[' && isOperator(chars[i - 1])) {
+      const close = chars.indexOf(']', i + 1)
+      if (close !== -1) { i = close; continue }
+    }
     const mates = assimilationEquivalents(chars[i])
     if (!mates.length) continue
     for (const mate of mates) {
