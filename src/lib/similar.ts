@@ -18,7 +18,7 @@ import { radicalEquivalent } from './radicals'
 export type Tier = 'same' | 'probable' | 'similar'
 /** What expansion reads: each encoded character to its BabelStone description, atomic characters left out. */
 export type Data = { described: ReadonlyMap<string, string> }
-export type Tree = string | { op: string; parts: Tree[] }
+export type Tree = string | { op: string; note?: string; parts: Tree[] }
 
 /** Levels of expansion at most: parts are expanded until none is, and a table that loops stops here. */
 export const EXPAND_DEPTH = 6
@@ -55,7 +55,7 @@ export function groupMates(part: string): string[] {
 export const groupKey = (part: string) => { const first = groupsOf.get(part)?.[0]; return first === undefined ? part : `\u0001${first}` }
 
 const mapRadicals = (text: string) => [...composeKeepingShapes(text).replace(/\s+/gu, '')].map(radicalEquivalent).join('')
-const toTree = (part: IdsPart): Tree => typeof part === 'string' ? part : part === null || part === undefined ? '⬚' : { op: part.op, parts: part.parts.map(toTree) }
+const toTree = (part: IdsPart): Tree => typeof part === 'string' ? part : part === null || part === undefined ? '⬚' : (part.note ? { op: part.op, note: part.note, parts: part.parts.map(toTree) } : { op: part.op, parts: part.parts.map(toTree) })
 
 /** A description as a tree, radical code points as typed, or null when it is no description. */
 export function typedTree(text: string): Tree | null {
@@ -70,7 +70,7 @@ function canonicalizePartTree(tree: Tree): Tree {
   if (tree.op === '⿱' && parts.length === 2 && parts[0] === '田' && typeof parts[1] !== 'string' && parts[1].op === '⿺' && parts[1].parts.length === 2 && parts[1].parts[0] === '儿' && parts[1].parts[1] === '厶') {
     return { op: '⿷', parts: [{ op: '⿱', parts: ['田', '儿'] }, '厶'] }
   }
-  return { op: tree.op, parts }
+  return tree.note ? { op: tree.op, note: tree.note, parts } : { op: tree.op, parts }
 }
 
 /** A description as a tree with radical code points mapped and alternate part spellings normalized, or null when it is no description. */
@@ -130,7 +130,10 @@ function sameRemainderStrokes(q: Prepared, c: Prepared, data: Data): boolean {
 }
 
 function expandTree(tree: Tree, data: Data, budget: number): Tree {
-  if (typeof tree !== 'string') return { op: tree.op, parts: tree.parts.map(part => expandTree(part, data, budget)) }
+  if (typeof tree !== 'string') {
+    const parts = tree.parts.map(part => expandTree(part, data, budget))
+    return tree.note ? { op: tree.op, note: tree.note, parts } : { op: tree.op, parts }
+  }
   const described = budget > 0 ? data.described.get(tree) : undefined
   const inner = described ? wholeTree(described) : null
   return inner ? expandTree(inner, data, budget - 1) : tree
@@ -142,7 +145,7 @@ export function expand(ids: string, data: Data): Tree | null {
   return tree && expandTree(tree, data, EXPAND_DEPTH)
 }
 
-export const write = (tree: Tree, part: (leaf: string) => string = leaf => leaf): string => typeof tree === 'string' ? part(tree) : tree.op + tree.parts.map(inner => write(inner, part)).join('')
+export const write = (tree: Tree, part: (leaf: string) => string = leaf => leaf): string => typeof tree === 'string' ? part(tree) : tree.op + (tree.note ? `[${tree.note}]` : '') + tree.parts.map(inner => write(inner, part)).join('')
 const leavesOf = (tree: Tree): string[] => typeof tree === 'string' ? [tree] : tree.parts.flatMap(leavesOf)
 
 /** A description in its normal form: normalised, with every expandable part expanded. */

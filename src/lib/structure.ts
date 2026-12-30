@@ -17,6 +17,7 @@ export const STRUCTURE_KEYS_MAX = 160
 export const PATTERN_KEYS_MAX = 6
 
 const OPERATOR = /^[⿰-⿿㇯〾]$/u
+const OPERATOR_NOTE = /(?<=[⿰-⿿㇯〾])\[[^\]]*\]/gu
 /** Whether a character is an operator of a description. */
 export const isOperator = (char: string | undefined) => char !== undefined && OPERATOR.test(char)
 
@@ -29,13 +30,15 @@ export function structureKeys(ids: string): string[] {
   for (let at = 0; at < waiting.length; at++) {
     const node = waiting[at]
     if (typeof node === 'string') continue
+    const head = node.note ? `${node.op}[${node.note}]` : node.op
     keys.add(node.op)
+    if (node.note) keys.add(head)
     const texts = node.parts.map(part => write(part))
     // Overlaid parts are written in either order.
     for (const order of node.op === '⿻' && texts.length === 2 ? [texts, [texts[1], texts[0]]] : [texts]) {
       for (let open = 0; open < (1 << order.length) - 1; open++) {
         const parts = order.map((text, index) => open >> index & 1 ? OPEN : text)
-        if (parts.some(part => part !== OPEN)) keys.add(node.op + parts.join(''))
+        if (parts.some(part => part !== OPEN)) keys.add(head + parts.join(''))
       }
     }
     waiting.push(...node.parts)
@@ -43,8 +46,8 @@ export function structureKeys(ids: string): string[] {
   return [...keys].slice(0, STRUCTURE_KEYS_MAX)
 }
 
-/** The parts of a description: its characters other than the operators and spaces, radical code points as the ideographs they stand for. */
-export const partsOf = (ids: string) => [...new Set([...ids].filter(char => !/[\s\u2FF0-\u2FFF\u31EF]/u.test(char)).map(radicalEquivalent))]
+/** The parts of a description: its characters other than the operators, operator notes, and spaces, radical code points as the ideographs they stand for. */
+export const partsOf = (ids: string) => [...new Set([...ids.replace(OPERATOR_NOTE, '')].filter(char => !/[\s\u2FF0-\u2FFF\u31EF〾]/u.test(char)).map(radicalEquivalent))]
 /** The rows a record is found by for a description it states: one for each part, then one for each structure. */
 export const partRowsOf = (ids: string) => [...new Set([...partsOf(ids), ...structureKeys(ids)])].map(key => `p:${key}`)
 
@@ -78,16 +81,17 @@ export function abstractStructureRows(ids: string): string[] {
   return abstract.filter(key => !own.has(key)).map(key => `p:s:${key}`)
 }
 
-type Pattern = null | string | { op: string; parts: Pattern[] }
+type Pattern = null | string | { op: string; note?: string; parts: Pattern[] }
 // A part left open reads as null, as a missing one does.
-const patternOf = (part: IdsPart | undefined): Pattern => part === null || part === undefined || part === OPEN || part === '⬚' || part === '＋' ? null : isNode(part) ? { op: part.op, parts: part.parts.map(patternOf) } : part
+const patternOf = (part: IdsPart | undefined): Pattern => part === null || part === undefined || part === OPEN || part === '⬚' || part === '＋' ? null : isNode(part) ? (part.note ? { op: part.op, note: part.note, parts: part.parts.map(patternOf) } : { op: part.op, parts: part.parts.map(patternOf) }) : part
 const isOpen = (pattern: Pattern): boolean => pattern === null || (typeof pattern !== 'string' && pattern.parts.some(isOpen))
-const written = (pattern: Pattern): string => pattern === null ? OPEN : typeof pattern === 'string' ? pattern : pattern.op + pattern.parts.map(written).join('')
+const written = (pattern: Pattern): string => pattern === null ? OPEN : typeof pattern === 'string' ? pattern : pattern.op + (pattern.note ? `[${pattern.note}]` : '') + pattern.parts.map(written).join('')
 
 function patternKeys(pattern: Pattern, keys: string[]) {
   if (pattern === null || typeof pattern === 'string') return
+  const head = pattern.note ? `${pattern.op}[${pattern.note}]` : pattern.op
   const shut = pattern.parts.filter(part => !isOpen(part))
-  keys.push(shut.length ? pattern.op + pattern.parts.map(part => isOpen(part) ? OPEN : written(part)).join('') : pattern.op)
+  keys.push(shut.length ? head + pattern.parts.map(part => isOpen(part) ? OPEN : written(part)).join('') : head)
   for (const part of pattern.parts) if (part !== null && isOpen(part)) patternKeys(part, keys)
 }
 
