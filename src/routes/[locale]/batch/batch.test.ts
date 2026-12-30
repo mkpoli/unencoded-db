@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test'
+import { CLAIM_LIMITS } from '$lib/claims'
 import { BATCH_ROWS_MAX } from '$lib/limits'
 import { getEntry } from '$lib/server/entries'
 import { openTestDb } from '$lib/server/testdb'
@@ -20,12 +21,14 @@ function fixture(limit?: (key: { key: string }) => Promise<{ success: boolean }>
   return { event, count, raw }
 }
 
-function form(rows: { ids?: string; note?: string; picture?: boolean }[], shared: Record<string, string> = { place: 'A shop sign' }) {
+function form(rows: { ids?: string; note?: string; related?: string; relationship?: string; picture?: boolean }[], shared: Record<string, string> = { place: 'A shop sign' }) {
   const data = new FormData()
   for (const [name, value] of Object.entries(shared)) data.set(name, value)
   for (const row of rows) {
     data.append('ids', row.ids ?? '')
     data.append('row_note', row.note ?? '')
+    data.append('row_related_character', row.related ?? '')
+    data.append('row_related_relationship', row.relationship ?? 'uncertain')
     data.append('image', row.picture ? picture() : new File([], ''))
     data.append('thumb', new File([], ''))
     data.append('box', '')
@@ -249,5 +252,170 @@ test('reports partial commit when an existing target disappears after an earlier
     saved: [{ id: 2, code: 'R+0002' }],
     failed: [{ row: 2, error: 'batchRecord' }],
   })
-  expect(result.data.values.rows).toEqual([{ ids: '', record: 'R+0001', note: 'existing row' }])
+  expect(result.data.values.rows).toEqual([{ ids: '', record: 'R+0001', note: 'existing row', related: '', relationship: 'uncertain' }])
+})
+
+test('saves related characters with their relationships, derived status, and canonical record codes', async () => {
+  const { event, count, raw } = fixture()
+  await expect(actions.default(event(form([
+    { ids: '⿰山東', related: '棟', relationship: 'variant', picture: true },
+    { ids: '⿱木木', related: '林', relationship: 'homograph', picture: true },
+    { related: 'r+0001', relationship: 'similar', picture: true },
+  ])))).rejects.toMatchObject({ status: 303, location: '/en/R+0001' })
+
+  expect(count('entries')).toBe(3)
+  expect(raw.query('SELECT status FROM entries ORDER BY id').all()).toEqual([{ status: 'variant' }, { status: 'homograph' }, { status: null }])
+  const relations = (raw.query("SELECT entry_id, value, data FROM claims WHERE kind = 'relation' ORDER BY entry_id, position").all() as { entry_id: number; value: string; data: string }[])
+    .map(row => ({ entry_id: row.entry_id, value: row.value, data: JSON.parse(row.data) }))
+  expect(relations).toEqual([
+    { entry_id: 1, value: '棟', data: { relationship: 'variant' } },
+    { entry_id: 2, value: '林', data: { relationship: 'homograph' } },
+    { entry_id: 3, value: 'R+0001', data: { relationship: 'similar' } },
+  ])
+})
+
+test('handles a mixed batch where only some rows have related characters', async () => {
+  const { event, count, raw } = fixture()
+  await expect(actions.default(event(form([
+    { ids: '⿰山東', related: '東', relationship: 'unifiable', picture: true },
+    { ids: '⿱木木', picture: true },
+  ])))).rejects.toMatchObject({ status: 303, location: '/en/R+0001' })
+
+  expect(count('entries')).toBe(2)
+  expect(raw.query('SELECT status FROM entries ORDER BY id').all()).toEqual([{ status: 'unifiable' }, { status: null }])
+  const relations = (raw.query("SELECT entry_id, value, data FROM claims WHERE kind = 'relation' ORDER BY entry_id, position").all() as { entry_id: number; value: string; data: string }[])
+    .map(row => ({ entry_id: row.entry_id, value: row.value, data: JSON.parse(row.data) }))
+  expect(relations).toEqual([
+    { entry_id: 1, value: '東', data: { relationship: 'unifiable' } },
+  ])
+})
+
+test('rejects invalid relationship or overlong related character with row number and preserves typed values', async () => {
+  const { event, count } = fixture()
+  const badKind = await actions.default(event(form([
+    { ids: '⿰山東', note: 'first', related: '棟', relationship: 'variant', picture: true },
+    { ids: '⿱木木', note: 'second', related: '林', relationship: 'bogus', picture: true },
+  ]))) as any
+  expect(badKind.status).toBe(400)
+  expect(badKind.data).toMatchObject({
+    error: 'relatedCharacters',
+    row: 2,
+    values: {
+      rows: [
+        { ids: '⿰山東', note: 'first', related: '棟', relationship: 'variant' },
+        { ids: '⿱木木', note: 'second', related: '林', relationship: 'bogus' },
+      ],
+    },
+  })
+  expect(count('entries')).toBe(0)
+
+  const overlong = '木'.repeat(CLAIM_LIMITS.relation.length + 1)
+  const tooLong = await actions.default(event(form([
+    { ids: '⿰山東', note: 'first', related: overlong, relationship: 'similar', picture: true },
+  ]))) as any
+  expect(tooLong.status).toBe(400)
+  expect(tooLong.data).toMatchObject({
+    error: 'relatedCharacters',
+    row: 1,
+    values: {
+      rows: [{ ids: '⿰山東', note: 'first', related: overlong, relationship: 'similar' }],
+    },
+  })
+  expect(count('entries')).toBe(0)
+})
+
+test('skips spare rows that only have a relationship with a blank related character', async () => {
+  const { event, count } = fixture()
+  await expect(actions.default(event(form([
+    { ids: '⿰山東', picture: true },
+    { relationship: 'variant' },
+    { related: '   ', relationship: 'homograph' },
+  ])))).rejects.toMatchObject({ status: 303, location: '/en/R+0001' })
+  expect(count('entries')).toBe(1)
+
+  const onlySpare = await actions.default(event(form([{ relationship: 'variant' }, { related: '  ', relationship: 'similar' }]))) as any
+  expect(onlySpare.status).toBe(400)
+  expect(onlySpare.data.error).toBe('batchRows')
+})
+
+test('rejects misaligned related-character and relationship arrays without saving', async () => {
+  const { event, count } = fixture()
+  const data = new FormData()
+  data.set('url', 'https://example.test/source')
+  data.append('ids', '⿰山東')
+  data.append('ids', '⿱木木')
+  data.append('row_related_character', '棟')
+  data.append('row_related_character', '林')
+  data.append('row_related_relationship', 'homograph')
+  const result = await actions.default(event(data)) as any
+  expect(result.status).toBe(400)
+  expect(result.data.error).toBe('relatedCharacters')
+  expect(count('entries')).toBe(0)
+})
+
+test('rejects a related character sent for some rows only', async () => {
+  const { event, count } = fixture()
+  const data = new FormData()
+  data.set('url', 'https://example.test/source')
+  data.append('ids', '⿰山東')
+  data.append('ids', '⿱木木')
+  data.append('row_related_character', '林')
+  data.append('row_related_relationship', 'homograph')
+  const result = await actions.default(event(data)) as any
+  expect(result.status).toBe(400)
+  expect(result.data.error).toBe('relatedCharacters')
+  expect(count('entries')).toBe(0)
+})
+
+test('rejects a related character on a row that names an existing record', async () => {
+  const { event, count } = fixture()
+  await expect(actions.default(event(form([{ ids: '⿰山東', picture: true }])))).rejects.toMatchObject({ status: 303 })
+  const data = form([{ related: '東', relationship: 'variant', picture: true }])
+  data.append('row_record', 'R+0001')
+  const result = await actions.default(event(data)) as any
+  expect(result.status).toBe(400)
+  expect(result.data).toMatchObject({ error: 'relatedCharacters', row: 1 })
+  expect(count('sightings')).toBe(1)
+})
+
+test('an import name groups batch records, marks them awaiting review, and is reused across batches', async () => {
+  const { event, count, raw } = fixture()
+  await expect(actions.default(event(form(
+    [{ ids: '⿰山東', picture: true }, { ids: '⿱木木', picture: true }],
+    { place: 'A list', import_name: '  2026-11-26 bulk list  ' },
+  )))).rejects.toMatchObject({ status: 303, location: '/en/imports/1' })
+  expect(count('imports')).toBe(1)
+  expect(raw.query('SELECT id, name, total, pending FROM imports').get()).toEqual({ id: 1, name: '2026-11-26 bulk list', total: 2, pending: 2 })
+  expect(raw.query('SELECT id, import_id, reviewed_at FROM entries ORDER BY id').all()).toEqual([
+    { id: 1, import_id: 1, reviewed_at: null },
+    { id: 2, import_id: 1, reviewed_at: null },
+  ])
+  expect(raw.query("SELECT n FROM tag_counts WHERE tag = 'n:review'").get()).toEqual({ n: 2 })
+
+  // A second batch with the same import name attaches to the existing import.
+  await expect(actions.default(event(form(
+    [{ ids: '⿰木木', picture: true }],
+    { place: 'A list', import_name: '2026-11-26 bulk list' },
+  )))).rejects.toMatchObject({ status: 303, location: '/en/imports/1' })
+  expect(count('imports')).toBe(1)
+  expect(raw.query('SELECT total, pending FROM imports WHERE id = 1').get()).toEqual({ total: 3, pending: 3 })
+
+  // A rejected batch preserves the typed import_name without creating an import row.
+  const rejected = await actions.default(event(form([{ ids: '⿰水木' }], { place: 'No link', import_name: 'Uncreated import' }))) as any
+  expect(rejected.status).toBe(400)
+  expect(rejected.data.values.import_name).toBe('Uncreated import')
+  expect(count('imports')).toBe(1)
+})
+
+test('a row for a new record needs more than a composition page; a row for an existing record does not', async () => {
+  const { event, count } = fixture()
+  const shared = { place: 'zi.tools', url: 'https://zi.tools/?secondary=ids' }
+  await expect(actions.default(event(form([{ ids: '⿰山東', picture: true }], shared)))).rejects.toMatchObject({ status: 303 })
+  expect(await actions.default(event(form([{ ids: '⿱木木', picture: true }, { ids: '⿰死扁' }], shared)))).toMatchObject({ status: 400, data: { error: 'compositionLink', row: 2 } })
+  expect(count('entries')).toBe(1)
+  const existing = form([{ note: 'existing' }], shared)
+  existing.append('row_record', 'R+0001')
+  await expect(actions.default(event(existing))).rejects.toMatchObject({ status: 303 })
+  expect(count('entries')).toBe(1)
+  expect(count('sightings')).toBe(2)
 })

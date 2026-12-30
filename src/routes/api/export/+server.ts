@@ -5,7 +5,7 @@ import type { RequestHandler } from './$types'
 
 const FORMATS = ['json', 'index', 'csv', 'media', 'merged'] as const
 type Format = (typeof FORMATS)[number]
-const INDEX_CACHE_CONTROL = 'public, max-age=60, s-maxage=60'
+const INDEX_CACHE_CONTROL = 'public, max-age=60, s-maxage=300, stale-while-revalidate=600'
 
 type EdgeCache = { match(req: Request): Promise<Response | undefined>; put(req: Request, res: Response): Promise<void> }
 const edgeCache = (): EdgeCache | null => (globalThis as unknown as { caches?: { default?: EdgeCache } }).caches?.default ?? null

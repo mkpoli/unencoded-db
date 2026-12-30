@@ -11,6 +11,7 @@
     disabled = false,
     label,
     cancel,
+    oncancel,
     sticky = false,
     trackDirty = sticky,
     initialDirty = false,
@@ -20,6 +21,7 @@
     disabled?: boolean
     label?: string
     cancel?: string
+    oncancel?: (event: MouseEvent) => void
     sticky?: boolean
     trackDirty?: boolean
     initialDirty?: boolean
@@ -39,7 +41,14 @@
     let wait: ReturnType<typeof setTimeout> | undefined
     // A page brought back by the browser's back button is a form to fill in again, and so is one that was
     // changed, or whose sending the reader stopped: the page stays, and nothing else says it never arrived.
-    const again = () => { clearTimeout(wait); sent = false }
+    // The browser can report a change while the page is still being updated, when a field in use is replaced;
+    // state cannot be set there, so nothing is done unless the form was sent, and then only after the update.
+    const again = () => {
+      if (wait === undefined) return
+      clearTimeout(wait)
+      wait = undefined
+      queueMicrotask(() => { sent = false })
+    }
     const once = (event: SubmitEvent) => {
       if (event.defaultPrevented) return
       if (disabled || busy || sent) return event.preventDefault()
@@ -124,7 +133,7 @@
       aria-disabled={disabled || busy || sent ? 'true' : undefined}
       onclick={event => { if (disabled || busy || sent) event.preventDefault() }}
     >{busy ? t('field.imageWorking') : label ?? t('form.save')}</button>
-    {#if cancel}<a class="button" href={cancel}>{t('form.cancel')}</a>{/if}
+    {#if cancel}<a class="button" href={cancel} onclick={oncancel}>{t('form.cancel')}</a>{/if}
     {#if trackDirty}<span class="dirty" class:sr-only={!showDirty} role="status">{#if showDirty}<span class="dot" aria-hidden="true"></span>{t('form.unsaved')}{/if}</span>{/if}
     {#if !sticky}{@render terms()}{/if}
   </div>

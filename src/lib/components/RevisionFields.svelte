@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ReactionFacts from './ReactionFacts.svelte'
   import SourceQuotations from '$lib/components/SourceQuotations.svelte'
   // A past version of a record or a sighting, as it read then. A record's claims are listed by kind, each
   // with the claims it held under and the sightings it rested on.
@@ -34,7 +35,7 @@
     { key: 'page', label: 'field.page' },
   ] as const
   const KIND_LABELS: Record<ClaimKind, `${string}.${string}`> = {
-    ids: 'field.ids', composition: 'field.formation', reading: 'field.reading', meaning: 'field.meaning', encoding: 'field.encodings',
+    ids: 'field.ids', composition: 'field.formation', reading: 'field.reading', meaning: 'field.meaning', encoding: 'field.encodings', shape_code: 'field.shapeCodes',
     document: 'field.documents', relation: 'field.relatedCharacters', ivd: 'field.ivd', collection: 'field.collection', tag: 'field.tags', creator: 'field.creator',
   }
   const WIDE: ClaimKind[] = ['reading', 'meaning', 'relation', 'composition']
@@ -43,6 +44,7 @@
   function shown(claim: Claim, claims: Claim[]): string {
     switch (claim.kind) {
       case 'encoding': return `${registryLabel(String(claim.data?.charset ?? ''))} ${claim.value}`
+      case 'shape_code': return `${t(`input.method.${String(claim.data?.method ?? '')}`)} ${claim.value}`
       case 'document': {
         const label = formatDocument(claim.value, typeof claim.data?.page === 'string' ? claim.data.page : null)
         const url = typeof claim.data?.url === 'string' ? claim.data.url : ''
@@ -78,6 +80,7 @@
       {#if contexts.length}<div><dt>{t('field.context')}</dt><dd>{contexts.map(context => t(`context.${context}`)).join(' · ')}</dd></div>{/if}
       {#if source.style}<div><dt>{t('field.style')}</dt><dd>{t(`style.${source.style}`)}</dd></div>{/if}
       {#if source.closeness}<div><dt>{t('field.closeness')}</dt><dd>{t(`closeness.${source.closeness}`)}</dd></div>{/if}
+      <ReactionFacts by={source.reaction_by} where={source.reaction_where} />
       {#if types.length}<div><dt>{t('field.sourceTypes')}</dt><dd>{types.map(type => t(`evidence.type.${type}`)).join(' · ')}</dd></div>{/if}
       {#if source.cites?.length}
         <div class="wide"><dt>{t('field.cites')}</dt><dd>

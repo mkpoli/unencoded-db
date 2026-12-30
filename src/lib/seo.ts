@@ -1,19 +1,22 @@
 import { parseRecordCode, recordCode } from './code'
 
 export const SITE_ORIGIN = 'https://rare.glyphatlas.org'
-export const PUBLIC_SECTIONS = ['', '/about', '/data', '/mcp', '/fonts', '/radicals', '/tags', '/chronology', '/sources', '/sources/graph'] as const
+export const PUBLIC_SECTIONS = ['', '/about', '/rules', '/data', '/mcp', '/fonts', '/radicals', '/tags', '/chronology', '/sources', '/sources/graph', '/homographs'] as const
 
 const LIST_PARAMS: Record<string, readonly string[]> = {
   '': ['q', 'also', 'script', 'filter', 'block', 'genre', 'collection', 'contains', 'tag', 'creator', 'radical', 'decade', 'in', 'out', 'sort', 'seed', 'after', 'page', 'per'],
   '/chronology': ['at', 'before', 'from'],
   '/sources': ['q', 'publisher', 'sort', 'after'],
   '/sources/graph': ['source', 'citing', 'cited'],
+  '/homographs': ['after'],
 }
 
 const PART_LIST_PARAMS = ['func', 'unlabeled', 'after'] as const
 const TAG_LIST_PARAMS = ['after', 'mode'] as const
 const COPY_LIST_PARAMS = ['after'] as const
+const SOURCE_LIST_PARAMS = ['sort', 'before', 'archivesBefore'] as const
 const COPY_PATH = /^\/sources\/copy\/[a-z0-9][a-z0-9-]*$/
+const SOURCE_PATH = /^\/source\/[1-9]\d*$/
 
 function isTagPath(path: string): boolean {
   if (!path.startsWith('/tag/')) return false
@@ -51,6 +54,7 @@ function listParamsFor(path: string): readonly string[] | undefined {
   if (path.startsWith('/part/')) return PART_LIST_PARAMS
   if (path.startsWith('/tag/')) return TAG_LIST_PARAMS
   if (path.startsWith('/sources/copy/')) return COPY_LIST_PARAMS
+  if (SOURCE_PATH.test(path)) return SOURCE_LIST_PARAMS
   return undefined
 }
 

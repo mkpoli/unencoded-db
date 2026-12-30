@@ -7,6 +7,7 @@ import { tileGlyphs } from '$lib/server/glyphs'
 import { env, guardWrite, ipHash } from '$lib/server/guard'
 import { notifyIndexNow } from '$lib/server/indexnow'
 import { writer } from '$lib/server/people'
+import { retiring } from '$lib/server/retire'
 import { recordIdParam, recordNamed } from '../../../_submission.server'
 import type { Actions, PageServerLoad } from './$types'
 
@@ -15,7 +16,7 @@ async function record(event: RequestEvent) {
   if (!id) error(404)
   const found = await getEntry(env(event).DB, id)
   if (!found || found.entry.hidden_at) error(404)
-  if (found.entry.merged_into) redirect(302, `/${event.params.locale}/${recordCode(found.entry.merged_into)}`)
+  if (found.entry.merged_into) redirect(302, `/${event.params.locale}/${recordCode(id)}`)
   return { id, found }
 }
 
@@ -29,7 +30,7 @@ export const load: PageServerLoad = async (event) => {
   const tiles = await tilesOf(db, [...new Set([id, ...(of ? [of] : alike)])])
   const pair = of && of !== id && tiles.has(of) ? [Math.min(id, of), Math.max(id, of)].map(key => tiles.get(key)!) : null
   const shown = pair ?? [...new Set(alike)].flatMap(other => tiles.get(other) ?? [])
-  return { id, typed, unknown: Boolean(typed) && !pair, pair, alike: pair ? [] : shown, glyphs: await tileGlyphs(event.platform, event.url.origin, shown, event.locals.glyphStyle) }
+  return { standing: await retiring(db, event.locals.person), id, typed, unknown: Boolean(typed) && !pair, pair, alike: pair ? [] : shown, glyphs: await tileGlyphs(event.platform, event.url.origin, shown, event.locals.glyphStyle) }
 }
 
 export const actions: Actions = {
@@ -42,13 +43,15 @@ export const actions: Actions = {
     if (!of) return fail(400, { error: 'missing' })
     const summary = String(form.get('summary') ?? '').trim().slice(0, 500) || null
     const db = env(event).DB
+    if (!(await retiring(db, event.locals.person)).may) error(403)
     const person = await writer(event, db)
     const from = Math.max(id, of), into = Math.min(id, of)
     const result = await mergeEntry(db, from, into, { actor: person.id, ip: await ipHash(event) }, summary)
     if (!result.ok) return fail(result.code === 'missing' ? 404 : 400, { error: result.code })
     notifyIndexNow(event, { entries: [from, into] })
     redirect(303, `/${event.params.locale}/${recordCode(into)}`)
-  },  // The later record states how it relates to the earlier one, as it would have joined it.
+  },
+  // The later record states how it relates to the earlier one, as it would have joined it.
   apart: async (event) => {
     await guardWrite(event, 'EDITS')
     const { id } = await record(event)

@@ -277,7 +277,7 @@ describe('found via', () => {
     const id = await createEntry(db, fields(), seen({ ...book, quotes }), [], who)
     const sighting = (await getEntry(db, id))!.sightings[0]
     expect((await sourcePage(db, sighting.source_id!))!.sightings[0].quotes).toBe(quotes)
-    expect(raw.query("SELECT entry_id FROM entry_tags WHERE tag='w:冬'").all()).toEqual([{ entry_id: id }])
+    expect(raw.query("SELECT rowid AS entry_id FROM entry_fts WHERE entry_fts MATCH '冬'").all()).toEqual([{ entry_id: id }])
     const snapshot = (await history(db, id)).find(r => r.sighting_id === sighting.id)!.snapshot
     expect(sightingSnapshot(snapshot)?.quotes).toBe(quotes)
     const legacy = JSON.parse(snapshot)

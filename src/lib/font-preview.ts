@@ -1,16 +1,20 @@
 import { isShuishu } from 'han-compose/tree'
-import { contours } from 'd3-contour'
-import { Path } from 'opentype.js'
+import type { Path } from 'opentype.js'
 import { openTypeFont, missingOutline, outline } from './pua-font'
 import type { GlyphStyle } from './composer'
+import { traceRgba } from './glyph-trace'
 import { cleanLayout, layoutForStyle, layoutText } from './layout'
 
-type Row = { id: number; ids: string | null; layout: string | null; cover_key: string | null; marked_sighting: number | null }
+export type FontRow = { id: number; ids: string | null; layout: string | null; cover_key: string | null; marked_sighting: number | null }
+type Row = FontRow
 type Face = { style: GlyphStyle; version: string; adjustedVersion?: string; source: string }
+export type FontBundle = { url: string; size: number; uploaded: string }
+export const FONT_BUNDLE_KEY = 'fonts/RareCharacterCompendium-PUA.zip'
+export const FONT_BUNDLE_FILENAME = 'RareCharacterCompendium-PUA.zip'
 export const faceNames: Record<GlyphStyle, string> = {
   sans: 'Sans', serif: 'Serif', woodblock: 'Woodblock', fangsong: 'Fangsong', regular: 'Kai', 'pen-writing': 'Pen'
 }
-export type FontCatalogue = { records: Row[]; styles: Face[] }
+export type FontCatalogue = { records: Row[]; styles: Face[]; bundle?: FontBundle | null }
 
 // Rendering the complete plate first preserves masks, clipping and transforms in adjusted layouts.
 async function trace(blob: Blob, size: number, evidence = false) {
@@ -26,40 +30,43 @@ async function trace(blob: Blob, size: number, evidence = false) {
     ctx.fillRect(0, 0, size, size)
     const scale = size / Math.max(image.naturalWidth, image.naturalHeight)
     const w = image.naturalWidth * scale, h = image.naturalHeight * scale
-    ctx.drawImage(image, (size - w) / 2, (size - h) / 2, w, h)
+    const left = (size - w) / 2, top = (size - h) / 2
+    ctx.drawImage(image, left, top, w, h)
     const { data } = ctx.getImageData(0, 0, size, size)
-    const ink = Array.from({ length: size * size }, (_, i) =>
-      255 - (data[4*i] * 0.299 + data[4*i+1] * 0.587 + data[4*i+2] * 0.114))
-    if (evidence) {
-      const left = Math.floor((size - w) / 2), right = size - 1 - left
-      const top = Math.floor((size - h) / 2), bottom = size - 1 - top
-      const corners = [ink[top * size + left], ink[top * size + right], ink[bottom * size + left], ink[bottom * size + right]]
-      if (corners.filter(value => value > 128).length >= 3) {
-        for (let y = 0; y < size; y++) {
-          for (let x = 0; x < size; x++) {
-            const i = y * size + x
-            ink[i] = x >= left && x <= right && y >= top && y <= bottom ? 255 - ink[i] : 0
-          }
-        }
-      }
-    }
-    const shape = contours().size([size, size]).contour(ink, 128)
-    const path = new Path()
-    for (const polygon of shape.coordinates) {
-      for (const ring of polygon) {
-        ring.slice(0, -1).forEach(([x, y], i) => {
-          const px = x * 1000 / size, py = 880 - y * 1000 / size
-          if (i === 0) path.moveTo(px, py)
-          else path.lineTo(px, py)
-        })
-        path.close()
-      }
-    }
-    return path
+    return traceRgba(data, size, evidence ? { left, top, width: w, height: h } : undefined)
   } finally { URL.revokeObjectURL(url) }
 }
 
-export async function drawing(row: Row, face: Face, covers: Map<string, Promise<Path | null>>, signal?: AbortSignal) {
+const RETRYABLE_STATUS = new Set([429, 500, 502, 503, 504])
+
+function wait(ms: number, signal?: AbortSignal) {
+  if (ms <= 0) return Promise.resolve()
+  return new Promise<void>((resolve, reject) => {
+    if (signal?.aborted) { reject(signal.reason); return }
+    const onAbort = () => { clearTimeout(timer); reject(signal!.reason) }
+    const timer = setTimeout(() => { signal?.removeEventListener('abort', onAbort); resolve() }, ms)
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
+async function fetchGlyph(url: string, signal?: AbortSignal, attempts = 2, backoffMs = 0): Promise<Response> {
+  let lastError: unknown
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    if (attempt > 0 && backoffMs > 0) await wait(backoffMs * 2 ** (attempt - 1), signal)
+    try {
+      const response = await fetch(url, attempt > 0 ? { cache: 'reload', signal } : { signal })
+      if (!RETRYABLE_STATUS.has(response.status) || attempt + 1 >= attempts) return response
+    } catch (error) {
+      if (signal?.aborted || attempt + 1 >= attempts) throw error
+      lastError = error
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error('Failed to fetch ' + url)
+}
+
+export type DrawingOptions = { attempts?: number; backoffMs?: number }
+
+export async function drawing(row: Row, face: Face, covers: Map<string, Promise<Path | null>>, signal?: AbortSignal, options: DrawingOptions = {}) {
   // The upstream chart font has no stated redistribution permission, including for components.
   if (isShuishu(row.ids)) return { path: missingOutline(), source: 'placeholder-shuishu' }
   if (row.ids) {
@@ -68,8 +75,7 @@ export async function drawing(row: Row, face: Face, covers: Map<string, Promise<
     const query = new URLSearchParams({ ids: row.ids, style: face.style, v: version })
     if (layout) query.set('layout', layout)
     const url = '/api/glyph?' + query
-    let response = await fetch(url, { signal })
-    if ([500, 502, 503, 504].includes(response.status)) response = await fetch(url, { cache: 'reload', signal })
+    const response = await fetchGlyph(url, signal, options.attempts ?? 2, options.backoffMs ?? 0)
     if (response.ok) {
       const { d } = await response.json() as { d: string }
       const path = d.startsWith('<')
@@ -82,7 +88,7 @@ export async function drawing(row: Row, face: Face, covers: Map<string, Promise<
     const key = row.cover_key
     let pending = covers.get(key)
     if (!pending) {
-      pending = fetch('/media/v2/' + key, { signal }).then(async response => {
+      pending = fetchGlyph('/media/v2/' + key, signal, options.attempts ?? 2, options.backoffMs ?? 0).then(async response => {
         if (response.status === 404) return null
         if (!response.ok) throw new Error('HTTP ' + response.status)
         const blob = await response.blob()
@@ -91,6 +97,9 @@ export async function drawing(row: Row, face: Face, covers: Map<string, Promise<
           if (error instanceof DOMException && error.name === 'EncodingError') return null
           throw error
         }
+      }).catch(error => {
+        covers.delete(key)
+        throw error
       })
       covers.set(key, pending)
     }

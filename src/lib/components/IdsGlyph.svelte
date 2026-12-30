@@ -47,6 +47,7 @@
     style: named = null,
     partRoles = null,
     colorRoles = false,
+    rev = null,
   }: {
     ids: string
     layout?: string | null
@@ -54,6 +55,7 @@
     style?: GlyphStyle | null
     partRoles?: readonly (RoleTone | null)[] | null
     colorRoles?: boolean
+    rev?: number | null
   } = $props()
   let host = $state<HTMLElement>()
   let visible = $state(false)
@@ -61,7 +63,7 @@
   // The route answers a drawing for a year; a new export or composer must therefore come with a new address.
   const style = $derived(named ?? page.data.glyphStyle ?? GLYPH_STYLE)
   const hasPartRoles = $derived(Boolean(partRoles?.some(Boolean)))
-  const wanted = $derived(given ? '' : glyphAddress(ids, layout, style, hasPartRoles))
+  const wanted = $derived(given ? '' : glyphAddress(ids, layout, style, hasPartRoles, rev))
   // What was fetched belongs to the drawing it was asked for, so a glyph given another description starts again.
   let fetched = $state.raw<{ of: string; d: string } | null>(null)
   const path = $derived(given ?? (fetched?.of === wanted ? fetched.d : null))
@@ -96,13 +98,15 @@
       .catch(() => {})
     return () => { live = false }
   })
+  // The text is laid in a square of this many characters a side, small enough to show all of it.
+  const side = $derived(Math.ceil(Math.sqrt([...ids].length)))
 </script>
 
 <span class="glyph" class:colored style={partStyle} bind:this={host} aria-hidden="true">
   {#if path}
     <svg viewBox="0 0 1000 1000">{#if markup}{@html markup}{:else}<path d={path} />{/if}</svg>
   {:else}
-    <span class="sequence">{ids}</span>
+    <span class="sequence" style:--side={side}><span class="whole">{ids}</span></span>
   {/if}
 </span>
 
@@ -118,7 +122,8 @@
   .glyph.colored :global([data-part="5"]) { color: var(--part-5, currentColor) }
   .glyph.colored :global([data-part="6"]) { color: var(--part-6, currentColor) }
   .glyph.colored :global([data-part="7"]) { color: var(--part-7, currentColor) }
-  .sequence { display: grid; place-items: center; width: 100%; height: 100%; padding: 4px; font-size: 20px; line-height: 1.3; text-align: center; overflow-wrap: anywhere }
+  .sequence { container-type: inline-size; display: grid; place-items: center; width: 100%; height: 100%; padding: 4px; font-size: 20px; line-height: 1.3; text-align: center; overflow-wrap: anywhere }
+  .whole { font-size: min(1em, 100cqi / (var(--side) * 1.3)) }
   @media (forced-colors: active) {
     .glyph.colored :global([data-part]) { color: currentColor }
   }

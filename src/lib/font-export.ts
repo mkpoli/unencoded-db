@@ -4,6 +4,7 @@ import { recordCode } from './code'
 import { fontFiles } from './font-files'
 import { privateCode } from './private-code'
 import { drawing, faceNames, type FontCatalogue } from './font-preview'
+import { missingOutline } from './pua-font'
 
 const notices = import.meta.glob('../../node_modules/{han-compose/data/licences,ids-input/fonts}/{*.txt,OFL*.md}', {
   eager: true, query: '?raw', import: 'default'
@@ -39,7 +40,10 @@ export async function exportFonts(progress: (done: number, total: number) => voi
       const glyphs = []
       for (let first = 0; first < batch.length; first += 4) {
         const group = batch.slice(first, first + 4)
-        const drawn = await Promise.all(group.map(row => drawing(row, face, covers)))
+        const drawn = await Promise.all(group.map(row =>
+          drawing(row, face, covers, undefined, { attempts: 3, backoffMs: 500 })
+            .catch(() => ({ path: missingOutline(), source: 'error' }))
+        ))
         for (const [i, { path, source }] of drawn.entries()) {
           mapping[start + first + i].sources[face.style] = source
           glyphs.push({ id: group[i].id, path })

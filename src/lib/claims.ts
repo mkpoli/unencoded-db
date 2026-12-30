@@ -7,21 +7,22 @@ import { codedRecord, recordCode } from './code'
 import { analyze, parseComposition, type Composition } from './composition'
 import { cleanCode, isRegistry, type Encoding } from './registries'
 import { cleanTag, isCollection, validTagName, type Tag } from './tags'
-import { IDS_LENGTH_MAX, IDS_MAX, splitIds } from './ids'
+import { cleanIds, IDS_LENGTH_MAX, IDS_MAX, normalizeIdsRaw, splitIds } from './ids'
 import { carryLayout, cleanLayout, validLayout, type Layout } from './layout'
 import { ivdSequence } from './ivd'
 import { cleanDoculect } from './doculects'
 import { isRelationKind } from './related'
 import { DOCUMENT_NUMBER_MAX, DOCUMENT_PAGE_MAX, normalizeDocumentNumber, validDocumentNumber, validDocumentUrl, type UnicodeDocument } from './unicode-docs'
 import { nameLabel } from './name-key'
+import { isShapeMethod, normalizeShapeInput, type DerivedShapeCode, type ShapeMethod } from './shape-codes'
 
-export const CLAIM_KINDS = ['ids', 'composition', 'reading', 'meaning', 'encoding', 'document', 'relation', 'ivd', 'collection', 'tag', 'creator'] as const
+export const CLAIM_KINDS = ['ids', 'composition', 'reading', 'meaning', 'encoding', 'shape_code', 'document', 'relation', 'ivd', 'collection', 'tag', 'creator'] as const
 export type ClaimKind = (typeof CLAIM_KINDS)[number]
 export type Claim = { key: string; kind: ClaimKind; value: string; data: Record<string, unknown> | null; sightings: number[]; under: string[] }
 
 /** The kinds of claim under which a claim of each kind may hold. A reading goes with a meaning; a related
  * character is related under a meaning, a reading or both. Every other kind states a fact of the whole record. */
-export const SCOPES: Record<ClaimKind, readonly ClaimKind[]> = { ids: [], composition: [], reading: ['meaning'], meaning: [], encoding: [], document: [], relation: ['meaning', 'reading'], ivd: [], collection: [], tag: [], creator: [] }
+export const SCOPES: Record<ClaimKind, readonly ClaimKind[]> = { ids: [], composition: [], reading: ['meaning'], meaning: [], encoding: [], shape_code: [], document: [], relation: ['meaning', 'reading'], ivd: [], collection: [], tag: [], creator: [] }
 /** How many sightings one claim names, and how many claims it holds under. */
 export const CLAIM_SIGHTINGS_MAX = 20
 export const CLAIM_SCOPES_MAX = 20
@@ -38,6 +39,7 @@ export const CLAIM_LIMITS: Record<ClaimKind, { max: number; length: number }> = 
   reading: { max: 20, length: 200 },
   meaning: { max: 20, length: 500 },
   encoding: { max: 20, length: 80 },
+  shape_code: { max: 20, length: 32 },
   document: { max: 20, length: DOCUMENT_NUMBER_MAX },
   relation: { max: 50, length: 80 },
   ivd: { max: 1, length: 80 },
@@ -93,6 +95,7 @@ export function validClaim(claim: unknown): claim is Claim {
     case 'ids': return splitIds(value).length === 1 && splitIds(value)[0] === value && (data === null || (Object.keys(data).length === 1 && validLayout(data.layout, value)))
     case 'composition': return Boolean(data && parseComposition(JSON.stringify({ ...data, ids: value })))
     case 'encoding': return Boolean(data && typeof data.charset === 'string' && data.charset.length > 0 && data.charset.length <= 40)
+    case 'shape_code': return Boolean(data && Object.keys(data).length === 1 && isShapeMethod(data.method as string) && normalizeShapeInput(data.method as ShapeMethod, value) === value)
     case 'document': {
       if (!validDocumentNumber(value)) return false
       if (data === null) return true
@@ -117,18 +120,54 @@ export function parseClaims(raw: unknown): Claim[] | null {
   let value = raw
   if (typeof raw === 'string') { try { value = JSON.parse(raw) } catch { return null } }
   if (!Array.isArray(value) || value.length > CLAIMS_MAX) return null
-  // Older snapshots stored categories as `genre` claims; fold them into unified `tag` claims.
+  // Older snapshots stored categories as `genre` claims or alternate IDS spellings; fold them into canonical form.
   const seenTags = new Set<string>()
-  const normalized = value.flatMap(item => {
-    if (!plain(item)) return [item]
+  const seenIds = new Map<string, { claim: Record<string, unknown>; respelled: boolean }>()
+  const normalized: unknown[] = []
+  for (const item of value) {
+    if (!plain(item)) { normalized.push(item); continue }
     if ((item.kind === 'genre' || item.kind === 'tag') && typeof item.value === 'string') {
       const cleaned = item.kind === 'tag' ? item.value.replace(/^#+/, '') : item.value
-      if (seenTags.has(cleaned)) return []
+      if (seenTags.has(cleaned)) continue
       seenTags.add(cleaned)
-      return [{ ...item, kind: 'tag', value: cleaned }]
+      normalized.push({ ...item, kind: 'tag', value: cleaned })
+      continue
     }
-    return [item]
-  })
+    if (item.kind === 'ids' && typeof item.value === 'string') {
+      const cleaned = cleanIds(item.value)
+      const seen = seenIds.get(cleaned), respelled = cleaned !== item.value
+      if (seen && (respelled || seen.respelled)) {
+        // Merge sightings from duplicate spellings onto the kept claim without exceeding the limit. Claims
+        // that already agreed in spelling stay apart, since each may hold a layout of its own.
+        const prior = seen.claim
+        if (Array.isArray(prior.sightings) && Array.isArray(item.sightings)) {
+          prior.sightings = [...new Set([...prior.sightings, ...item.sightings])].slice(0, CLAIM_SIGHTINGS_MAX)
+        }
+        continue
+      }
+      const nextItem: Record<string, unknown> = respelled
+        ? (() => {
+            const carried = plain(item.data) && item.data.layout ? carryLayout(cleanLayout(item.data.layout, item.value), item.value, cleaned) : null
+            return { ...item, value: cleaned, data: carried ? { layout: carried } : null, ...(Array.isArray(item.sightings) ? { sightings: [...item.sightings] } : {}) }
+          })()
+        : { ...item, ...(Array.isArray(item.sightings) ? { sightings: [...item.sightings] } : {}) }
+      if (!seen) seenIds.set(cleaned, { claim: nextItem, respelled })
+      normalized.push(nextItem)
+      continue
+    }
+    if (item.kind === 'composition' && typeof item.value === 'string') {
+      const cleaned = cleanIds(item.value)
+      if (cleaned !== item.value) {
+        const parsed = parseComposition(JSON.stringify({ ...(plain(item.data) ? item.data : {}), ids: cleaned }))
+        if (parsed) {
+          const { ids: _, ...rest } = parsed
+          normalized.push({ ...item, value: cleaned, data: rest })
+          continue
+        }
+      }
+    }
+    normalized.push(item)
+  }
   if (!normalized.every(validClaim)) return null
   const claims = normalized.map(claim => one(claim.kind, claim.value, claim.data ?? null, { key: claim.key, sightings: [...claim.sightings], under: [...claim.under] }))
   // A key names one claim, and a claim holds only under claims of the same list whose kind can be its scope.
@@ -316,6 +355,9 @@ export function compositionOf(claims: readonly Claim[]): Composition | null {
 
 export type { Encoding, UnicodeDocument }
 export const encodingsOf = (claims: readonly Claim[]): Encoding[] => claimsOf(claims, 'encoding').map(claim => ({ charset: String(claim.data?.charset), code: claim.value }))
+export const shapeCodeClaimsOf = (claims: readonly Claim[]): DerivedShapeCode[] => claimsOf(claims, 'shape_code')
+  .filter(claim => isShapeMethod(claim.data?.method as string))
+  .map(claim => ({ method: claim.data!.method as ShapeMethod, code: claim.value }))
 export const documentsOf = (claims: readonly Claim[]): UnicodeDocument[] => claimsOf(claims, 'document').map(claim => ({
   doc: claim.value,
   page: typeof claim.data?.page === 'string' ? claim.data.page : null,
@@ -406,8 +448,9 @@ export function readClaims(form: FormData, tags: readonly Pick<Tag, 'name' | 'la
     // every description the form does not speak for, keeps its own.
     const kept = new Map(claimsOf(base, 'ids').map(claim => [claim.value, claim.data]))
     const layoutIds = form.get('layout_ids')
-    const drawn = typeof layoutIds === 'string' ? splitIds(layoutIds)[0] : undefined
-    const spoken = form.has('layout') && drawn && sequences.length > 0 && (drawn === sequences[0] || !kept.has(sequences[0]))
+    // Keep the un-canonicalized sequence that the layout was drawn over so carryLayout compares the real tree paths.
+    const drawn = typeof layoutIds === 'string' ? layoutIds.split(/[\s,，、]+/u).map(normalizeIdsRaw).find(Boolean) : undefined
+    const spoken = form.has('layout') && drawn && sequences.length > 0 && (cleanIds(drawn) === sequences[0] || !kept.has(sequences[0]))
     const stated = spoken ? carryLayout(cleanLayout(clean(form.get('layout')), drawn), drawn, sequences[0]) : undefined
     next.set('ids', sequences.map((sequence, index) => made('ids', sequence, index === 0 && stated !== undefined ? stated && { layout: stated } : kept.get(sequence) ?? null)))
   }
@@ -497,6 +540,31 @@ export function readClaims(form: FormData, tags: readonly Pick<Tag, 'name' | 'la
     }
     if (bad || out.length > CLAIM_LIMITS.encoding.max) { fail('encodings'); next.set('encoding', typed(form, ['encoding_charset', 'encoding_code']).map(([charset, code]) => one('encoding', code, { charset }))) }
     else next.set('encoding', out)
+  }
+
+  if (form.has('shape_codes_present') || form.has('shape_code_value')) {
+    const found = rows(form, ['shape_code_method', 'shape_code_value'], CLAIM_LIMITS.shape_code.max * 2)
+    const seen = new Set<string>()
+    const out: Claim[] = []
+    let bad = !found
+    for (const [method, raw] of found ?? []) {
+      if (!raw) continue
+      if (!isShapeMethod(method)) { bad = true; continue }
+      const value = normalizeShapeInput(method, raw)
+      if (!value || value.length > CLAIM_LIMITS.shape_code.length) { bad = true; continue }
+      const key = `${method}\t${value}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      out.push(made('shape_code', value, { method }))
+    }
+    if (bad || out.length > CLAIM_LIMITS.shape_code.max) {
+      fail('encodings')
+      next.set('shape_code', typed(form, ['shape_code_method', 'shape_code_value'])
+        .filter(([, value]) => value.trim())
+        .map(([method, value]) => one('shape_code', value.trim(), { method: method.trim() })))
+    } else {
+      next.set('shape_code', out)
+    }
   }
 
   if (form.has('documents_present') || form.has('document_number')) {

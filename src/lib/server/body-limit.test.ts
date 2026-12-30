@@ -159,6 +159,7 @@ describe('write body limit', () => {
       ['/[locale]/[code=recordCode]', '?/edit', 'EDITS'], ['/[locale]/[code=recordCode]', '?/comment', 'EDITS'], ['/[locale]/[code=recordCode]', '?/hideComment', 'EDITS'], ['/[locale]/[code=recordCode]', '?/unhideComment', 'EDITS'], ['/[locale]/me', '', 'EDITS'], ['/[locale]/notifications', '', 'EDITS'], ['/api/tags', '', 'EDITS'],
       ['/[locale]/[code=recordCode]/report', '', 'EDITS'], ['/[locale]/[code=recordCode]/sighting/[sighting]/edit', '', 'EDITS'], ['/[locale]/[code=recordCode]/sighting/[sighting]/remove', '', 'EDITS'], ['/[locale]/[code=recordCode]/sighting/[sighting]/move', '', 'EDITS'],
       ['/[locale]/[code=recordCode]/history', '?/restore', 'EDITS'],
+      ['/[locale]/[code=recordCode]', '?/review', 'EDITS'], ['/[locale]/imports/[id]', '?/review', 'EDITS'],
       ...['addAlias', 'removeAlias', 'addArchive', 'removeArchive', 'archiveNow'].map(action => ['/[locale]/source/[id]', `?/${action}`, 'EDITS'] as [string, string, 'ADDS' | 'EDITS']),
       ['/[locale]/[code=recordCode]/history', '?/thank', 'EDITS'], ['/[locale]/u/[id]', '?/merge', 'EDITS'], ['/[locale]/[code=recordCode]/history', '?/putBack', 'EDITS'],
       ...['restoreEntry', 'restoreSighting', 'hide', 'unhide', 'resolve'].map(action => ['/[locale]/moderate', `?/${action}`, 'EDITS'] as [string, string, 'ADDS' | 'EDITS']),

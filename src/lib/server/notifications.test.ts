@@ -86,7 +86,7 @@ test('changes made before notices existed are queued for the recorder', async ()
   const migrations = join(import.meta.dir, '../../../migrations')
   const names = readdirSync(migrations).sort()
   // The code under test writes the source and sighting columns, the forms and the pictures of a chain, and reads the tag aliases and source keys, of today, so their migrations run first.
-  const early = (name: string) => name < '0035' || name === '0039_comments.sql' || name === '0041_source_container.sql' || name === '0044_tag_groups.sql' || name === '0045_tag_aliases.sql' || name === '0046_tag_names.sql' || name === '0047_sighting_contexts.sql' || name === '0048_source_kind.sql' || name === '0076_source_volume_number.sql' || name === '0054_source_keys.sql' || name === '0055_via_pictures.sql' || name === '0056_forms.sql' || name === '0058_agent_attribution.sql' || name === '0060_agent_model.sql' || name === '0065_sighting_cites.sql' || name === '0066_sighting_closeness.sql' || name === '0067_part_functions.sql' || name === '0069_part_role_as_function.sql' || name === '0068_script_tags.sql' || name === '0073_hand_drawn_glyph.sql' || name === '0074_sighting_location.sql' || name === '0083_entry_fts.sql' || name === '0084_part_script.sql' || name === '0087_status_of.sql'
+  const early = (name: string) => name < '0035' || name === '0039_comments.sql' || name === '0041_source_container.sql' || name === '0044_tag_groups.sql' || name === '0045_tag_aliases.sql' || name === '0046_tag_names.sql' || name === '0047_sighting_contexts.sql' || name === '0048_source_kind.sql' || name === '0076_source_volume_number.sql' || name === '0054_source_keys.sql' || name === '0055_via_pictures.sql' || name === '0056_forms.sql' || name === '0058_agent_attribution.sql' || name === '0060_agent_model.sql' || name === '0065_sighting_cites.sql' || name === '0066_sighting_closeness.sql' || name === '0067_part_functions.sql' || name === '0069_part_role_as_function.sql' || name === '0068_script_tags.sql' || name === '0073_hand_drawn_glyph.sql' || name === '0074_sighting_location.sql' || name === '0083_entry_fts.sql' || name === '0084_part_script.sql' || name === '0087_status_of.sql' || name === '0090_sighting_book_order.sql' || name === '0091_entry_shape_codes.sql' || name === '0096_evidence_reaction.sql' || name === '0100_import_review.sql'
   for (const name of names.filter(early)) raw.exec(readFileSync(join(migrations, name), 'utf8'))
   const db = d1Over(raw)
   const recorder = await createPerson(db), second = await createPerson(db), maintenance = await createPerson(db, null, 'Catalogue maintenance')
@@ -148,7 +148,7 @@ test('the rebuilt table keeps the notices it held', async () => {
   const migrations = join(import.meta.dir, '../../../migrations')
   const names = readdirSync(migrations).filter(name => name.endsWith('.sql')).sort()
   // The chain's pictures and the sighting columns of today are read by the code under test, so their migrations come first.
-  const early = (name: string) => name < '0049' || name === '0055_via_pictures.sql' || name === '0056_forms.sql' || name === '0065_sighting_cites.sql' || name === '0066_sighting_closeness.sql' || name === '0067_part_functions.sql' || name === '0069_part_role_as_function.sql' || name === '0068_script_tags.sql' || name === '0073_hand_drawn_glyph.sql' || name === '0074_sighting_location.sql' || name === '0076_source_volume_number.sql' || name === '0083_entry_fts.sql' || name === '0084_part_script.sql' || name === '0087_status_of.sql'
+  const early = (name: string) => name < '0049' || name === '0055_via_pictures.sql' || name === '0056_forms.sql' || name === '0065_sighting_cites.sql' || name === '0066_sighting_closeness.sql' || name === '0067_part_functions.sql' || name === '0069_part_role_as_function.sql' || name === '0068_script_tags.sql' || name === '0073_hand_drawn_glyph.sql' || name === '0074_sighting_location.sql' || name === '0076_source_volume_number.sql' || name === '0083_entry_fts.sql' || name === '0084_part_script.sql' || name === '0087_status_of.sql' || name === '0090_sighting_book_order.sql' || name === '0091_entry_shape_codes.sql' || name === '0096_evidence_reaction.sql' || name === '0100_import_review.sql'
   const old = new Database(':memory:')
   for (const name of names.filter(early)) old.exec(readFileSync(join(migrations, name), 'utf8'))
   const db = d1Over(old)
@@ -187,6 +187,13 @@ test('a notice of a change carries the version it left, and a comment carries no
   const seen = await load({ url: new URL('http://localhost/en/notifications'), params: { locale: 'en' }, platform: { env: { DB: db } }, locals: { person: recorder } } as any) as any
   expect(seen.notifications.map((notice: any) => [notice.kind, notice.fields?.description ?? null, notice.sightingFields?.place ?? null])).toEqual([['comment', null, null], ['sighting', null, 'Another book'], ['edit', 'checked', null]])
   expect(seen.notifications[2]).not.toHaveProperty('snapshot')
+  expect(seen.notifications[2].prevFields).toMatchObject({ description: null })
+  expect(seen.notifications[1].prevSightingFields).toBeNull()
+  // Sighting edits also attach their previous sighting snapshot for diffing.
+  const firstSighting = (await getEntry(db, entry))!.sightings[0]
+  await editSighting(db, firstSighting.id, firstSighting.rev, { ...sighting, place: 'Updated book' }, [], who(second), 'fixed place', entry)
+  const afterSightingEdit = await load({ url: new URL('http://localhost/en/notifications'), params: { locale: 'en' }, platform: { env: { DB: db } }, locals: { person: recorder } } as any) as any
+  expect(afterSightingEdit.notifications[0]).toMatchObject({ kind: 'sighting_edit', sightingFields: { place: 'Updated book' }, prevSightingFields: { place: 'Source' } })
   // Evidence taken off its record and put back is named as that, and holds no version.
   const taken = (await getEntry(db, entry))!.sightings[0]
   expect(await removeSighting(db, entry, taken.id, taken.rev, who(second), 'another form')).toBe('done')

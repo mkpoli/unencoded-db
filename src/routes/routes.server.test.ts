@@ -99,7 +99,7 @@ test('a failed thumbnail put leaves no database sighting', async () => {
   expect(raw.query('SELECT count(*) AS n FROM sightings WHERE entry_id = 1').get()).toEqual({ n: 1 })
 })
 
-test('browse continues an empty search window and reports the final segment', async () => {
+test('browse finishes an empty search on its first read and still serves a continued one', async () => {
   const { db, raw } = openTestDb()
   raw.exec("INSERT INTO people(id, name, created_at) VALUES ('p', 'Person', '2026')")
   raw.prepare(`WITH RECURSIVE seq(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM seq WHERE x < ?)
@@ -107,8 +107,8 @@ test('browse continues an empty search window and reports the final segment', as
   raw.exec("INSERT INTO entry_tags(tag, entry_id) SELECT 'all', id FROM entries")
   const event = (url: string) => ({ url: new URL(url), locals: { glyphStyle: 'sans' }, platform: { env: { DB: db } } }) as any
   const first = await browseLoad(event('https://example.test/en?q=missing')) as any
-  expect(first).toMatchObject({ tiles: [], next: '0.2', partial: true, continued: false, total: { n: 0, floor: false } })
-  const last = await browseLoad(event(`https://example.test/en?q=missing&after=${first.next}`)) as any
+  expect(first).toMatchObject({ tiles: [], next: null, partial: false, continued: false, total: { n: 0, floor: false } })
+  const last = await browseLoad(event(`https://example.test/en?q=missing&after=0.2`)) as any
   expect(last).toMatchObject({ tiles: [], next: null, partial: false, continued: true, total: null })
   await expect(browseLoad(event('https://example.test/en?q=missing&after=0.0'))).rejects.toMatchObject({ status: 404 })
 })
@@ -197,7 +197,7 @@ test('browse search field supports #tag filters and plain-text tag label/alias m
 test('submission needs a picture or a link', async () => {
   const { db } = openTestDb()
   const form = new FormData()
-  const event = { request: { formData: async () => form }, url: new URL('https://example.test/en'), locals: {}, platform: { env: { DB: db, MEDIA: {} } }, getClientAddress: () => '127.0.0.1' } as any
+  const event = { request: { formData: async () => form }, url: new URL('https://example.test/en'), cookies: { set() {} }, locals: {}, platform: { env: { DB: db, MEDIA: {} } }, getClientAddress: () => '127.0.0.1' } as any
   expect((await createActions.default(event) as any).data.error).toBe('evidence')
   form.set('place', 'A book')
   expect((await createActions.default(event) as any).data.error).toBe('evidence')
@@ -362,8 +362,8 @@ test('a record code typed into search opens its record', async () => {
   for (const q of ['R+0022', 'r+0022', '天天玄玄']) await expect(browseLoad(event(q))).rejects.toMatchObject({ status: 303, location: '/ja/R+0022' })
   // A plus sign left bare in the address arrives as a space.
   await expect(browseLoad(at('q=R+0022'))).rejects.toMatchObject({ status: 303, location: '/ja/R+0022' })
-  // A merged record opens the record it was merged into.
-  await expect(browseLoad(event('R+0024'))).rejects.toMatchObject({ status: 303, location: '/ja/R+0022' })
+  // A merged number opens its own page, which names the record it was merged into.
+  await expect(browseLoad(event('R+0024'))).rejects.toMatchObject({ status: 303, location: '/ja/R+0024' })
   // A code of a hidden record, of one merged into a hidden record, or of none, is searched as text.
   for (const q of ['R+0023', '天天玄黃', 'R+0025', 'R+0999']) expect(await browseLoad(event(q))).toMatchObject({ tiles: [] })
   // A later page of results is never left for a record.

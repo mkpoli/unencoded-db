@@ -8,6 +8,7 @@
 import { json } from '@sveltejs/kit'
 import { LOCALE_COOKIE, negotiate } from '$lib/i18n'
 import { resourceMetadata } from '$lib/server/agents'
+import { BUSY_SECONDS, busyReply, isBusy, retryBusy } from '$lib/server/busy'
 import { tagList } from '$lib/server/tags'
 import { env } from '$lib/server/guard'
 import { AGENT_SESSION, newSessionToken } from '$lib/server/people'
@@ -98,7 +99,16 @@ export const POST: RequestHandler = async (event) => {
       }, { [AGENT_SESSION]: newSessionToken() })
     }
     case 'ping': return reply(id, {})
-    case 'tools/list': return reply(id, { tools: toolList((await tagList(env(event).DB)).map(tag => tag.name), isModerator(event)) })
+    case 'tools/list': {
+      try {
+        const tags = await retryBusy(() => tagList(env(event).DB))
+        return reply(id, { tools: toolList(tags.map(tag => tag.name), isModerator(event)) })
+      } catch (cause) {
+        if (!isBusy(cause)) throw cause
+        console.warn('mcp busy: tools/list')
+        return busyReply(id)
+      }
+    }
     case 'tools/call': {
       if (isWriteTool(params.name) && (!headers.has('authorization') || !event.locals.person)) {
         return json({ jsonrpc: '2.0', id, error: { code: INVALID_REQUEST, message: 'Authentication required for write tools' } }, {
@@ -107,9 +117,15 @@ export const POST: RequestHandler = async (event) => {
         })
       }
       try {
-        const result = await callTool(event, params.name, params.arguments)
+        const call = () => callTool(event, params.name, params.arguments)
+        const result = isWriteTool(params.name) ? await call() : await retryBusy(call)
         return result ? reply(id, result) : failure(id, INVALID_PARAMS, `Unknown tool: ${String(params.name)}`)
       } catch (cause) {
+        if (isBusy(cause)) {
+          console.warn('mcp busy:', params.name)
+          const next = isWriteTool(params.name) ? `The change may already be saved: in ${BUSY_SECONDS} seconds, look for it before sending it again.` : `Try again in ${BUSY_SECONDS} seconds.`
+          return reply(id, { content: [{ type: 'text', text: `The database is busy. ${next}` }], isError: true })
+        }
         console.error('mcp tool failed', params.name, cause)
         return failure(id, INTERNAL_ERROR, 'Internal error')
       }

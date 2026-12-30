@@ -166,3 +166,45 @@ test('an answer that is no drawing and no failure to draw is not remembered', as
   expect(drawn.headers.get('cache-control')).toBe('public, max-age=31536000, immutable')
   expect([...kept.keys()].filter(url => !url.includes('/r2-kept/'))).toEqual([])
 })
+
+test('a historical revision authorizes its own ids and layout, unless redacted', async () => {
+  const { event, raw, cache } = fixture()
+  const oldLayout = '{"0":[1,0,0,1,-20,0]}'
+  const snapshot = JSON.stringify({
+    description: null,
+    radical: null,
+    strokes: null,
+    claims: [{ key: 'ids00002', kind: 'ids', value: second, data: { layout: JSON.parse(oldLayout) }, sightings: [], under: [] }],
+  })
+  raw.prepare("INSERT INTO revisions(id, entry_id, sighting_id, kind, rev, snapshot, actor, at) VALUES(99, 2, NULL, 'edit', 1, ?, 'a', '2026-01-01')").run(snapshot)
+  await cache(`${second}\n${oldLayout}`)
+  expect((await glyph(event(ask(second, oldLayout)))).status).toBe(404)
+  const pastRes = await glyph(event(`${ask(second, oldLayout)}&rev=99`))
+  expect(pastRes.status).toBe(200)
+  expect(pastRes.headers.get('cache-control')).toBe('no-store')
+  expect((await glyph(event(`${ask(second, '{"0":[1,0,0,1,-99,0]}')}&rev=99`))).status).toBe(404)
+  expect((await glyph(event(`${ask(second, oldLayout)}&rev=bad`))).status).toBe(404)
+  raw.exec("UPDATE revisions SET redacted_at = '2026-01-02' WHERE id = 99")
+  expect((await glyph(event(`${ask(second, oldLayout)}&rev=99`))).status).toBe(404)
+})
+
+test('a character of a working set draws in its plain form, and only once its list was read', async () => {
+  const { event, cache } = fixture()
+  const listed = '⿰氵娥', unlisted = '⿰木木'
+  for (const ids of [listed, unlisted]) await cache(ids)
+  await cache(`${listed}\n${layout}`)
+  const from = (address: string, fetch: (url: URL) => Promise<Response>) => {
+    const request = event(address)
+    request.platform.env.ASSETS = { fetch }
+    return request
+  }
+  const failed = await glyph(from(ask(listed), async () => new Response(null, { status: 500 })))
+  expect(failed.status).toBe(503)
+  expect(failed.headers.get('cache-control')).toBe('no-store')
+  const lists = async (url: URL) => new Response(url.pathname === '/irg-ws2024.tsv' ? `02128\t${listed}\t85\t13\tTC-7225\tactive\t\n` : '')
+  const drawn = await glyph(from(ask(listed), lists))
+  expect(drawn.status).toBe(200)
+  expect(drawn.headers.get('cache-control')).toBe('public, max-age=31536000, immutable')
+  expect((await glyph(from(ask(listed, layout), lists))).status).toBe(404)
+  expect((await glyph(from(ask(unlisted), lists))).status).toBe(404)
+})

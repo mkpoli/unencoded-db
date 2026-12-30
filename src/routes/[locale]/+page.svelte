@@ -7,7 +7,7 @@
   import Tile from '$lib/components/Tile.svelte'
   import SearchSuggestions from '$lib/components/SearchSuggestions.svelte'
   import { COLLECTIONS, arrangeTags, localized, shownNote, tagDepths, tagParents } from '$lib/tags'
-  import { MARKED } from '$lib/registries'
+  import { IVD, LISTABLE } from '$lib/registries'
   import { ORDER, PAGE, PAGE_SIZES, SORTS, pageSteps } from '$lib/order'
   import { STATUSES, NEEDS } from '$lib/scripts'
   import { PLANNED, PLANNED_BLOCKS } from '$lib/unicode-blocks'
@@ -19,6 +19,7 @@
   import { isDescription } from 'ids-input'
   import ChatLinks from '$lib/components/ChatLinks.svelte'
   import GlyphStyleTabs from '$lib/components/GlyphStyleTabs.svelte'
+  import ShapeInputBar from '$lib/components/ShapeInputBar.svelte'
   import { GLYPH_STYLE_COOKIE, type GlyphStyle } from '$lib/composer'
   import { decadeNumber } from '$lib/dates'
   import { decadeName, href, locale, t, yearsName } from '$lib/t'
@@ -133,6 +134,7 @@
   // Form controls stay synced with the URL parameters across navigations and back/forward steps.
   let queryInput = $state<HTMLInputElement>()
   let query = $state(untrack(() => data.query ?? ''))
+  let shapeOpen = $state(false)
   let need = $state(untrack(() => NEEDS.includes(data.filter as never) ? (data.filter ?? '') : ''))
   let tagPick = $state('')
   let creator = $state(untrack(() => data.creator ?? ''))
@@ -507,6 +509,8 @@
   const withPlanned = (block: string) => browseHref(href(), { ...currentState, filter: null, block: data.block === block ? null : block, page: null, after: null })
   // A work's two chips: one keeps the list to the records in it, the other to the ones not in it. A chip
   // that is on turns itself off, and turning one on turns the other off.
+  const workName = (id: string) => id === IVD ? t('field.ivd') : t(`registry.${id}`)
+  const workSide = (id: string, side: 'in' | 'out') => id === IVD ? t(side === 'in' ? 'field.ivdRegistered' : 'field.ivdNone') : t(side === 'in' ? 'registry.held' : 'registry.absent')
   const withMark = (id: string, name: 'in' | 'out') => browseHref(href(), { ...currentState, ...toggleMark(data.within, data.without, id, name), page: null, after: null })
   const unfiled = $derived(browseHref(href(), { ...currentState, radical: null, page: null, after: null }))
 </script>
@@ -569,6 +573,7 @@
       </div>
       <span id="search-hint" class="sr-only">{t('browse.idsHint')}</span>
       <button class="button tools-toggle" type="button" aria-expanded={tooling} aria-controls="search-tools" aria-label={t('field.idsBuild')} title={t('field.idsBuild')} disabled={!mounted} onclick={toggleTools}>IDS<span class="chevron" aria-hidden="true">⌄</span></button>
+      <button class="button tools-toggle" type="button" aria-expanded={shapeOpen} aria-controls="shape-search-tools" aria-label={t('input.title')} title={t('input.title')} disabled={!mounted} onclick={() => shapeOpen = !shapeOpen}>{t('input.shortLabel')}<span class="chevron" aria-hidden="true">⌄</span></button>
       {#if activeTagCount < TAGS_FILTER_MAX}
         <select class="input tag-select" class:active={activeTagCount > 0} id="tag" name="tag" aria-label={t('field.tags')} bind:value={tagPick} onchange={addTagFilter}>
           <option value="">{activeTagCount > 0 ? t('browse.addTag') : t('field.tags')}</option>
@@ -610,18 +615,23 @@
       <div class="registry-section">
         <span class="label">{t('field.encodings')}</span>
         <nav class="marks" aria-label={t('field.encodings')}>
-          {#each MARKED as registry (registry.id)}
-            {@const name = t(`registry.${registry.id}`)}
+          {#each LISTABLE as registry (registry.id)}
+            {@const name = workName(registry.id)}
             <span class="pair" role="group" aria-label={name} title={registry.label}>
               <span class="work" aria-hidden="true">{name}</span>
-              <a class="chip" class:on={data.within.includes(registry.id)} aria-current={data.within.includes(registry.id) ? 'true' : undefined} href={withMark(registry.id, 'in')} onclick={event => chipClick(event, toggleMark(data.within, data.without, registry.id, 'in'))}><span class="sr-only">{name}</span>{t('registry.held')} <span class="n">{count(`r:${registry.id}`)}</span></a>
-              <a class="chip" class:on={data.without.includes(registry.id)} aria-current={data.without.includes(registry.id) ? 'true' : undefined} href={withMark(registry.id, 'out')} onclick={event => chipClick(event, toggleMark(data.within, data.without, registry.id, 'out'))}><span class="sr-only">{name}</span>{t('registry.absent')} <span class="n">{count(`x:${registry.id}`)}</span></a>
+              <a class="chip" class:on={data.within.includes(registry.id)} aria-current={data.within.includes(registry.id) ? 'true' : undefined} href={withMark(registry.id, 'in')} onclick={event => chipClick(event, toggleMark(data.within, data.without, registry.id, 'in'))}><span class="sr-only">{name}</span>{workSide(registry.id, 'in')} <span class="n">{count(`r:${registry.id}`)}</span></a>
+              <a class="chip" class:on={data.without.includes(registry.id)} aria-current={data.without.includes(registry.id) ? 'true' : undefined} href={withMark(registry.id, 'out')} onclick={event => chipClick(event, toggleMark(data.within, data.without, registry.id, 'out'))}><span class="sr-only">{name}</span>{workSide(registry.id, 'out')} <span class="n">{count(`x:${registry.id}`)}</span></a>
             </span>
           {/each}
         </nav>
       </div>
     </div>
     {#if data.order !== ORDER}<input type="hidden" name="sort" value={data.order} />{/if}
+    {#if shapeOpen}
+      <div id="shape-search-tools" class="shape-drawer">
+        <ShapeInputBar compact onpick={item => void goto(href(`/${item.recordCode}`))} onsearch={prefixed => { shapeOpen = false; searchFor(prefixed) }} />
+      </div>
+    {/if}
     {#if data.seed !== null}<input type="hidden" name="seed" value={data.seed} />{/if}
     {#if data.per !== PAGE}<input type="hidden" name="per" value={data.per} />{/if}
     {#if data.collection}<input type="hidden" name="collection" value={data.collection} />{/if}
@@ -665,10 +675,10 @@
         <a class="chip on" href={unfiled} aria-label="{t('field.radical')} {radical} ×" onclick={event => chipClick(event, { radical: null })}>{t('field.radical')}: {radical} <span aria-hidden="true">×</span></a>
       {/if}
       {#each data.within as id (id)}
-        <a class="chip on" href={withMark(id, 'in')} aria-label="{t(`registry.${id}`)} {t('registry.held')} ×" onclick={event => chipClick(event, toggleMark(data.within, data.without, id, 'in'))}>{t(`registry.${id}`)}: {t('registry.held')} <span aria-hidden="true">×</span></a>
+        <a class="chip on" href={withMark(id, 'in')} aria-label="{workName(id)} {workSide(id, 'in')} ×" onclick={event => chipClick(event, toggleMark(data.within, data.without, id, 'in'))}>{workName(id)}: {workSide(id, 'in')} <span aria-hidden="true">×</span></a>
       {/each}
       {#each data.without as id (id)}
-        <a class="chip on exclude" href={withMark(id, 'out')} aria-label="{t(`registry.${id}`)} {t('registry.absent')} ×" onclick={event => chipClick(event, toggleMark(data.within, data.without, id, 'out'))}>{t(`registry.${id}`)}: {t('registry.absent')} <span aria-hidden="true">×</span></a>
+        <a class="chip on exclude" href={withMark(id, 'out')} aria-label="{workName(id)} {workSide(id, 'out')} ×" onclick={event => chipClick(event, toggleMark(data.within, data.without, id, 'out'))}>{workName(id)}: {workSide(id, 'out')} <span aria-hidden="true">×</span></a>
       {/each}
       {#if hasFilters}<a class="text-link clear-filters" href={clearedFilters} onclick={() => saveBrowsePrefs([], null, null)}>{t('sources.clear')}</a>{/if}
     </div>
@@ -702,6 +712,7 @@
     <div class="bar">
       <nav class="sort" aria-label={t('browse.sort')}>{#each SORTS as order}<a class="chip" class:on={data.order === order} aria-current={data.order === order ? 'true' : undefined} href={sorted(order)} title={order === 'earliest' || order === 'latest' ? t('browse.order.dated') : undefined} onclick={event => chipClick(event, { order, seed: null })}>{t(`browse.order.${order}`)}</a>{/each}<a class="chip shuffle" class:on={data.order === 'random'} aria-current={data.order === 'random' ? 'true' : undefined} href={sorted('random')} data-sveltekit-preload-data="off" onclick={event => chipClick(event, { order: 'random', seed: null })}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h3c4 0 8 12 12 12h3M17 14l4 4-4 4M3 18h3c1.7 0 3.5-2.3 5-5M14 8c1.5-1.4 2.6-2 4-2h3M17 2l4 4-4 4" /></svg>{t('browse.order.random')}</a></nav>
       <label class="size" title={t('browse.tileSize')}><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5" y="5" width="6" height="6" rx="1" /></svg><input type="range" min="0" max={TILE_SIZES.length - 1} step="1" value={TILE_SIZES.indexOf(tileSize)} aria-label={t('browse.tileSize')} aria-valuetext="{tileSize}px" oninput={event => sizeTiles(Number(event.currentTarget.value))} /><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2" width="12" height="12" rx="1.5" /></svg></label>
+      <a class="text-link small muted" href={href('/retired')}>{t('retired.title')}</a>
     </div>
   </div>
   <div class="results stack" aria-busy={filtering || undefined}>
@@ -811,6 +822,7 @@
   .filter-badge { display:inline-flex; align-items:center; justify-content:center; min-inline-size:18px; block-size:18px; padding-inline:5px; border-radius:999px; background:var(--accent-solid); color:var(--on-color); font-size:11px; font-weight:600; line-height:1; font-variant-numeric:tabular-nums }
   .filter-drawer { display:flex; flex-direction:column; gap:14px; margin-top:10px; padding-top:12px; border-top:1px solid var(--line) }
   .filter-drawer[hidden] { display:none }
+  .shape-drawer { margin-top:10px; padding-top:10px; border-top:1px solid var(--line) }
   .filter-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:10px 12px; align-items:end }
   .registry-section { display:flex; flex-direction:column; gap:6px; padding-top:10px; border-top:1px solid var(--line) }
   .year-inputs { display:flex; align-items:center; gap:6px }

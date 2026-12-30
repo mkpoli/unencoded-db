@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test'
+import { DOCULECTS } from './doculects'
 import { catalogues, LOCALES } from './i18n'
 
 const placeholders = (value: string) => (value.match(/\{\w+\}/g) ?? []).sort()
@@ -30,5 +31,11 @@ test('every locale contains the same messages and placeholders', () => {
     const catalogue = catalogues[locale]
     expect(Object.keys(catalogue).sort()).toEqual(keys)
     for (const key of keys) expect(placeholders(catalogue[key])).toEqual(placeholders(source[key]))
+  }
+})
+
+test('every listed doculect has a name in every locale', () => {
+  for (const locale of LOCALES) {
+    for (const code of DOCULECTS) expect(catalogues[locale][`doculect.${code}`]).toBeTruthy()
   }
 })

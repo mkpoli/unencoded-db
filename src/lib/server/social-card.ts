@@ -1,5 +1,4 @@
-import decodeWebp, { init as initWebp } from '@jsquash/webp/decode.js'
-import { initWasm, Resvg } from '@resvg/resvg-wasm'
+import { Resvg } from '@resvg/resvg-wasm'
 import { encode as encodePng } from 'fast-png'
 import { Buffer } from 'node:buffer'
 import { composerRevision, GLYPH_STYLES } from '$lib/composer'
@@ -8,6 +7,7 @@ import { boxesOf, type Box } from '$lib/picture'
 import type { CardPicture } from '$lib/server/entries'
 import { drawGlyph, type ComposerAssets, type Glyph } from '$lib/server/glyphs'
 import { hashHex, MAX_THUMB, sniff } from '$lib/server/image'
+import { renderer, webpPixels } from '$lib/server/pixels'
 
 const NIGHT = '#101824', INK = '#f8efe2', MUTED = '#c6cbd6', ACCENT = '#b7aaff'
 const PAPER = '#f0e6d5'
@@ -15,8 +15,6 @@ const FONT = 'Noto Sans CJK TC'
 const FONT_STACK = `${FONT}, Noto Sans CJK KR`
 const MARK = '<path d="M4 4h9v9H4zM19 4h9v9h-9zM4 19h9v9H4z"/><path d="M19 19h9v9h-9z" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="3 2"/>'
 
-let initialized: Promise<void> | undefined
-let webpInitialized: Promise<void> | undefined
 const assetsRead = new Map<string, Uint8Array>()
 const MAX_EVIDENCE_PIXELS = 1_048_576
 // A marked picture is read whole to show the page around the mark.
@@ -27,28 +25,9 @@ const PANEL_X = 776, PANEL_Y = 38, PANEL_WIDTH = 382, PANEL_HEIGHT = 554
 const COLUMN_END = 700
 const PLATE = 104, PLATE_GAP = 4, PLATE_Y = 390
 
-async function renderer() {
-  initialized ??= import('@resvg/resvg-wasm/index_bg.wasm').then(wasm => initWasm(wasm.default)).catch(error => {
-    initialized = undefined
-    throw error
-  })
-  await initialized
-}
-
 // Decodes a WebP and samples the region the panel shows, no larger than the panel needs.
 async function webpRegion(bytes: ArrayBuffer, [left, top, width, height]: Box) {
-  webpInitialized ??= import('@jsquash/webp/codec/dec/webp_dec.wasm').then(({ default: module }) => initWebp({
-    instantiateWasm(imports: WebAssembly.Imports, receive: (instance: WebAssembly.Instance) => void) {
-      const instance = new WebAssembly.Instance(module, imports)
-      receive(instance)
-      return instance.exports
-    },
-  })).catch(error => {
-    webpInitialized = undefined
-    throw error
-  })
-  await webpInitialized
-  const image = await decodeWebp(bytes)
+  const image = await webpPixels(bytes)
   const scale = Math.min(1, Math.max(PANEL_WIDTH / width, PANEL_HEIGHT / height))
   const outWidth = Math.max(1, Math.round(width * scale))
   const outHeight = Math.max(1, Math.round(height * scale))

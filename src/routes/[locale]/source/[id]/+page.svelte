@@ -15,8 +15,10 @@
   import { sourceData } from '$lib/structured-data'
   import { ARCHIVES_MAX, ARCHIVE_URL_MAX } from '$lib/source-archives'
   import { PUBLICATION_KINDS, SOURCE_KINDS } from '$lib/scripts'
+  import { SOURCE_SIGHTING_SORTS, type SourceSightingSort } from '$lib/order'
   let { data, form } = $props()
   const source = $derived(data.source)
+  const sortedHref = (sort: SourceSightingSort) => sort === 'added' ? href(`/source/${source.id}`) : href(`/source/${source.id}?sort=${sort}`)
   const directCount = $derived(data.sightings.filter(sighting => !sighting.via).length)
   const editValues = $derived(form?.citationValues ?? source)
   const heading = $derived(sourceHeading(source, t))
@@ -182,7 +184,12 @@
   {/if}
   {#if data.sightings.length}
   <section class="stack">
-    <div class="row"><h2>{t('entry.sightings')}</h2><span class="badge">{data.sightings.length}</span><span class="badge">{t(records === 1 ? 'source.record' : 'source.records', { n: records })}</span></div>
+    <div class="row sightings-head">
+      <div class="row"><h2>{t('entry.sightings')}</h2><span class="badge">{data.sightings.length}</span><span class="badge">{t(records === 1 ? 'source.record' : 'source.records', { n: records })}</span></div>
+      <nav class="sort" aria-label={t('source.sort')}>
+        {#each SOURCE_SIGHTING_SORTS as sort}<a class="chip" class:on={data.sort === sort} aria-current={data.sort === sort ? 'true' : undefined} href={sortedHref(sort)}>{t(`source.sort.${sort}`)}</a>{/each}
+      </nav>
+    </div>
     {#each data.sightings as sighting (sighting.id)}
       {@const tile = sighting.tile}
       <article class="panel seen" id="sighting-{sighting.id}">
@@ -192,7 +199,7 @@
           <span class="small muted">{recordCode(tile.id)}</span>
         </a>
         <div class="stack body">
-          <EvidencePictures pictures={sighting.media} alt={position => pictureAlt([tile.ids, recordCode(tile.id), sighting.via ? null : source.title, sighting.place], position, sighting.media.length)} />
+          <EvidencePictures pictures={sighting.media} sighting={{ id: sighting.id, rev: sighting.rev }} alt={position => pictureAlt([tile.ids, recordCode(tile.id), sighting.via ? null : source.title, sighting.place], position, sighting.media.length)} />
           {#if sighting.via}<span class="badge via">{t('source.foundVia')}</span>{/if}
           {#if sighting.vias.length}<ViaChain vias={sighting.vias} dates={data.dates} label={!sighting.via} pictures />{/if}
           {#if sighting.place}<h3>{sighting.place}</h3>{/if}
@@ -253,14 +260,15 @@
   .facts { display:flex; flex-wrap:wrap; gap:12px 28px; margin:0 } .facts:empty { display:none } dt { color:var(--muted); font-size:12px } dd { margin:2px 0 0; overflow-wrap:anywhere }
   .seen { display:grid; grid-template-columns:110px minmax(0,1fr); gap:20px; align-items:start }
   .record { display:flex; flex-direction:column; align-items:center; gap:4px; color:inherit; text-decoration:none; min-width:0 }
-  .plate { display:grid; place-items:center; width:96px; height:96px; border-radius:8px; background:var(--surface-sunken); overflow:hidden }
+  .plate { display:grid; grid-template:100% / 100%; place-items:center; width:96px; height:96px; border-radius:8px; background:var(--surface-sunken); overflow:hidden }
   .record .ids { max-width:100%; overflow-wrap:anywhere; text-align:center }
   .record:hover .ids { text-decoration:underline }
   .body { gap:10px; min-width:0 }
   .note { margin:0; white-space:pre-wrap; overflow-wrap:anywhere }
   .named-quote { max-width:75ch; margin:0; padding:2px 0 2px 10px; border-left:2px solid var(--line-strong); white-space:pre-wrap; overflow-wrap:anywhere }
   .lineage { gap:12px }
-  .lineage-head { justify-content:space-between; align-items:baseline }
+  .lineage-head, .sightings-head { justify-content:space-between; align-items:baseline }
+  .sort { display:flex; flex-wrap:wrap; gap:4px }
   .lineage-cols { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr)); gap:14px 20px }
   .lineage-col { gap:6px; min-width:0 }
   .lineage-col h3 { font-size:12.5px; color:var(--muted); font-weight:600 }

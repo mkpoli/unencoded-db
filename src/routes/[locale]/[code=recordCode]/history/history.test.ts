@@ -8,7 +8,7 @@ import { openTestDb } from '$lib/server/testdb'
 import { actions, load } from './+page.server'
 
 const fields: EntryFields = { description: null, radical: null, strokes: null, claims: [] }
-const sighting: SightingFields = { place: 'Source', url: null, title: null, author: null, publisher: null, report_date: null, container: null, source_kind: null, publication_kind: null, volume: null, number: null, vias: [], closeness: null, original_date: null, page: null, contexts: null, style: null, types: null, quotes: null, note: null, location: null, lat: null, lng: null }
+const sighting: SightingFields = { place: 'Source', url: null, title: null, author: null, publisher: null, report_date: null, container: null, source_kind: null, publication_kind: null, volume: null, number: null, vias: [], closeness: null, reaction_by: null, reaction_where: null, original_date: null, page: null, contexts: null, style: null, types: null, quotes: null, note: null, location: null, lat: null, lng: null }
 
 test('malformed sighting types are ignored', async () => {
   const { db } = openTestDb()
@@ -53,7 +53,7 @@ test('restores an entry snapshot, rejects stale revisions and protects other rec
   const event = (entry: number, rev: number, revision: number) => {
     const data = new FormData()
     data.set('rev', String(rev)); data.set('revision', String(revision))
-    return { params: { locale: 'en', code: recordCode(entry) }, platform: { env: { DB: db } }, locals: { person }, request: new Request('http://localhost', { method: 'POST', body: data }) } as any
+    return { params: { locale: 'en', code: recordCode(entry) }, platform: { env: { DB: db } }, locals: { person }, url: new URL('http://localhost/?/restore'), request: new Request('http://localhost', { method: 'POST', body: data }) } as any
   }
   const rows = (await load({ params: { locale: 'en', code: recordCode(id) }, platform: { env: { DB: db } } } as any) as any).rows
   const create = rows.find((row: any) => row.kind === 'create')
@@ -92,7 +92,7 @@ test('restores visible sighting text, preserving the current pictures and checki
   const event = (rev: number, revision: number, sightingId = seen.id) => {
     const data = new FormData()
     data.set('rev', String(rev)); data.set('revision', String(revision)); data.set('sighting', String(sightingId))
-    return { ...loadEvent(id), locals: { person }, request: new Request('http://localhost', { method: 'POST', body: data }) } as any
+    return { ...loadEvent(id), locals: { person }, url: new URL('http://localhost/?/restore'), request: new Request('http://localhost', { method: 'POST', body: data }) } as any
   }
   const restore = actions.restore as (event: any) => Promise<any>
   await expect(restore(event(2, foreign.id))).rejects.toMatchObject({ status: 404 })
@@ -149,7 +149,7 @@ test('restoring an entry snapshot brings its claims back', async () => {
   expect(rows.find((row: any) => row.kind === 'create').fields.claims).toEqual(before.claims)
   const data = new FormData(); data.set('rev', '2'); data.set('revision', String(rows.find((row: any) => row.kind === 'create').id))
   const restore = actions.restore as (event: any) => Promise<any>
-  await expect(restore({ params: { locale: 'en', code: recordCode(id) }, platform: { env: { DB: db } }, locals: { person }, request: new Request('http://localhost', { method: 'POST', body: data }) })).rejects.toMatchObject({ status: 303 })
+  await expect(restore({ params: { locale: 'en', code: recordCode(id) }, platform: { env: { DB: db } }, locals: { person }, url: new URL('http://localhost/?/restore'), request: new Request('http://localhost', { method: 'POST', body: data }) })).rejects.toMatchObject({ status: 303 })
   const found = (await getEntry(db, id))!
   expect(found.claims).toEqual(before.claims)
   expect(found.entry.ids).toBe('⿰亻木')
@@ -166,7 +166,7 @@ test('a moderator redacts a past version, and it can no longer be restored or re
   const act = (action: 'redact' | 'restore', revision: number, rev = 2, moderator = true) => {
     const data = new FormData()
     data.set('revision', String(revision)); data.set('rev', String(rev)); data.set('summary', 'personal data')
-    return (actions[action] as (event: any) => Promise<any>)({ ...loadEvent, locals: { person: { ...person, moderator, banned: false } }, request: new Request('http://localhost', { method: 'POST', body: data }), cookies: { set() {} }, getClientAddress: () => '127.0.0.1' })
+    return (actions[action] as (event: any) => Promise<any>)({ ...loadEvent, locals: { person: { ...person, moderator, banned: false } }, url: new URL('http://localhost/?/restore'), request: new Request('http://localhost', { method: 'POST', body: data }), cookies: { set() {} }, getClientAddress: () => '127.0.0.1' })
   }
   await expect(act('redact', create.id, 2, false)).rejects.toMatchObject({ status: 403 })
   const current = (await load(loadEvent) as any).rows.find((row: any) => row.kind === 'edit')
@@ -192,7 +192,7 @@ test('a restore that would leave evidence with no picture, link or place is refu
   const first = (await load(loadEvent) as any).rows.find((r: any) => r.kind === 'sighting')
   const data = new FormData(); data.set('rev', '2'); data.set('revision', String(first.id)); data.set('sighting', String(seen.id))
   const restore = actions.restore as (event: any) => Promise<any>
-  expect(await restore({ ...loadEvent, locals: { person }, request: new Request('http://localhost', { method: 'POST', body: data }) })).toMatchObject({ status: 400, data: { error: 'evidence' } })
+  expect(await restore({ ...loadEvent, locals: { person }, url: new URL('http://localhost/?/restore'), request: new Request('http://localhost', { method: 'POST', body: data }) })).toMatchObject({ status: 400, data: { error: 'evidence' } })
 })
 
 test('thanking for a change tells its writer and marks it thanked for the reader', async () => {
@@ -210,4 +210,85 @@ test('thanking for a change tells its writer and marks it thanked for the reader
   expect((await seen(reader)).thanked).toEqual([1])
   expect((await seen(writer)).thanked).toEqual([])
   expect((await db.prepare('SELECT COUNT(*) AS n FROM notifications WHERE person = ? AND thank_id IS NOT NULL').bind(writer.id).first<{ n: number }>())!.n).toBe(1)
+})
+
+test('edited revisions carry their previous snapshot unless the predecessor was redacted', async () => {
+  const { db } = openTestDb()
+  const who = { actor: (await createPerson(db)).id, ip: null }
+  const id = await createEntry(db, { ...fields, description: 'v1' }, sighting, [], who)
+  const seen = (await getEntry(db, id))!.sightings[0]
+  await editEntry(db, id, 1, { ...fields, description: 'v2' }, who, 'edit entry')
+  await editSighting(db, seen.id, 1, { ...sighting, place: 'Updated place' }, [], who, 'edit sighting', id)
+
+  const loadEvent = { params: { locale: 'en', code: recordCode(id) }, platform: { env: { DB: db } } } as any
+  const rows = (await load(loadEvent) as any).rows
+  const sightingEdit = rows.find((r: any) => r.kind === 'sighting_edit')
+  const entryEdit = rows.find((r: any) => r.kind === 'edit')
+  const entryCreate = rows.find((r: any) => r.kind === 'create')
+
+  expect(entryCreate.prevFields).toBeNull()
+  expect(entryEdit.prevFields).toEqual({ ...fields, description: 'v1' })
+  expect(sightingEdit.prevSightingFields).toEqual(sighting)
+
+  // Redacting r1 prevents r2 from exposing r1 as prevFields.
+  await redactRevision(db, id, entryCreate.id, who, 'removed')
+  const afterRedact = (await load(loadEvent) as any).rows
+  expect(afterRedact.find((r: any) => r.id === entryEdit.id).prevFields).toBeNull()
+})
+
+test('EXPLAIN QUERY PLAN verifies previous-snapshot lookups use partial snapshot indexes', async () => {
+  const { db, raw } = openTestDb()
+  const who = { actor: (await createPerson(db)).id, ip: null }
+  const id = await createEntry(db, { ...fields, description: 'v1' }, sighting, [], who)
+  const seen = (await getEntry(db, id))!.sightings[0]
+  await editEntry(db, id, 1, { ...fields, description: 'v2' }, who, null)
+  await editSighting(db, seen.id, 1, { ...sighting, place: 'v2' }, [], who, null, id)
+
+  const entrySql = `
+    SELECT CAST(json_extract(q.value, '$.id') AS INTEGER) AS for_id,
+           p.sighting_id, p.kind, p.snapshot, p.redacted_at
+    FROM json_each(?) q
+    JOIN revisions p ON p.id = (
+      SELECT r.id FROM revisions r
+      WHERE r.entry_id = CAST(json_extract(q.value, '$.entry_id') AS INTEGER)
+        AND r.id < CAST(json_extract(q.value, '$.id') AS INTEGER)
+        AND r.sighting_id IS NULL
+        AND r.kind IN ('create','edit','revert','merge','unmerge')
+      ORDER BY r.id DESC LIMIT 1
+    )
+  `
+  const sightingSql = `
+    SELECT CAST(json_extract(q.value, '$.id') AS INTEGER) AS for_id,
+           p.sighting_id, p.kind, p.snapshot, p.redacted_at
+    FROM json_each(?) q
+    JOIN revisions p ON p.id = (
+      SELECT r.id FROM revisions r
+      WHERE r.entry_id = CAST(json_extract(q.value, '$.entry_id') AS INTEGER)
+        AND r.sighting_id = CAST(json_extract(q.value, '$.sighting_id') AS INTEGER)
+        AND r.id < CAST(json_extract(q.value, '$.id') AS INTEGER)
+        AND r.sighting_id IS NOT NULL
+        AND r.kind IN ('sighting','sighting_edit')
+      ORDER BY r.id DESC LIMIT 1
+    )
+  `
+  const entryParam = JSON.stringify([{ id: 3, entry_id: id, sighting_id: null }])
+  const sightingParam = JSON.stringify([{ id: 4, entry_id: id, sighting_id: seen.id }])
+
+  const entryPlan = (raw.query(`EXPLAIN QUERY PLAN ${entrySql}`).all(entryParam) as { detail: string }[]).map(r => r.detail).join('\n')
+  expect(entryPlan).toContain('USING INDEX revisions_entry_snapshots')
+  expect(entryPlan).not.toMatch(/\bSCAN r\b/)
+  expect(entryPlan).not.toMatch(/USE TEMP B-TREE/)
+
+  const sightingPlan = (raw.query(`EXPLAIN QUERY PLAN ${sightingSql}`).all(sightingParam) as { detail: string }[]).map(r => r.detail).join('\n')
+  expect(sightingPlan).toContain('USING INDEX revisions_sighting_snapshots')
+  expect(sightingPlan).not.toMatch(/\bSCAN r\b/)
+  expect(sightingPlan).not.toMatch(/USE TEMP B-TREE/)
+
+  // Guard proof: dropping each partial index degrades the respective plan.
+  const missing = openTestDb()
+  missing.raw.exec('DROP INDEX revisions_entry_snapshots; DROP INDEX revisions_sighting_snapshots')
+  const degradedEntry = (missing.raw.query(`EXPLAIN QUERY PLAN ${entrySql}`).all(entryParam) as { detail: string }[]).map(r => r.detail).join('\n')
+  const degradedSighting = (missing.raw.query(`EXPLAIN QUERY PLAN ${sightingSql}`).all(sightingParam) as { detail: string }[]).map(r => r.detail).join('\n')
+  expect(degradedEntry).not.toContain('revisions_entry_snapshots')
+  expect(degradedSighting).not.toContain('revisions_sighting_snapshots')
 })

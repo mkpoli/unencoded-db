@@ -72,6 +72,8 @@ test('concurrent restores from the same revision have one winner', async () => {
 
 test('rolls back the sighting and journal if reindexing fails', async () => {
   const { db, raw, who, id, sighting } = await fixture()
+  // A row the save has to take away, so the index write has something to fail on.
+  raw.query("INSERT INTO entry_tags(tag, entry_id) VALUES ('w:stale', ?)").run(id)
   raw.exec("CREATE TRIGGER fail_restore_index BEFORE DELETE ON entry_tags BEGIN SELECT RAISE(ABORT, 'index failure'); END")
   await expect(restoreSighting(db, id, sighting, 1, seen('restored'), who, 1)).rejects.toThrow('index failure')
   expect((await getEntry(db, id))!.sightings[0]).toMatchObject({ place: 'original', rev: 1 })
