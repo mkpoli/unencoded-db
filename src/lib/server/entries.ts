@@ -979,9 +979,10 @@ const sightingSnapshot = (row: SightingFields, media: readonly StoredImage[]) =>
 })
 
 export type Who = { actor: string; ip: string | null }
+const ACTOR_IS_AGENT = 'COALESCE((SELECT agent FROM people WHERE id = ?), 0)'
 function revision(db: D1Database, who: Who, row: { entry: number; sighting?: number | null; kind: string; rev: number; snapshot: string; summary?: string | null }) {
-  return db.prepare('INSERT INTO revisions(entry_id, sighting_id, kind, rev, snapshot, summary, actor, at, ip_hash) VALUES(?,?,?,?,?,?,?,?,?)')
-    .bind(row.entry, row.sighting ?? null, row.kind, row.rev, row.snapshot, row.summary ?? null, who.actor, now(), who.ip)
+  return db.prepare(`INSERT INTO revisions(entry_id, sighting_id, kind, rev, snapshot, summary, actor, agent, at, ip_hash) VALUES(?,?,?,?,?,?,?,${ACTOR_IS_AGENT},?,?)`)
+    .bind(row.entry, row.sighting ?? null, row.kind, row.rev, row.snapshot, row.summary ?? null, who.actor, who.actor, now(), who.ip)
 }
 
 // ---------- Writes ----------
@@ -1057,16 +1058,16 @@ export async function createEntry(db: D1Database, fields: EntryFields, sighting:
       guard,
       ...dates.save,
       insertClaims(db, ENTRY_SEQ, claims),
-      db.prepare(`INSERT INTO revisions(entry_id, kind, rev, snapshot, actor, at, ip_hash) VALUES(${ENTRY_SEQ}, 'create', 1, ?, ?, ?, ?)`)
-        .bind(entrySnapshot({ ...fields, claims }), who.actor, at, who.ip),
+      db.prepare(`INSERT INTO revisions(entry_id, kind, rev, snapshot, actor, agent, at, ip_hash) VALUES(${ENTRY_SEQ}, 'create', 1, ?, ?, ${ACTOR_IS_AGENT}, ?, ?)`)
+        .bind(entrySnapshot({ ...fields, claims }), who.actor, who.actor, at, who.ip),
       ...drafts.flatMap((draft, index) => [
         ...sources[index].statements,
         db.prepare(`INSERT INTO sightings(entry_id, first_entry, source_id, ${OCCURRENCE_COLUMNS}, page_order, char_order, created_by, created_at, updated_at) VALUES(${ENTRY_SEQ}, ${ENTRY_SEQ}, ${SOURCE_ID}, ${OCCURRENCE_MARKS}, ?, ?, ?, ?, ?)`)
           .bind(sources[index].hash, ...OCCURRENCE_FIELDS.map(field => draft.fields[field] ?? null), pageOrderOf(draft.fields.page), charOrderOf(draft.media), who.actor, at, at),
         ...insertVias(db, SIGHTING_SEQ, sources[index].vias),
         insertMedia(db, SIGHTING_SEQ, draft.media),
-        db.prepare(`INSERT INTO revisions(entry_id, sighting_id, kind, rev, snapshot, actor, at, ip_hash) VALUES(${ENTRY_SEQ}, ${SIGHTING_SEQ}, 'sighting', 1, ?, ?, ?, ?)`)
-          .bind(sightingSnapshot(draft.fields, draft.media), who.actor, at, who.ip),
+        db.prepare(`INSERT INTO revisions(entry_id, sighting_id, kind, rev, snapshot, actor, agent, at, ip_hash) VALUES(${ENTRY_SEQ}, ${SIGHTING_SEQ}, 'sighting', 1, ?, ?, ${ACTOR_IS_AGENT}, ?, ?)`)
+          .bind(sightingSnapshot(draft.fields, draft.media), who.actor, who.actor, at, who.ip),
       ]),
       ...sources.flatMap((source, index) => insertBatchCites(db, index + 1, source.cites)),
       ...(hasDraftCites ? [db.prepare(CITES_IN_SNAPSHOT)] : []),
@@ -1342,8 +1343,8 @@ export async function addSighting(db: D1Database, id: number, fields: SightingFi
           fulfillStatements.push(
             db.prepare('UPDATE sightings SET rev = ?, updated_at = ? WHERE id = ? AND rev = ? AND hidden_at IS NULL').bind(citer.rev + 1, at, citer.id, citer.rev),
             checkChanged(db, id, who),
-            db.prepare(`INSERT INTO revisions(entry_id, sighting_id, kind, rev, snapshot, summary, actor, at, ip_hash) VALUES(?, ?, 'sighting_edit', ?, json_set(?, ${setPairs}), NULL, ?, ?, ?)`)
-              .bind(id, citer.id, citer.rev + 1, baseSnapshot, who.actor, at, who.ip),
+            db.prepare(`INSERT INTO revisions(entry_id, sighting_id, kind, rev, snapshot, summary, actor, agent, at, ip_hash) VALUES(?, ?, 'sighting_edit', ?, json_set(?, ${setPairs}), NULL, ?, ${ACTOR_IS_AGENT}, ?, ?)`)
+              .bind(id, citer.id, citer.rev + 1, baseSnapshot, who.actor, who.actor, at, who.ip),
           )
         }
       }
@@ -1370,8 +1371,8 @@ export async function addSighting(db: D1Database, id: number, fields: SightingFi
         ...insertCites(db, SIGHTING_SEQ, source.cites),
         insertMedia(db, SIGHTING_SEQ, media),
         db.prepare('UPDATE entries SET updated_at = ? WHERE id = ?').bind(at, id),
-        db.prepare(`INSERT INTO revisions(entry_id, sighting_id, kind, rev, snapshot, actor, at, ip_hash) VALUES(?, ${SIGHTING_SEQ}, 'sighting', 1, ?, ?, ?, ?)`)
-          .bind(id, sightingSnapshot(fields, media), who.actor, at, who.ip),
+        db.prepare(`INSERT INTO revisions(entry_id, sighting_id, kind, rev, snapshot, actor, agent, at, ip_hash) VALUES(?, ${SIGHTING_SEQ}, 'sighting', 1, ?, ?, ${ACTOR_IS_AGENT}, ?, ?)`)
+          .bind(id, sightingSnapshot(fields, media), who.actor, who.actor, at, who.ip),
         ...fulfillStatements,
         ...index,
         recount(db, id, fulfilledAny && fulfillSourceId ? [fulfillSourceId] : []),
