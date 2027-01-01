@@ -433,7 +433,7 @@
   "entry.earliest": "Earliest evidence here",
   "entry.earliestReport": "Earliest report here",
   "earliest.secondary": "Secondary source",
-  "earliest.secondhand.hint": "No primary evidence here has a date. This is the year of the source that reports the form.",
+  "earliest.secondhand.hint": "No primary evidence here has a readable date. This is the year of the source that reports the form.",
   "entry.structure": "Structural analysis",
   "entry.explanation": "Character explanation",
   "entry.addFormation": "Add formation analysis",

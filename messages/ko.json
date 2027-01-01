@@ -433,7 +433,7 @@
   "entry.earliest": "등록된 가장 이른 증거",
   "entry.earliestReport": "등록된 가장 이른 보고",
   "earliest.secondary": "2차 자료",
-  "earliest.secondhand.hint": "연대가 밝혀진 1차 자료가 등록되어 있지 않습니다. 이 연도는 해당 자형을 보고한 자료의 연도입니다.",
+  "earliest.secondhand.hint": "연대를 읽어낼 수 있는 1차 자료가 등록되어 있지 않습니다. 이 연도는 해당 자형을 보고한 자료의 연도입니다.",
   "entry.structure": "자형 분석",
   "entry.explanation": "문자 해설",
   "entry.addFormation": "조자법 추가",
