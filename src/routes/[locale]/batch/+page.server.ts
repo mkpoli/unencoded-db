@@ -294,6 +294,11 @@ export const actions: Actions = {
         values: { ...values, rows: failed.map(item => item.input) },
       })
     }
-    redirect(303, `/${event.params.locale}/${batchImport ? `imports/${batchImport.id}` : recordCode(first)}`)
+    // An import holds nothing to show while its records wait.
+    const savedIds = [...new Set(touched)]
+    const waiting = batchImport && savedIds.length
+      ? await DB.prepare(`SELECT check_id FROM entries WHERE id IN (${savedIds.map(() => '?').join(', ')}) AND import_id = ? AND check_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM entries WHERE import_id = ? AND check_id IS NULL AND hidden_at IS NULL AND merged_into IS NULL) ORDER BY id DESC LIMIT 1`).bind(...savedIds, batchImport.id, batchImport.id).first<{ check_id: number }>()
+      : null
+    redirect(303, `/${event.params.locale}/${waiting ? `imports/checks/${waiting.check_id}` : batchImport ? `imports/${batchImport.id}` : recordCode(first)}`)
   },
 }

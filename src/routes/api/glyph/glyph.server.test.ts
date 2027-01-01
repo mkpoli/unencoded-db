@@ -2,6 +2,7 @@ import { afterEach, expect, test } from 'bun:test'
 import { gzipSync } from 'node:zlib'
 import { composerDrawing, type GlyphStyle } from '$lib/composer'
 import { openTestDb } from '$lib/server/testdb'
+import { createPerson, startSession } from '$lib/server/people'
 import { hashHex } from '$lib/server/image'
 import { GET as glyph } from './+server'
 
@@ -20,9 +21,9 @@ function fixture() {
     get: async (name: string) => drawings.has(name) ? { text: async () => drawings.get(name)! } : null,
     put: async (name: string, value: string) => { drawings.set(name, value) },
   }
-  const event = (query: string) => ({ url: new URL(`https://example.test/api/glyph?${query}`), platform: { env: { DB: db, MEDIA: bucket } } }) as any
+  const event = (query: string, token?: string) => ({ cookies: { get: () => token }, url: new URL(`https://example.test/api/glyph?${query}`), platform: { env: { DB: db, MEDIA: bucket } } }) as any
   const cache = async (name: string, style: GlyphStyle = 'sans', parts = false) => drawings.set(`glyphs/${composerDrawing(style, name.includes('\n') || parts, parts)}/${await hashHex(name)}.txt`, parts ? '<g data-part="0"/>' : 'M0 0')
-  return { raw, event, cache }
+  return { db, raw, event, cache }
 }
 
 const ask = (ids: string, layout = '', style: GlyphStyle = 'sans', parts = false) => `ids=${encodeURIComponent(ids)}&style=${style}&v=${encodeURIComponent(composerDrawing(style, Boolean(layout) || parts, parts))}${layout ? `&layout=${encodeURIComponent(layout)}` : ''}${parts ? '&parts=1' : ''}`
@@ -207,4 +208,20 @@ test('a character of a working set draws in its plain form, and only once its li
   expect(drawn.headers.get('cache-control')).toBe('public, max-age=31536000, immutable')
   expect((await glyph(from(ask(listed, layout), lists))).status).toBe(404)
   expect((await glyph(from(ask(unlisted), lists))).status).toBe(404)
+})
+
+test('a record that waits draws for its contributor and moderators alone, and is remembered nowhere', async () => {
+  const { db, raw, event, cache } = fixture()
+  await cache(first)
+  const [maker, moderator, stranger] = await Promise.all([createPerson(db), createPerson(db), createPerson(db)])
+  raw.exec(`UPDATE people SET role = 'moderator' WHERE id = '${moderator.id}';
+    INSERT INTO checks(id, person, by, note, at) VALUES(1, '${maker.id}', '${moderator.id}', 'Sources', '2026');
+    UPDATE entries SET hidden_at = '2026', check_id = 1 WHERE id = 2`)
+  for (const person of [maker, moderator]) {
+    const response = await glyph(event(ask(first), await startSession(db, person.id)))
+    expect(response.status).toBe(200)
+    expect(response.headers.get('cache-control')).toBe('no-store')
+  }
+  expect((await glyph(event(ask(first), await startSession(db, stranger.id)))).status).toBe(404)
+  expect((await glyph(event(ask(first)))).status).toBe(404)
 })

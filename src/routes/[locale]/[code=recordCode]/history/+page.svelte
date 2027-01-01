@@ -7,7 +7,7 @@
   let { data, form } = $props()
 </script>
 
-<Seo noindex={data.removedEntry || data.merged} title={t('history.title', { id: recordCode(data.id) })} image={href(`/${recordCode(data.id)}/card.png?view=history&v=${encodeURIComponent(data.updated_at)}`)} />
+<Seo noindex={data.removedEntry || data.merged || data.waiting} title={t('history.title', { id: recordCode(data.id) })} image={href(`/${recordCode(data.id)}/card.png?view=history&v=${encodeURIComponent(data.updated_at)}`)} />
 <div class="page narrow stack">
   <a class="text-link back" href={href(`/${recordCode(data.id)}`)}>← {t('history.back')}</a>
   <h1>{t('history.title', { id: recordCode(data.id) })}</h1>
@@ -42,7 +42,7 @@
       </ul>
     </section>
   {/if}
-  <HistoryList dates={data.dates} rows={data.rows} tags={data.tags} currentRev={data.rev} duplicates={data.duplicates} locked={data.locked} restore={!data.removedEntry && !data.merged} thanked={form && 'thanked' in form && form.thanked ? [...data.thanked, form.thanked] : data.thanked} viewer={data.person?.id ?? null} thank={!data.removedEntry && !data.merged} redact={Boolean(data.person?.moderator)} empty={t('history.empty')} next={data.next} />
+  <HistoryList dates={data.dates} rows={data.rows} tags={data.tags} currentRev={data.rev} duplicates={data.duplicates} locked={data.locked} restore={!data.removedEntry && !data.merged} thanked={form && 'thanked' in form && form.thanked ? [...data.thanked, form.thanked] : data.thanked} viewer={data.person?.id ?? null} thank={!data.removedEntry && !data.merged && !data.waiting} redact={Boolean(data.person?.moderator)} empty={t('history.empty')} next={data.next} />
 </div>
 
 <style>

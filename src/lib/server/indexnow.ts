@@ -31,8 +31,18 @@ async function citedSources(db: D1Database, entries: readonly number[]): Promise
   return [...sources]
 }
 
-async function send(db: D1Database, key: string, changed: Changed) {
+async function untold(db: D1Database, entries: readonly number[]) {
+  if (!entries.length) return []
+  const { results } = await db.prepare('SELECT id FROM entries WHERE id IN (SELECT value FROM json_each(?)) AND check_id IS NOT NULL').bind(JSON.stringify(entries)).all<{ id: number }>()
+  const waiting = new Set(results.map(row => row.id))
+  return entries.filter(id => !waiting.has(id))
+}
+
+async function send(db: D1Database, key: string, given: Changed) {
   try {
+    // A record that waits for a moderator is told of to nobody.
+    const changed = { ...given, entries: await untold(db, given.entries ?? []) }
+    if (given.entries?.length && !changed.entries.length) return
     const sources = [...(changed.sources ?? []), ...await citedSources(db, changed.entries ?? [])]
     const urlList = indexNowUrls({ entries: changed.entries, sources })
     if (!urlList.length) return

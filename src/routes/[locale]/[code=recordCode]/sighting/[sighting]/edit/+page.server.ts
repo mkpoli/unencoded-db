@@ -1,10 +1,11 @@
 import { error, fail, redirect, type RequestEvent } from '@sveltejs/kit'
 import { recordCode } from '$lib/code'
 import { archiveCited } from '$lib/server/archive'
-import { citesEvidence, editSighting, getEntry, getSighting, linkedSightings, preserveHiddenCites, rawCitesOfSighting, readSightingFields, sightingError, tagSelfMade, SIGHTING_FIELDS, sightingSiblings, syncLinkedSightings, validateCiteTargets, type SightingFields } from '$lib/server/entries'
+import { citesEvidence, editSighting, getEntry, getSighting, linkedSightings, preserveHiddenCites, rawCitesOfSighting, readSightingFields, sightingError, tagSelfMade, SIGHTING_FIELDS, sightingSiblings, syncLinkedSightings, validateCiteTargets, type Entry, type SightingFields } from '$lib/server/entries'
 import { chargeWrites, env, guardWrite, ipHash } from '$lib/server/guard'
 import { citedBy, notifyIndexNow } from '$lib/server/indexnow'
 import { writer } from '$lib/server/people'
+import { closedTo } from '$lib/server/waiting'
 import { MEDIA_MAX } from '$lib/limits'
 import { keptPictures, positiveId, readMarks, readViaPictures, recordIdParam, storeImages, uploadedImages } from '../../../../../_submission.server'
 import type { Actions, PageServerLoad } from './$types'
@@ -13,8 +14,8 @@ async function target(event: RequestEvent) {
   const id = recordIdParam(event.params.code), sightingId = positiveId(event.params.sighting)
   if (!id || !sightingId) error(404)
   const db = env(event).DB
-  const entry = await db.prepare('SELECT hidden_at, merged_into FROM entries WHERE id = ?').bind(id).first<{ hidden_at: string | null; merged_into: number | null }>()
-  if (!entry || entry.hidden_at || entry.merged_into) error(404)
+  const entry = await db.prepare('SELECT hidden_at, merged_into, removed_by, check_id FROM entries WHERE id = ?').bind(id).first<Pick<Entry, 'hidden_at' | 'merged_into' | 'removed_by' | 'check_id'>>()
+  if (!entry || entry.merged_into || await closedTo(db, entry, event.locals.person?.id)) error(404)
   const sighting = await getSighting(db, sightingId)
   if (!sighting || sighting.entry_id !== id || sighting.hidden_at) error(404)
   return { id, sighting }

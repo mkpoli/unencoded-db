@@ -93,8 +93,8 @@ export async function findOrCreateImport(db: D1Database, rawName: string, who: P
 
 export const listImportsStatement = (db: D1Database, after?: number | null) =>
   db.prepare(`SELECT i.id, i.name, i.total, i.pending, i.postponed, i.created_by, i.created_at, ${WHO_IMPORT_COLUMNS}
-    FROM imports i ${WHO_IMPORT}
-    WHERE i.id < ?
+    FROM imports i INDEXED BY imports_shown ${WHO_IMPORT}
+    WHERE i.id < ? AND i.total > 0
     ORDER BY i.id DESC
     LIMIT ?`)
     .bind(after ?? Number.MAX_SAFE_INTEGER, IMPORTS_PAGE + 1)

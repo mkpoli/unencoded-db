@@ -2,7 +2,7 @@
 import { isSourceless } from '$lib/warning'
 import { evidenceError, getEntryRow, putBackEntry, retiredAt, type Who } from './entries'
 import type { Person } from './people'
-import { mayPutBack, retirementOf, retiring } from './retire'
+import { mayPutBack, retirementOf, returning } from './retire'
 
 type Entry = { id: number; hidden_at: string | null; removed_by: string | null; merged_into: number | null }
 
@@ -21,8 +21,8 @@ export const sourceError = (fields: Parameters<typeof evidenceError>[0][number],
 /** After its source was added: puts the number back when the person may, else asks the moderators to. `mark` is
  * the retirement the source was meant for, from `lacksSource`: a later one, perhaps by somebody else, is not undone. */
 export async function restore(db: D1Database, entry: Entry, person: Person | null, who: Who, mark: number): Promise<'back' | 'proposed'> {
-  const by = (await getEntryRow(db, entry.id))?.removed_by ?? null
-  if (by && mayPutBack(await retiring(db, person, by)) && await putBackEntry(db, entry.id, who, mark) === 'done') return 'back'
+  const now = await getEntryRow(db, entry.id)
+  if (now?.removed_by && mayPutBack(await returning(db, person, now)) && await putBackEntry(db, entry.id, who, mark) === 'done') return 'back'
   await db.prepare('INSERT INTO reports(entry_id, reason, reporter, at, put_back) SELECT ?1, \'\', ?2, ?3, 1 WHERE NOT EXISTS (SELECT 1 FROM reports WHERE entry_id = ?1 AND put_back = 1 AND resolved_at IS NULL)')
     .bind(entry.id, who.actor, new Date().toISOString()).run()
   return 'proposed'

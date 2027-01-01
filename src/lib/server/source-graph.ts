@@ -19,6 +19,9 @@ export const SOURCE_FRONTIER_LIMIT = 40
 const PER_NODE_HOP_LIMIT = 40
 
 const LIVE = 'e.hidden_at IS NULL AND e.merged_into IS NULL'
+// A source cited by evidence that is shown, or named by some: one only a record out of sight cites is told to nobody.
+const PUBLIC_SOURCE = `(records > 0 OR EXISTS (SELECT 1 FROM source_citations WHERE citing_source_id = sources.id) OR EXISTS (SELECT 1 FROM source_citations WHERE cited_source_id = sources.id)
+  OR EXISTS (SELECT 1 FROM sighting_cites n INDEXED BY sighting_cites_by_source CROSS JOIN sightings s ON s.id = n.sighting_id CROSS JOIN entries e ON e.id = s.entry_id WHERE n.source_id = sources.id AND s.hidden_at IS NULL AND ${LIVE}))`
 const SOURCE_NODE_COLUMNS = 'id, title, author, publisher, report_date, url, container, source_kind, year, records'
 
 const owned = (owner: number | string) => ({
@@ -165,7 +168,7 @@ const toPeer = ({ quotes_count, edition_count, derived_count, ...rest }: PeerRow
  */
 export async function sourceLineage(db: D1Database, sourceId: number): Promise<SourceLineage> {
   const [selfRes, citesRes, citedByRes] = await db.batch<unknown>([
-    db.prepare(`SELECT ${SOURCE_NODE_COLUMNS} FROM sources WHERE id = ?`).bind(sourceId),
+    db.prepare(`SELECT ${SOURCE_NODE_COLUMNS} FROM sources WHERE id = ? AND ${PUBLIC_SOURCE}`).bind(sourceId),
     db.prepare(`SELECT sc.cited_source_id AS id, sc.records AS shared, sc.quotes_count, sc.edition_count, sc.derived_count,
         c.title, c.author, c.publisher, c.report_date, c.url, c.container, c.source_kind, c.year, c.records
       FROM source_citations sc INDEXED BY source_citations_by_citing
@@ -236,7 +239,7 @@ async function loadSourceNodes(db: D1Database, ids: readonly number[]): Promise<
   const map = new Map<number, SourceGraphNode>()
   if (!ids.length) return map
   const placeholders = ids.map(() => '?').join(', ')
-  const { results } = await db.prepare(`SELECT ${SOURCE_NODE_COLUMNS} FROM sources WHERE id IN (${placeholders})`).bind(...ids).all<SourceGraphNode>()
+  const { results } = await db.prepare(`SELECT ${SOURCE_NODE_COLUMNS} FROM sources WHERE id IN (${placeholders}) AND ${PUBLIC_SOURCE}`).bind(...ids).all<SourceGraphNode>()
   for (const row of results) map.set(row.id, row)
   return map
 }
@@ -271,7 +274,7 @@ export async function sourceGraph(db: D1Database, focusId: number | null = null)
     return { graph: { focusId: null, nodes, edges, truncated }, dates }
   }
 
-  const focus = await db.prepare(`SELECT ${SOURCE_NODE_COLUMNS} FROM sources WHERE id = ?`).bind(focusId).first<SourceGraphNode>()
+  const focus = await db.prepare(`SELECT ${SOURCE_NODE_COLUMNS} FROM sources WHERE id = ? AND ${PUBLIC_SOURCE}`).bind(focusId).first<SourceGraphNode>()
   if (!focus) return null
 
   const nodeIds = new Set<number>([focusId])
@@ -401,7 +404,7 @@ export type SourcePairResult = {
 export async function sourcePairSightings(db: D1Database, citingId: number, citedId: number): Promise<SourcePairResult | null> {
   if (citingId === citedId) return null
   const [sourcesRes, summaryRes, itemsRes] = await db.batch<unknown>([
-    db.prepare(`SELECT ${SOURCE_NODE_COLUMNS} FROM sources WHERE id IN (?, ?)`).bind(citingId, citedId),
+    db.prepare(`SELECT ${SOURCE_NODE_COLUMNS} FROM sources WHERE id IN (?, ?) AND ${PUBLIC_SOURCE}`).bind(citingId, citedId),
     db.prepare(`SELECT records, quotes_count, edition_count, derived_count
       FROM source_citations
       WHERE citing_source_id = ?1 AND cited_source_id = ?2`).bind(citingId, citedId),

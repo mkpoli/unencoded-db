@@ -44,6 +44,8 @@ export const load: PageServerLoad = async (event) => {
     rejectedImportCount(DB, id),
     retiring(DB, event.locals.person),
   ])
+  // One whose records all wait for a moderator is not public yet.
+  if (!batch.total && !rejectedCount) error(404)
   const postponedCount = batch.postponed
   const pendingCount = Math.max(0, batch.pending - postponedCount)
   if (view === 'rejected') {

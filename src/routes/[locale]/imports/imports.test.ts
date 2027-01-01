@@ -195,7 +195,7 @@ test('hiding, unhiding, merging and unmerging imported records keep import count
 
 test('imports index and detail paginate by cursor and reject malformed parameters', async () => {
   const { db, who, add, openIndex, openImport } = await fixture()
-  for (let i = 1; i <= IMPORTS_PAGE + 2; i++) await findOrCreateImport(db, `Import ${i}`, who)
+  for (let i = 1; i <= IMPORTS_PAGE + 2; i++) await add('⿰木木', (await findOrCreateImport(db, `Import ${i}`, who)).id)
   const firstImports = await openIndex()
   expect(firstImports.imports).toHaveLength(IMPORTS_PAGE)
   expect(firstImports.next).toBe(3)
@@ -204,7 +204,7 @@ test('imports index and detail paginate by cursor and reject malformed parameter
   expect(secondImports.next).toBeNull()
 
   const batch = firstImports.imports[0]
-  for (let i = 0; i < IMPORT_ENTRIES_PAGE + 2; i++) await add('⿰山東', batch.id)
+  for (let i = 1; i < IMPORT_ENTRIES_PAGE + 2; i++) await add('⿰山東', batch.id)
   const firstPage = await openImport(batch.id)
   expect(firstPage.entries).toHaveLength(IMPORT_ENTRIES_PAGE)
   expect(firstPage.next).not.toBeNull()

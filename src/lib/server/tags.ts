@@ -11,7 +11,7 @@ const now = () => new Date().toISOString()
 // names each one directly, hidden and merged records too, or whether it has aliases.
 export const TAGS_MAX = 1000
 export const tagsStatement = (db: D1Database, used = false) =>
-  db.prepare(`SELECT c.name, c.label, c.names, c.notes, c.type, c.position, c.rev, c.group_id, COALESCE(t.n, 0) AS n${used ? ", EXISTS (SELECT 1 FROM claims WHERE kind = 'tag' AND value = c.name) OR EXISTS (SELECT 1 FROM tag_aliases WHERE tag = c.name) OR EXISTS (SELECT 1 FROM entry_part_roles WHERE script != '' AND script = c.name) AS used" : ''} FROM tags c LEFT JOIN tag_counts t ON t.tag = 't:' || c.name ORDER BY c.type, c.position, c.name LIMIT ${TAGS_MAX}`)
+  db.prepare(`SELECT c.name, c.label, c.names, c.notes, c.type, c.position, c.rev, c.group_id, COALESCE(t.n, 0) AS n${used ? ", EXISTS (SELECT 1 FROM claims k JOIN entries e ON e.id = k.entry_id WHERE k.kind = 'tag' AND k.value = c.name AND e.check_id IS NULL) OR EXISTS (SELECT 1 FROM tag_aliases WHERE tag = c.name) OR EXISTS (SELECT 1 FROM entry_part_roles WHERE script != '' AND script = c.name) AS used" : ''} FROM tags c LEFT JOIN tag_counts t ON t.tag = 't:' || c.name ORDER BY c.type, c.position, c.name LIMIT ${TAGS_MAX}`)
 export const implicationsStatement = (db: D1Database) =>
   db.prepare(`SELECT tag, implies FROM tag_implications ORDER BY tag, implies LIMIT ${TAGS_MAX * TAG_IMPLIES_MAX}`)
 
@@ -105,9 +105,9 @@ const NEXT_POSITION = '(SELECT COALESCE(MAX(position) + 1, 0) FROM tags WHERE ty
 export type NewTag = { name: string; type?: string | null; group?: number | null; implies?: readonly string[] }
 export type TagCreateResult = { ok: true; value: string; created: boolean } | { ok: false; code: 'invalid' | 'target' | 'depth' | 'limit' | 'conflict' }
 
-function inserted(db: D1Database, input: { name: string; label: string; type: TagType; group: number | null; implies: readonly string[]; position?: number; names?: Names; notes?: Names }, who: Who, after: Record<string, unknown> = {}) {
+function insertion(db: D1Database, input: { name: string; label: string; type: TagType; group: number | null; implies: readonly string[]; position?: number; names?: Names; notes?: Names }, who: Who, after: Record<string, unknown> = {}) {
   const targets = JSON.stringify(input.implies)
-  return landed(db, [
+  return [
     db.prepare(`INSERT OR IGNORE INTO tags(name, label, names, notes, type, group_id, position, rev, created_by, created_at)
       SELECT ?1, ?2, ?9, ?10, ?3, ?7, COALESCE(?8, ${NEXT_POSITION.replace('?', '?3')}), ${STAMP}, ?4, ?5
       WHERE NOT EXISTS (SELECT 1 FROM tags WHERE name IN (?1, ?2) OR label IN (?1, ?2))
@@ -120,7 +120,7 @@ function inserted(db: D1Database, input: { name: string; label: string; type: Ta
         SELECT ?1, value FROM json_each(?2) WHERE ${stamped('?1')}`).bind(input.name, targets),
     ] : []),
     logEntry(db, stamped('?1'), input.name, 'create', null, { label: input.label, type: input.type, ...(input.group !== null ? { group: input.group } : {}), ...(input.implies.length ? { implies: input.implies } : {}), ...after }, who),
-  ])
+  ]
 }
 
 /**
@@ -128,9 +128,17 @@ function inserted(db: D1Database, input: { name: string; label: string; type: Ta
  * existing tag's name or label resolves to that tag and adds nothing. A group decides the type.
  */
 export async function createTag(db: D1Database, tags: readonly Tag[], input: NewTag, who: Who, groups: readonly TagGroup[] = []): Promise<TagCreateResult> {
+  const read = prepareTag(db, tags, input, who, groups)
+  if (!read.ok) return read
+  const { value, make } = read
+  return !make.length || await landed(db, make) ? { ok: true, value, created: make.length > 0 } : { ok: false, code: 'conflict' }
+}
+
+/** Reads a new tag and gives the statements that make it, none for one there is: for a batch that saves what bears it. */
+export function prepareTag(db: D1Database, tags: readonly Tag[], input: NewTag, who: Who, groups: readonly TagGroup[] = []): { ok: true; value: string; make: D1PreparedStatement[] } | Extract<TagCreateResult, { ok: false }> {
   const value = cleanTag(input.name, tags)
   if (!value) return { ok: false, code: 'invalid' }
-  if (tags.some(tag => tag.name === value)) return { ok: true, value, created: false }
+  if (tags.some(tag => tag.name === value)) return { ok: true, value, make: [] }
   const group = input.group == null ? null : groups.find(item => item.id === input.group)
   if (group === undefined) return { ok: false, code: 'target' }
   const type = group ? group.type : input.type ? (isTagType(input.type) ? input.type : null) : 'general'
@@ -147,18 +155,18 @@ export async function createTag(db: D1Database, tags: readonly Tag[], input: New
     if (refusal) return { ok: false, code: 'target' }
     synthetic[synthetic.length - 1].implies.push(target)
   }
-  return await inserted(db, { name: value, label: value, type, group: group?.id ?? null, implies }, who) ? { ok: true, value, created: true } : { ok: false, code: 'conflict' }
+  return { ok: true, value, make: insertion(db, { name: value, label: value, type, group: group?.id ?? null, implies }, who) }
 }
 
-/** Gives every tag a record names that has no row yet a place under `general`, so each is typed and indexed. */
-export async function ensureTags(db: D1Database, values: readonly string[], who: Who) {
+/** Statements that give every tag named that has no row yet a place under `general`: for the batch that saves what bears them. */
+export function tagsMade(db: D1Database, values: readonly string[], who: Pick<Who, 'actor'>) {
   const named = [...new Set(values)]
-  if (!named.length) return
+  if (!named.length) return []
   const missing = `SELECT value, key FROM json_each(?1) WHERE NOT EXISTS (SELECT 1 FROM tags WHERE name = value OR label = value) AND NOT EXISTS (SELECT 1 FROM tag_aliases WHERE alias = value)`
-  await db.batch([
+  return [
     db.prepare(`INSERT INTO tag_changes(name, kind, before, after, actor, at) SELECT value, 'create', NULL, json_object('label', value, 'type', 'general'), ?2, ?3 FROM (${missing})`).bind(JSON.stringify(named), who.actor, now()),
     db.prepare(`INSERT OR IGNORE INTO tags(name, label, type, position, created_by, created_at) SELECT value, value, 'general', ${NEXT_POSITION.replace('?', "'general'")} + key, ?2, ?3 FROM (${missing})`).bind(JSON.stringify(named), who.actor, now()),
-  ])
+  ]
 }
 
 export type ChangeCode = 'missing' | 'invalid' | 'target' | 'cycle' | 'depth' | 'limit' | 'exists' | 'aliased' | 'used' | 'conflict' | 'too_large' | 'slow'
@@ -712,7 +720,7 @@ export async function undoTagChange(db: D1Database, state: { tags: readonly Tag[
       const group = known(typeof before.group === 'number' ? before.group : null)
       const implies = Array.isArray(before.implies) ? before.implies.filter(target => tags.some(tag => tag.name === target)) : []
       if (tags.some(tag => [tag.name, tag.label].some(taken => taken === change.name || taken === label))) return refused('exists')
-      return await inserted(db, { name: change.name, label, type: group === null ? type : groups.find(item => item.id === group)!.type, group, implies, position: before.position, names: before.names, notes: before.notes }, who, { undo: id }) ? { ok: true } : refused('conflict')
+      return await landed(db, insertion(db, { name: change.name, label, type: group === null ? type : groups.find(item => item.id === group)!.type, group, implies, position: before.position, names: before.names, notes: before.notes }, who, { undo: id })) ? { ok: true } : refused('conflict')
     }
     default: return refused('invalid')
   }

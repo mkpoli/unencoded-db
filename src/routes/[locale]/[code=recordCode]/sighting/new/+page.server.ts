@@ -7,6 +7,7 @@ import { holdOf } from '$lib/server/hold'
 import { notifyIndexNow } from '$lib/server/indexnow'
 import { lacksSource, restore, sourceError } from '$lib/server/restore'
 import { writer } from '$lib/server/people'
+import { closedTo, unseenBy } from '$lib/server/waiting'
 import { loadSightingSeed, positiveId, readViaPictures, recordIdParam, storeImages, uploadedImages } from '../../../../_submission.server'
 import type { Actions, PageServerLoad } from './$types'
 
@@ -18,9 +19,10 @@ export const load: PageServerLoad = async (event) => {
   if (!id) error(404)
   const { DB } = env(event)
   const found = await getEntry(DB, id)
-  if (!found || found.entry.merged_into || (found.entry.hidden_at && !await lacksSource(DB, found.entry))) error(404)
+  if (!found || found.entry.merged_into) error(404)
   // What a retired record holds is not shown here either.
-  const retired = Boolean(found.entry.hidden_at)
+  const retired = await closedTo(DB, found.entry, event.locals.person?.id)
+  if (retired && (await unseenBy(DB, found.entry, event.locals.person?.id) || await lacksSource(DB, found.entry) === null)) error(404)
   const fulfillId = retired ? null : positiveId(event.url.searchParams.get('fulfills'))
   const [loaded, fulfill] = await Promise.all([
     loadSightingSeed(DB, event.url.searchParams.get('sighting')),
@@ -40,9 +42,9 @@ export const actions: Actions = {
     const found = await getEntry(DB, id)
     if (!found || found.entry.merged_into) error(404)
     // A number retired for want of a source takes one, and comes back with it.
-    const retired = Boolean(found.entry.hidden_at)
+    const retired = await closedTo(DB, found.entry, event.locals.person?.id)
     const mark = retired ? await lacksSource(DB, found.entry) : null
-    if (retired && mark === null) error(404)
+    if (retired && (mark === null || await unseenBy(DB, found.entry, event.locals.person?.id))) error(404)
     // Whoever is paused adds a source, not merely one more place.
     const strict = retired || Boolean(event.locals.person && !event.locals.person.moderator && await holdOf(DB, event.locals.person))
     const form = await event.request.formData()

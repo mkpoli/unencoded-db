@@ -26,7 +26,7 @@ export const maySource = (hold: Hold, record: number) => hold.kind === 'pause' &
  * edit. Those who were here before the hold go on as they are. */
 export async function addressHeld(db: D1Database, ipHash: string | null, person: Pick<Person, 'id' | 'atlas'> | null) {
   if (!ipHash || person?.atlas) return false
-  return Boolean(await db.prepare(`SELECT 1 FROM holds h WHERE h.ip_hash = ?1 AND ${STANDS} AND NOT EXISTS (SELECT 1 FROM people WHERE id = ?3 AND created_at < h.at) LIMIT 1`).bind(ipHash, now(), person?.id ?? null).first())
+  return Boolean(await db.prepare(`SELECT 1 FROM (SELECT h.at FROM holds h WHERE h.ip_hash = ?1 AND ${STANDS} UNION ALL SELECT at FROM checks WHERE ip_hash = ?1 AND ended_at IS NULL) h WHERE NOT EXISTS (SELECT 1 FROM people WHERE id = ?3 AND created_at < h.at) LIMIT 1`).bind(ipHash, now(), person?.id ?? null).first())
 }
 
 export type HoldRefusal = 'missing' | 'moderator' | 'warning' | 'held'
@@ -53,8 +53,15 @@ export async function endHold(db: D1Database, id: number, person: string, by: Pe
 }
 
 /** What a person who joins another brings along: being held does not end by signing in. */
-export const joinHolds = (db: D1Database, from: string, into: string) =>
-  [db.prepare('UPDATE holds SET person = ?2 WHERE person = ?1 AND EXISTS (SELECT 1 FROM people WHERE id = ?1 AND merged_into = ?2)').bind(from, into)]
+export const joinHolds = (db: D1Database, from: string, into: string) => {
+  const joined = 'EXISTS (SELECT 1 FROM people WHERE id = ?1 AND merged_into = ?2)'
+  return [
+    db.prepare(`UPDATE holds SET person = ?2 WHERE person = ?1 AND ${joined}`).bind(from, into),
+    // When both accounts hold an active check, end the source's check before moving it so one person never holds two active checks.
+    db.prepare(`UPDATE checks SET ended_at = ?3 WHERE person = ?1 AND ended_at IS NULL AND ${joined} AND EXISTS (SELECT 1 FROM checks WHERE person = ?2 AND ended_at IS NULL)`).bind(from, into, now()),
+    db.prepare(`UPDATE checks SET person = ?2 WHERE person = ?1 AND ${joined}`).bind(from, into),
+  ]
+}
 
 export const HOLDS_PAGE = 50
 /** Holds from the newest down, of everybody or of one person: for moderators. */

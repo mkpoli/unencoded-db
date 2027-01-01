@@ -20,6 +20,12 @@ export async function retiring(db: D1Database, person: Person | null | undefined
   return { may: !person.banned && (person.moderator || (person.atlas && changes > RETIRE_OVER)), changes, signedIn: person.atlas, own: !person.banned && Boolean(row?.own) }
 }
 
+/** What a person may do about a number out of use. One a moderator did not pass was never shown: only a moderator puts it back. */
+export async function returning(db: D1Database, person: Person | null | undefined, entry: { removed_by: string | null; check_id: number | null }) {
+  const standing = await retiring(db, person, entry.removed_by)
+  return entry.check_id === null || person?.moderator ? standing : { ...standing, may: false, own: false }
+}
+
 /** Whoever may retire a number may put any back, and so may the person who retired this one. */
 export const mayPutBack = (standing: Retiring) => standing.may || standing.own
 
@@ -55,7 +61,7 @@ type Stored<T> = T & { reason: string | null; redacted: number }
 // Numbers out of use, each scan kept to its own partial index: the records a contributor removed, and the ones
 // merged into another. What a moderator hid is neither, nor what was merged into such a record.
 const RETIRED = (where: string) => `WITH retired AS (
-    SELECT id, ids, layout, 'removed' AS kind, NULL AS into_id FROM entries INDEXED BY entries_hidden_moderation WHERE hidden_at IS NOT NULL AND removed_by IS NOT NULL AND merged_into IS NULL AND ${where}
+    SELECT id, CASE WHEN check_id IS NULL THEN ids END AS ids, CASE WHEN check_id IS NULL THEN layout END AS layout, 'removed' AS kind, NULL AS into_id FROM entries INDEXED BY entries_hidden_moderation WHERE hidden_at IS NOT NULL AND removed_by IS NOT NULL AND merged_into IS NULL AND ${where}
     UNION ALL SELECT id, ids, layout, 'merged', merged_into FROM entries INDEXED BY entries_merged_export WHERE merged_into IS NOT NULL AND hidden_at IS NULL AND ${where})`
 const FROM = `FROM retired e LEFT JOIN entries i ON i.id = e.into_id
   LEFT JOIN revisions r ON r.id = (SELECT id FROM revisions WHERE entry_id = e.id AND sighting_id IS NULL AND kind = CASE e.kind WHEN 'merged' THEN 'merge' ELSE 'hide' END ORDER BY id DESC LIMIT 1) ${WHO('r.actor')}

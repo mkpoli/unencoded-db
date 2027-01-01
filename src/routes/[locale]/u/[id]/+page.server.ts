@@ -3,6 +3,7 @@ import { personRecord, personScope } from '$lib/server/entries'
 import { env, guardWrite } from '$lib/server/guard'
 import { agentsOf, cleanAgentName, joinPerson, PERSON_ID } from '$lib/server/people'
 import { tagList } from '$lib/server/tags'
+import { checksPage, endCheck, startCheck, type CheckRefusal } from '$lib/server/checks'
 import { endHold, hold, holdsPage, type HoldRefusal } from '$lib/server/hold'
 import { feedCursor, feedPage } from '$lib/server/revisions'
 import { warn, warningsPage } from '$lib/server/warning'
@@ -19,7 +20,7 @@ export const load: PageServerLoad = async (event) => {
   const person = await personRecord(db, id)
   if (!person) error(404)
   if (person.merged_into) redirect(302, `/${event.params.locale}/u/${person.merged_into}`)
-  const [page, tags, agents, warned, held] = await Promise.all([feedPage(db, personScope(id), cursor), tagList(db), agentsOf(db, id), moderating(event) ? warningsPage(db, { person: id }) : null, moderating(event) ? holdsPage(db, { person: id }) : null])
+  const [page, tags, agents, warned, held, checked] = await Promise.all([feedPage(db, personScope(id), cursor), tagList(db), agentsOf(db, id), moderating(event) ? warningsPage(db, { person: id }) : null, moderating(event) ? holdsPage(db, { person: id }) : null, moderating(event) ? checksPage(db, { person: id }) : null])
   return {
     person: { id: person.id, name: person.name, created_at: person.created_at },
     agents,
@@ -27,6 +28,8 @@ export const load: PageServerLoad = async (event) => {
     warnings: warned?.warnings ?? null,
     // The pauses and stops, and whether the reader may stop a person without an end.
     holds: held?.holds ?? null,
+    // The checks: the person's new records are shown once a moderator has passed them.
+    checks: checked?.checks ?? null,
     admin: Boolean(event.locals.person?.admin),
     // Only a person who never signed in can join another.
     mergeable: moderating(event) && !person.atlas_sub && !person.banned_at,
@@ -77,6 +80,23 @@ export const actions: Actions = {
     await guardWrite(event, 'EDITS', true)
     const id = Number((await event.request.formData()).get('hold'))
     if (!Number.isSafeInteger(id) || !await endHold(env(event).DB, id, event.params.id, event.locals.person!, Boolean(event.locals.person!.admin))) error(404)
+    redirect(303, `/${event.params.locale}/u/${event.params.id}`)
+  },
+  // A moderator has the new records of this person wait until one has passed them.
+  check: async event => {
+    await guardWrite(event, 'EDITS', true)
+    const note = String((await event.request.formData()).get('note') ?? '').trim().slice(0, WARNING_NOTE_MAX)
+    const again = (check: 'note' | CheckRefusal) => fail(400, { check, note })
+    if (!note) return again('note')
+    const done = await startCheck(env(event).DB, event.params.id, event.locals.person!, note)
+    if (done === 'missing') error(404)
+    if (done !== 'done') return again(done)
+    redirect(303, `/${event.params.locale}/u/${event.params.id}`)
+  },
+  endCheck: async event => {
+    await guardWrite(event, 'EDITS', true)
+    const id = Number((await event.request.formData()).get('check'))
+    if (!Number.isSafeInteger(id) || !await endCheck(env(event).DB, id, event.params.id, event.locals.person!)) error(404)
     redirect(303, `/${event.params.locale}/u/${event.params.id}`)
   },
   // A moderator warns the person of this page, naming the records it is about.

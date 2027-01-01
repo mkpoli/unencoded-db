@@ -1,4 +1,4 @@
-import { createTag, taxonomy } from '$lib/server/tags'
+import { prepareTag, taxonomy } from '$lib/server/tags'
 import { fail, redirect } from '@sveltejs/kit'
 import { mapSightings, newClaim, valuesOf } from '$lib/claims'
 import { recordCode } from '$lib/code'
@@ -115,8 +115,10 @@ export const actions: Actions = {
     }
     const person = await writer(event, DB)
     const who = { actor: person.id, ip: await ipHash(event) }
-    if (fresh && !(await createTag(DB, tags, fresh, who, groups)).ok) return reject(400, 'tag')
-    const id = await createEntry(DB, entry, drafts[0].fields, drafts[0].media, who, drafts.slice(1))
+    // The tags of a record that waits are made when it is passed.
+    const tag = fresh ? prepareTag(DB, tags, fresh, who, groups) : null
+    if (tag && !tag.ok) return reject(400, 'tag')
+    const id = await createEntry(DB, entry, drafts[0].fields, drafts[0].media, who, drafts.slice(1), null, tag?.make)
     await forgetRefusals(DB, person, [ids])
     notifyIndexNow(event, { entries: [id] })
     archiveCited(event, person.id, drafts.map(draft => draft.fields))

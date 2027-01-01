@@ -27,6 +27,7 @@ export function writeLimitFor(event: RequestEvent): WriteLimit | null {
     case '/[locale]/batch': return action === 'default' ? 'ADDS' : null
     case '/[locale]/[code=recordCode]': return ['edit', 'comment', 'hideComment', 'unhideComment', 'putBack', 'review'].includes(action) ? 'EDITS' : null
     case '/[locale]/imports/[id]': return ['review', 'batchReview', 'postpone', 'unpostpone', 'refuse', 'restore'].includes(action) ? 'EDITS' : null
+    case '/[locale]/imports/checks/[id]': return action === 'pass' || action === 'refuse' ? 'EDITS' : null
     case '/[locale]/[code=recordCode]/sighting/[sighting]/split':
     case '/[locale]/[code=recordCode]/sighting/new': return action === 'default' ? 'ADDS' : null
     case '/[locale]/source/[id]': return ['addAlias', 'removeAlias', 'addArchive', 'removeArchive', 'archiveNow', 'editCitation'].includes(action) ? 'EDITS' : null
@@ -49,7 +50,7 @@ export function writeLimitFor(event: RequestEvent): WriteLimit | null {
     case '/[locale]/[code=recordCode]/sighting/[sighting]/edit': return action === 'default' ? 'EDITS' : null
     case '/[locale]/[code=recordCode]/duplicate': return action === 'merge' || action === 'apart' ? 'EDITS' : null
     case '/[locale]/[code=recordCode]/history': return ['restore', 'redact', 'thank', 'putBack', 'unmerge'].includes(action) ? 'EDITS' : null
-    case '/[locale]/u/[id]': return ['merge', 'warn', 'hold', 'endHold'].includes(action) ? 'EDITS' : null
+    case '/[locale]/u/[id]': return ['merge', 'warn', 'hold', 'endHold', 'check', 'endCheck'].includes(action) ? 'EDITS' : null
     case '/[locale]/moderate': return ['restoreEntry', 'restoreSighting', 'hide', 'unhide', 'resolve'].includes(action) ? 'EDITS' : null
     default: return null
   }
@@ -57,10 +58,10 @@ export function writeLimitFor(event: RequestEvent): WriteLimit | null {
 
 // The actions only a moderator takes. Keep this in step with the actions that guard themselves as moderation.
 export function moderationAction(event: RequestEvent) {
-  if (event.route?.id === '/[locale]/moderate') return true
+  if (event.route?.id === '/[locale]/moderate' || event.route?.id === '/[locale]/imports/checks/[id]') return true
   const route = event.route?.id
   if (route !== '/[locale]/[code=recordCode]' && route !== '/[locale]/u/[id]') return false
-  for (const [key] of event.url.searchParams) if (key.startsWith('/')) return route === '/[locale]/u/[id]' ? ['/merge', '/warn', '/hold', '/endHold'].includes(key) : key === '/hideComment' || key === '/unhideComment'
+  for (const [key] of event.url.searchParams) if (key.startsWith('/')) return route === '/[locale]/u/[id]' ? ['/merge', '/warn', '/hold', '/endHold', '/check', '/endCheck'].includes(key) : key === '/hideComment' || key === '/unhideComment'
   return false
 }
 
