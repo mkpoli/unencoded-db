@@ -69,7 +69,7 @@ export type SightingFields = { place: string; url: string | null; title: string 
 export type StoredImage = { image_key: string; image_type: string; image_w: number; image_h: number; thumb_key: string; box: string | null }  // `box` is a JSON array of [x, y, width, height], or null
 export type ViaPicture = Omit<StoredImage, 'box'>
 export type YearKind = 'report' | 'original'
-export type Entry = Omit<EntryFields, 'claims' | 'glyph'> & { glyph: string | null; status: Status | null; status_of: string | null; id: number; rev: number; ids: string | null; layout: string | null; cover_key: string | null; cover_place: string | null; sightings: number; types: string | null; first_year: string | null; first_year_kind: YearKind | null; marks: string | null; import_id: number | null; reviewed_at: string | null; reviewed_by: string | null; review_rev: number; merged_into: number | null; hidden_at: string | null; removed_by: string | null; created_by: string; created_at: string; updated_at: string }
+export type Entry = Omit<EntryFields, 'claims' | 'glyph'> & { glyph: string | null; status: Status | null; status_of: string | null; id: number; rev: number; ids: string | null; layout: string | null; cover_key: string | null; cover_place: string | null; sightings: number; types: string | null; first_year: string | null; first_year_kind: YearKind | null; marks: string | null; import_id: number | null; reviewed_at: string | null; reviewed_by: string | null; review_rev: number; postponed_at: string | null; postponed_by: string | null; postponed_reason: string | null; postponed_note: string | null; merged_into: number | null; hidden_at: string | null; removed_by: string | null; created_by: string; created_at: string; updated_at: string }
 export type Sighting = Omit<SightingFields, 'vias' | 'cites'> & { id: number; entry_id: number; first_entry: number; rev: number; source_id: number | null; vias: (Via & { id: number })[]; cites: ResolvedCite[]; cited_by: InboundCite[]; media: StoredImage[]; hidden_at: string | null; removed_by: string | null; created_by: string; created_at: string; updated_at: string; by_id?: string; by_name?: string; by_agent?: string | null; by_model?: string | null }
 
 // What an entry has one of. What it has several of is in `claims`.
@@ -1012,17 +1012,18 @@ export function recountStatement(db: D1Database, entry: number | string, also: (
 }
 const recount = recountStatement
 
-// Moves one bulk import's counts of live and pending records inside the write that changes them.
-export function adjustImportCounts(db: D1Database, importId: number, totalDelta: number, pendingDelta: number) {
-  return db.prepare('UPDATE imports SET total = MAX(0, total + ?), pending = MAX(0, pending + ?) WHERE id = ?')
-    .bind(totalDelta, pendingDelta, importId)
+// Moves one bulk import's counts of live, pending, and postponed records inside the write that changes them.
+export function adjustImportCounts(db: D1Database, importId: number, totalDelta: number, pendingDelta: number, postponedDelta = 0) {
+  return db.prepare('UPDATE imports SET total = MAX(0, total + ?), pending = MAX(0, pending + ?), postponed = MAX(0, postponed + ?) WHERE id = ?')
+    .bind(totalDelta, pendingDelta, postponedDelta, importId)
 }
 
 // Counts one bulk import's records again from its partial indexes, for maintenance.
 export function recountImport(db: D1Database, importId: number) {
   return db.prepare(`UPDATE imports SET
     total = (SELECT count(*) FROM entries INDEXED BY entries_by_import WHERE import_id = ?1 AND import_id IS NOT NULL AND merged_into IS NULL AND hidden_at IS NULL),
-    pending = (SELECT count(*) FROM entries INDEXED BY entries_import_pending WHERE import_id = ?1 AND import_id IS NOT NULL AND reviewed_at IS NULL AND merged_into IS NULL AND hidden_at IS NULL)
+    pending = (SELECT count(*) FROM entries INDEXED BY entries_import_pending WHERE import_id = ?1 AND import_id IS NOT NULL AND reviewed_at IS NULL AND merged_into IS NULL AND hidden_at IS NULL),
+    postponed = (SELECT count(*) FROM entries INDEXED BY entries_import_postponed WHERE import_id = ?1 AND import_id IS NOT NULL AND postponed_at IS NOT NULL AND reviewed_at IS NULL AND merged_into IS NULL AND hidden_at IS NULL)
     WHERE id = ?1`).bind(importId)
 }
 
@@ -2031,7 +2032,7 @@ export async function mergeEntry(db: D1Database, from: number, into: number, who
         insertClaims(db, into, joined.claims),
         revision(db, who, { entry: from, kind: 'merge', rev: source.rev, snapshot: JSON.stringify({ into }), summary }),
         revision(db, who, { entry: into, kind: 'merge', rev, snapshot: JSON.stringify({ ...JSON.parse(entrySnapshot(fields)), from, added: joined.added, scoped: joined.scoped, filled, dropped: between.dropped.map(claim => claim.key) }), summary }),
-        ...(source.import_id !== null ? [adjustImportCounts(db, source.import_id, -1, source.reviewed_at ? 0 : -1)] : []),
+        ...(source.import_id !== null ? [adjustImportCounts(db, source.import_id, -1, source.reviewed_at ? 0 : -1, !source.reviewed_at && source.postponed_at ? -1 : 0)] : []),
       ])
     } catch (error) {
       if (attempt < 4 && ((await revisionMark(db, from)) !== marks[0] || (await revisionMark(db, into)) !== marks[1])) continue
@@ -2124,7 +2125,7 @@ export async function unmergeEntry(db: D1Database, id: number, who: Who, expecte
         insertClaims(db, into, claims),
         revision(db, who, { entry: id, kind: 'unmerge', rev: entry.rev, snapshot: JSON.stringify({ into }) }),
         revision(db, who, { entry: into, kind: 'unmerge', rev, snapshot: JSON.stringify({ ...JSON.parse(entrySnapshot(fields)), from: id }) }),
-        ...(entry.import_id !== null ? [adjustImportCounts(db, entry.import_id, 1, entry.reviewed_at ? 0 : 1)] : []),
+        ...(entry.import_id !== null ? [adjustImportCounts(db, entry.import_id, 1, entry.reviewed_at ? 0 : 1, !entry.reviewed_at && entry.postponed_at ? 1 : 0)] : []),
       ])
     } catch (error) {
       if (attempt < 4 && ((await revisionMark(db, id)) !== marks[0] || (await revisionMark(db, into)) !== marks[1])) continue
@@ -2314,7 +2315,7 @@ async function setVisible<R>(db: D1Database, target: { entry: number; sighting?:
         recount(db, target.entry),
         ...sourceCitationsRefreshStatements(db, target.entry),
         ...(!sighting && entry.import_id !== null && !entry.merged_into && Boolean(entry.hidden_at) !== hidden
-          ? [adjustImportCounts(db, entry.import_id, hidden ? -1 : 1, entry.reviewed_at ? 0 : hidden ? -1 : 1)]
+          ? [adjustImportCounts(db, entry.import_id, hidden ? -1 : 1, entry.reviewed_at ? 0 : hidden ? -1 : 1, !entry.reviewed_at && entry.postponed_at ? (hidden ? -1 : 1) : 0)]
           : []),
       ])
       return 'done'
@@ -3954,7 +3955,7 @@ const EXPORT_EVIDENCE = `CASE WHEN s.id IS NULL THEN NULL ELSE json_object(${EXP
 // together with the agent and model names when created by an agent.
 const EXPORT_AUTHOR = `(SELECT COALESCE(am.name, ap.name) FROM people ap LEFT JOIN people am ON am.id = ap.merged_into WHERE ap.id = e.created_by) AS created_by_name, (SELECT CASE WHEN ap.agent = 1 THEN ap.name END FROM people ap WHERE ap.id = e.created_by) AS created_by_agent, (SELECT CASE WHEN ap.agent = 1 THEN NULLIF(ap.agent_model, '') END FROM people ap WHERE ap.id = e.created_by) AS created_by_model`
 type ExportRow = Entry & { evidence_json: string | null; created_by_name: string | null; created_by_agent: string | null; created_by_model: string | null }
-type ReviewState = 'import_id' | 'reviewed_at' | 'reviewed_by' | 'review_rev'
+type ReviewState = 'import_id' | 'reviewed_at' | 'reviewed_by' | 'review_rev' | 'postponed_at' | 'postponed_by' | 'postponed_reason' | 'postponed_note'
 export type ExportEntry = Omit<Entry, ReviewState> & { claims: Claim[]; evidence: Sighting[]; created_by_name: string | null; created_by_agent: string | null; created_by_model: string | null }
 export async function exportPage(db: D1Database, after: number, limit: number, sightingAfter: number | null = null) {
   const rows: ExportRow[] = []
@@ -3969,7 +3970,7 @@ export async function exportPage(db: D1Database, after: number, limit: number, s
   const page: ExportEntry[] = []
   let lastSighting: number | null = null
   // The review of an import is work in progress on the site and stays out of the dataset.
-  for (const { evidence_json, import_id, reviewed_at, reviewed_by, review_rev, ...entry } of rows.slice(0, limit)) {
+  for (const { evidence_json, import_id, reviewed_at, reviewed_by, review_rev, postponed_at, postponed_by, postponed_reason, postponed_note, ...entry } of rows.slice(0, limit)) {
     let item = page.at(-1)
     if (!item || item.id !== entry.id) page.push(item = { ...entry, claims: [], evidence: [] })
     const sighting = evidence_json === null ? null : JSON.parse(evidence_json) as Sighting
