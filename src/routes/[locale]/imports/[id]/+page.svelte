@@ -26,10 +26,9 @@
   })
 
   $effect(() => {
-    if (form?.entry) {
-      const action = 'action' in form && form.action === 'postpone' ? 'postpone' : 'refuse'
-      openPanel = { kind: action, id: form.entry }
-      if (action === 'postpone') {
+    if (form?.entry && 'action' in form && (form.action === 'postpone' || form.action === 'refuse')) {
+      openPanel = { kind: form.action, id: form.entry }
+      if (form.action === 'postpone') {
         if ('reason' in form && form.reason) postponeReasonValue = form.reason as PostponeReason
         if ('note' in form && typeof form.note === 'string') postponeNote = form.note
       } else {
