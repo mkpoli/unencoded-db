@@ -121,7 +121,7 @@ test('every save leaves the rows a search reads: full text in the same batch, pa
   const batches: boolean[] = [], send = db.batch.bind(db)
   db.batch = async statements => {
     const sql = statements.map(statement => (statement as unknown as { sql: string }).sql)
-    if (sql.some(text => /^INSERT INTO revisions\(entry_id, (sighting_id, )?kind, rev, snapshot, (summary, )?actor, at, ip_hash\)/.test(text))) batches.push(sql.some(text => /^(INSERT INTO|DELETE FROM) entry_fts/.test(text)))
+    if (sql.some(text => /^INSERT INTO revisions\(entry_id, (sighting_id, )?kind, rev, snapshot, (summary, )?actor, (agent, )?at, ip_hash\)/.test(text))) batches.push(sql.some(text => /^(INSERT INTO|DELETE FROM) entry_fts/.test(text)))
     return send(statements)
   }
   const saved = () => {
@@ -179,4 +179,76 @@ test('every save leaves the rows a search reads: full text in the same batch, pa
   await setHidden(db, { entry: id }, true, who, null)
   counted()
   expect([finds('secondnote'), parts(id)]).toEqual([[], []])
+})
+
+test('revision_agent triggers skip redundant rewrites on bulk insert and actor updates while preserving identical DB state', async () => {
+  const { raw, db } = openTestDb()
+  raw.exec(`
+    INSERT INTO people(id, name, created_at, agent) VALUES
+      ('human1', 'Human 1', '2026-01-01', 0),
+      ('human2', 'Human 2', '2026-01-01', 0),
+      ('agent1', 'Agent 1', '2026-01-01', 1),
+      ('agent2', 'Agent 2', '2026-01-01', 1);
+    INSERT INTO entries(id, created_by, created_at, updated_at) VALUES (1, 'agent1', '2026-01-01', '2026-01-01');
+  `)
+  const changes = () => (raw.query('SELECT total_changes() AS n').get() as { n: number }).n
+
+  // 1) Bulk INSERT supplying agent = 1 for an agent actor skips revision_agent_insert
+  //    (2 changes: revisions INSERT + people count_change; without the guard it was 3).
+  let before = changes()
+  raw.run("INSERT INTO revisions(entry_id, kind, rev, snapshot, actor, agent, at) VALUES (1, 'create', 1, '{}', 'agent1', 1, '2026-01-01')")
+  const withAgentChanges = changes() - before
+  expect(withAgentChanges).toBe(2)
+
+  // 2) Legacy INSERT omitting agent for an agent actor still sets agent = 1 via trigger (+1 extra UPDATE).
+  before = changes()
+  raw.run("INSERT INTO revisions(entry_id, kind, rev, snapshot, actor, at) VALUES (1, 'edit', 2, '{}', 'agent1', '2026-01-01')")
+  expect(changes() - before).toBe(withAgentChanges + 1)
+
+  // 3) Incorrect agent = 1 supplied for a human actor is still normalized to 0 by the trigger.
+  raw.run("INSERT INTO revisions(entry_id, kind, rev, snapshot, actor, agent, at) VALUES (1, 'edit', 3, '{}', 'human1', 1, '2026-01-01')")
+  expect((raw.query('SELECT agent FROM revisions WHERE rev = 3').get() as { agent: number }).agent).toBe(0)
+
+  // 4) UPDATE actor between two agents (both agent = 1) skips redundant rewrite (1 change, not 2).
+  before = changes()
+  raw.run("UPDATE revisions SET actor = 'agent2' WHERE rev = 1")
+  expect(changes() - before).toBe(1)
+
+  // 5) UPDATE actor from human -> agent updates agent to 1 (2 changes: UPDATE actor + trigger UPDATE agent).
+  before = changes()
+  raw.run("UPDATE revisions SET actor = 'agent2' WHERE rev = 3")
+  expect(changes() - before).toBe(2)
+
+  // 6) Final DB state & partial indexes match expectations identically.
+  expect(raw.query('SELECT rev, actor, agent FROM revisions ORDER BY rev').all()).toEqual([
+    { rev: 1, actor: 'agent2', agent: 1 },
+    { rev: 2, actor: 'agent1', agent: 1 },
+    { rev: 3, actor: 'agent2', agent: 1 },
+  ])
+  expect((raw.query('SELECT count(*) AS n FROM revisions INDEXED BY revisions_by_agents WHERE agent = 1').get() as { n: number }).n).toBe(3)
+  expect((raw.query('SELECT count(*) AS n FROM revisions INDEXED BY revisions_by_people WHERE agent = 0').get() as { n: number }).n).toBe(0)
+
+  // 7) createEntry by an agent actor writes agent = 1 directly on both create & sighting revisions
+  //    with the exact same row-write count as a human actor (zero redundant trigger rewrites).
+  const formA = new FormData()
+  formA.set('place', 'Book A')
+  before = changes()
+  const agentEntry = await createEntry(db, { radical: null, strokes: null, claims: [], description: 'Agent entry' }, readSightingFields(formA), [], { actor: 'agent1', ip: null })
+  const agentCreateChanges = changes() - before
+
+  const formB = new FormData()
+  formB.set('place', 'Book B')
+  before = changes()
+  const humanEntry = await createEntry(db, { radical: null, strokes: null, claims: [], description: 'Human entry' }, readSightingFields(formB), [], { actor: 'human1', ip: null })
+  const humanCreateChanges = changes() - before
+
+  expect(agentCreateChanges).toBe(humanCreateChanges)
+  expect(raw.query('SELECT kind, actor, agent FROM revisions WHERE entry_id = ? ORDER BY id').all(agentEntry)).toEqual([
+    { kind: 'create', actor: 'agent1', agent: 1 },
+    { kind: 'sighting', actor: 'agent1', agent: 1 },
+  ])
+  expect(raw.query('SELECT kind, actor, agent FROM revisions WHERE entry_id = ? ORDER BY id').all(humanEntry)).toEqual([
+    { kind: 'create', actor: 'human1', agent: 0 },
+    { kind: 'sighting', actor: 'human1', agent: 0 },
+  ])
 })
