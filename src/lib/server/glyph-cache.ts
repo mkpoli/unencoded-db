@@ -78,14 +78,19 @@ function keep(key: string, body: string | Uint8Array | null, headers: Record<str
   }
 }
 
-// Drawings are a few kilobytes each. A composer's `identity.json` and `layout.json` are about 2 MB
-// each, so the files of three styles fit beside their shards.
+// Drawings are a few kilobytes each.
 const DRAWINGS = { entries: 4096, weight: 8_000_000 }
-const FILES = { entries: 1024, weight: 16_000_000 }
+const FILES = { entries: 1024, weight: 8_000_000 }
+// A composer file as the composer parsed it. Parsing an export's `identity.json` and `layout.json` takes
+// longer than most drawings, so those of the two styles drawn last stay; more shards than these speed up
+// little.
+const MODELS = { entries: 6, weight: Infinity }
+const SHARDS = { entries: 256, weight: Infinity }
 
 function kept() {
   const drawings = lru<string>(DRAWINGS, drawing => drawing.length)
   const files = lru<Uint8Array | Missing>(FILES, file => file === MISSING ? 1 : file.byteLength)
+  const models = lru<unknown>(MODELS, () => 1), shards = lru<unknown>(SHARDS, () => 1)
   return {
     /** A drawing kept under `key`, or null: the bucket is then asked, since it may have been drawn since. */
     async drawing(key: string): Promise<string | null> {
@@ -122,6 +127,15 @@ function kept() {
     keepFile(key: string, bytes: Uint8Array, type: string, later?: Later) {
       files.set(key, bytes)
       keep(key, bytes, { 'content-type': type, 'cache-control': IMMUTABLE }, later)
+    },
+    /** The parsed files of the export in `folder`, for the composer's `kept`: finished values, which
+     *  requests may share. */
+    parsed(folder: string) {
+      const store = (name: string) => name.includes('/') ? shards : models
+      return {
+        get: (name: string): unknown => store(name).get(`${folder}/${name}`),
+        set: (name: string, value: unknown) => store(name).set(`${folder}/${name}`, value),
+      }
     },
     /** Remembers for five minutes that the export holds no such shard. */
     keepMissing(key: string, later?: Later) {
