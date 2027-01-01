@@ -89,6 +89,32 @@ test('omitted comparison controls preserve existing data; explicit empty control
   expect(readEntryFields(form, [], original).fields.claims).toEqual([])
 })
 
+test('readEntryFields validates total strokes and preserves existing value on invalid or out-of-range input', () => {
+  const original = fields({ strokes: 199 })
+
+  // Omitted field preserves base strokes.
+  expect(readEntryFields(new FormData(), [], original)).toMatchObject({ error: null, fields: { strokes: 199 } })
+
+  // Blank string explicitly clears strokes.
+  const blank = new FormData()
+  blank.set('strokes', '   ')
+  expect(readEntryFields(blank, [], original)).toMatchObject({ error: null, fields: { strokes: null } })
+
+  // Valid boundary values and integer numeric representations are accepted.
+  for (const [valid, expected] of [['0', 0], ['12', 12], ['12.0', 12], ['1e2', 100], ['199', 199]] as const) {
+    const form = new FormData()
+    form.set('strokes', valid)
+    expect(readEntryFields(form, [], original)).toMatchObject({ error: null, fields: { strokes: expected } })
+  }
+
+  // Out-of-range or malformed values fail with 'strokes' and never clear base.strokes.
+  for (const bad of ['10000000', '200', '-1', '12.5', '12abc', 'abc', '1e3', '0x10']) {
+    const form = new FormData()
+    form.set('strokes', bad)
+    expect(readEntryFields(form, [], original)).toMatchObject({ error: 'strokes', fields: { strokes: 199 } })
+  }
+})
+
 test('Unicode and IRG documents persist across create, edit, revert and search', async () => {
   const pdf = 'https://www.unicode.org/L2/L2025/25056-uax45-3-abbreviated%20ideographs.pdf'
   const form = new FormData()
@@ -164,6 +190,17 @@ describe('marked works', () => {
     expect(await ids({ without: ['unicode'] })).toEqual([bare, filed, encoded])
     expect(await counts(db)).toMatchObject({ 'x:unicode': 3, 'r:zitools': 1, 'x:zitools': 2, 'r:glyphwiki': 1, 'x:glyphwiki': 2, 'r:irg-ws': 1, 'x:irg-ws': 2 })
     expect((await counts(db))['r:unicode'] ?? 0).toBe(0)
+  })
+
+  test('a record is listed in or out of the IVD only when it says which', async () => {
+    const held = await createEntry(db, fields({ claims: [newClaim('ivd', 'U+7D43 U+E0102')] }), seen(), [], who)
+    const none = await createEntry(db, fields({ claims: [newClaim('ivd', 'none')] }), seen(), [], who)
+    await createEntry(db, fields(), seen(), [], who)
+    expect(await ids({ within: ['ivd'] })).toEqual([held])
+    expect(await ids({ without: ['ivd'] })).toEqual([none])
+    expect(await counts(db)).toMatchObject({ 'r:ivd': 1, 'x:ivd': 1 })
+    await editEntry(db, none, 1, fields(), who, null)
+    expect(await ids({ without: ['ivd'] })).toEqual([])
   })
 
   test('a short list is read by its own key, however long the others are', async () => {

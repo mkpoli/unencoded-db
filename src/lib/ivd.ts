@@ -45,6 +45,9 @@ export function ivdSequence(value: string): string | null {
   return canonical(base, vs)
 }
 
+/** The characters a canonical sequence names: its base and its variation selector. */
+export const ivdText = (sequence: string) => String.fromCodePoint(...sequence.split(' ').map(point => scalar(point.slice(2))))
+
 /** null when the submitted choice and sequence disagree or the sequence is not an IVS. */
 export function readIvd(statusValue: unknown, sequenceValue: unknown): IvdMembership | null {
   if ((statusValue !== null && typeof statusValue !== 'string') || (sequenceValue !== null && typeof sequenceValue !== 'string')) return null

@@ -3,7 +3,7 @@ import { radicalEquivalent } from './radicals'
 // Combining variation selectors are stripped so FTS tokens match base characters.
 const VARIATION_SELECTORS = /[\uFE00-\uFE0F\u{E0100}-\u{E01EF}]/gu
 // IDS operators are structural markers, not prose words.
-const IDS_OPERATORS = /[⿰-⿿]/gu
+const IDS_OPERATORS = /[⿰-⿿㇯〾](?:\[[^\]]*\])?/gu
 // Latin/Cyrillic/Hangul/digit runs stay whole words; every other non-punctuation/symbol character
 // (CJK ideographs, kana, PUA, CJK strokes U+31C0–U+31E5) becomes its own space-separated token so
 // SQLite FTS5 unicode61 can match both single CJK characters and exact multi-character phrases.

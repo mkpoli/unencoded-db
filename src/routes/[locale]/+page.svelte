@@ -7,7 +7,7 @@
   import Tile from '$lib/components/Tile.svelte'
   import SearchSuggestions from '$lib/components/SearchSuggestions.svelte'
   import { COLLECTIONS, arrangeTags, localized, shownNote, tagDepths, tagParents } from '$lib/tags'
-  import { MARKED } from '$lib/registries'
+  import { IVD, LISTABLE } from '$lib/registries'
   import { ORDER, PAGE, PAGE_SIZES, SORTS, pageSteps } from '$lib/order'
   import { STATUSES, NEEDS } from '$lib/scripts'
   import { PLANNED, PLANNED_BLOCKS } from '$lib/unicode-blocks'
@@ -509,6 +509,8 @@
   const withPlanned = (block: string) => browseHref(href(), { ...currentState, filter: null, block: data.block === block ? null : block, page: null, after: null })
   // A work's two chips: one keeps the list to the records in it, the other to the ones not in it. A chip
   // that is on turns itself off, and turning one on turns the other off.
+  const workName = (id: string) => id === IVD ? t('field.ivd') : t(`registry.${id}`)
+  const workSide = (id: string, side: 'in' | 'out') => id === IVD ? t(side === 'in' ? 'field.ivdRegistered' : 'field.ivdNone') : t(side === 'in' ? 'registry.held' : 'registry.absent')
   const withMark = (id: string, name: 'in' | 'out') => browseHref(href(), { ...currentState, ...toggleMark(data.within, data.without, id, name), page: null, after: null })
   const unfiled = $derived(browseHref(href(), { ...currentState, radical: null, page: null, after: null }))
 </script>
@@ -613,12 +615,12 @@
       <div class="registry-section">
         <span class="label">{t('field.encodings')}</span>
         <nav class="marks" aria-label={t('field.encodings')}>
-          {#each MARKED as registry (registry.id)}
-            {@const name = t(`registry.${registry.id}`)}
+          {#each LISTABLE as registry (registry.id)}
+            {@const name = workName(registry.id)}
             <span class="pair" role="group" aria-label={name} title={registry.label}>
               <span class="work" aria-hidden="true">{name}</span>
-              <a class="chip" class:on={data.within.includes(registry.id)} aria-current={data.within.includes(registry.id) ? 'true' : undefined} href={withMark(registry.id, 'in')} onclick={event => chipClick(event, toggleMark(data.within, data.without, registry.id, 'in'))}><span class="sr-only">{name}</span>{t('registry.held')} <span class="n">{count(`r:${registry.id}`)}</span></a>
-              <a class="chip" class:on={data.without.includes(registry.id)} aria-current={data.without.includes(registry.id) ? 'true' : undefined} href={withMark(registry.id, 'out')} onclick={event => chipClick(event, toggleMark(data.within, data.without, registry.id, 'out'))}><span class="sr-only">{name}</span>{t('registry.absent')} <span class="n">{count(`x:${registry.id}`)}</span></a>
+              <a class="chip" class:on={data.within.includes(registry.id)} aria-current={data.within.includes(registry.id) ? 'true' : undefined} href={withMark(registry.id, 'in')} onclick={event => chipClick(event, toggleMark(data.within, data.without, registry.id, 'in'))}><span class="sr-only">{name}</span>{workSide(registry.id, 'in')} <span class="n">{count(`r:${registry.id}`)}</span></a>
+              <a class="chip" class:on={data.without.includes(registry.id)} aria-current={data.without.includes(registry.id) ? 'true' : undefined} href={withMark(registry.id, 'out')} onclick={event => chipClick(event, toggleMark(data.within, data.without, registry.id, 'out'))}><span class="sr-only">{name}</span>{workSide(registry.id, 'out')} <span class="n">{count(`x:${registry.id}`)}</span></a>
             </span>
           {/each}
         </nav>
@@ -673,10 +675,10 @@
         <a class="chip on" href={unfiled} aria-label="{t('field.radical')} {radical} ×" onclick={event => chipClick(event, { radical: null })}>{t('field.radical')}: {radical} <span aria-hidden="true">×</span></a>
       {/if}
       {#each data.within as id (id)}
-        <a class="chip on" href={withMark(id, 'in')} aria-label="{t(`registry.${id}`)} {t('registry.held')} ×" onclick={event => chipClick(event, toggleMark(data.within, data.without, id, 'in'))}>{t(`registry.${id}`)}: {t('registry.held')} <span aria-hidden="true">×</span></a>
+        <a class="chip on" href={withMark(id, 'in')} aria-label="{workName(id)} {workSide(id, 'in')} ×" onclick={event => chipClick(event, toggleMark(data.within, data.without, id, 'in'))}>{workName(id)}: {workSide(id, 'in')} <span aria-hidden="true">×</span></a>
       {/each}
       {#each data.without as id (id)}
-        <a class="chip on exclude" href={withMark(id, 'out')} aria-label="{t(`registry.${id}`)} {t('registry.absent')} ×" onclick={event => chipClick(event, toggleMark(data.within, data.without, id, 'out'))}>{t(`registry.${id}`)}: {t('registry.absent')} <span aria-hidden="true">×</span></a>
+        <a class="chip on exclude" href={withMark(id, 'out')} aria-label="{workName(id)} {workSide(id, 'out')} ×" onclick={event => chipClick(event, toggleMark(data.within, data.without, id, 'out'))}>{workName(id)}: {workSide(id, 'out')} <span aria-hidden="true">×</span></a>
       {/each}
       {#if hasFilters}<a class="text-link clear-filters" href={clearedFilters} onclick={() => saveBrowsePrefs([], null, null)}>{t('sources.clear')}</a>{/if}
     </div>
