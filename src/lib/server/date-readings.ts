@@ -44,9 +44,8 @@ candidates AS (
   JOIN date_readings d ON d.transcription = s.original_date
   WHERE s.hidden_at IS NULL AND d.reading IS NOT NULL AND (s.closeness IS NULL OR s.closeness = 'primary')
 ), ranked AS (
-  SELECT *, row_number() OVER (PARTITION BY entry_id ORDER BY witnessed AND closeness IS NOT NULL AND closeness != 'primary', year, bound, CASE closeness WHEN 'primary' THEN 0 WHEN 'secondary_cited' THEN 2 WHEN 'secondary_uncited' THEN 3 WHEN 'memory' THEN 4 ELSE 1 END, id, kind) AS position
-  FROM (SELECT *, min(CAST(substr(until, 1, length(until) - 6) AS INTEGER) * 10000 + CAST(substr(until, -5, 2) || substr(until, -2) AS INTEGER)) OVER (PARTITION BY id) AS bound,
-    max(closeness IS 'primary') OVER (PARTITION BY entry_id) AS witnessed FROM candidates)
+  SELECT *, row_number() OVER (PARTITION BY entry_id ORDER BY year, bound, CASE closeness WHEN 'primary' THEN 0 WHEN 'secondary_cited' THEN 2 WHEN 'secondary_uncited' THEN 3 WHEN 'memory' THEN 4 ELSE 1 END, id, kind) AS position
+  FROM (SELECT *, min(CAST(substr(until, 1, length(until) - 6) AS INTEGER) * 10000 + CAST(substr(until, -5, 2) || substr(until, -2) AS INTEGER)) OVER (PARTITION BY id) AS bound FROM candidates)
 ), earliest AS MATERIALIZED (
   SELECT e.id, CAST(r.year AS TEXT) AS year, r.kind, r.id AS sighting
   FROM affected a JOIN entries e ON e.id = a.entry_id LEFT JOIN ranked r ON r.entry_id = e.id AND r.position = 1

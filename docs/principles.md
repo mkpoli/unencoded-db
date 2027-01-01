@@ -61,9 +61,9 @@ photo, scan, facsimile, rubbing, tracing or line drawing of it in the cited publ
 transcription (隸定) or a later dictionary citing an older text has no original date; its report
 date dates it, and the older text goes among the older works it cites.
 
-A record's earliest year comes from its primary sightings and those whose closeness to the original is
-unset. A secondary source or a memory counts only when no primary sighting has a date, and its year is
-then labelled as such.
+A record's earliest year is that of its earliest dated evidence, whatever its closeness to the original:
+a dated compilation shows that the form existed by then. When that evidence is a secondary source or a
+memory, the year is labelled as such.
 
 ## Credit every source
 

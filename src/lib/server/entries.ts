@@ -12,7 +12,7 @@ import { authorKeys, nameKey, nameLabel, sourceKeys, sourceNameKey } from '../na
 // sighting is one place it was seen, and every state of a record or a sighting is a row in `revisions`.
 // Each list reads one range of `entry_tags`, so its cost does not grow with the table, and a record is
 // in a list only while it holds that list's tag.
-import { CITES_MAX, closenessOf, closenessRank, CONTEXTS, datesOriginal, datingOriginal, isCiteKind, NEEDS, publicationKind, sourceKind, parseContexts, parseSightingTypes, secondhand, SELF_MADE_TAG, SIGHTING_TYPES, STATUSES, storeChosen, STYLES, VIAS_MAX, type CiteKind, type Closeness, type Context, type Need, type SightingType, type Status } from '$lib/scripts'
+import { CITES_MAX, closenessOf, closenessRank, CONTEXTS, datesOriginal, datingOriginal, isCiteKind, NEEDS, publicationKind, sourceKind, parseContexts, parseSightingTypes, SELF_MADE_TAG, SIGHTING_TYPES, STATUSES, storeChosen, STYLES, VIAS_MAX, type CiteKind, type Closeness, type Context, type Need, type SightingType, type Status } from '$lib/scripts'
 import { cleanIds, codePoints, encodedCharacter, idsSpellingVariants } from '$lib/ids'
 import { idsAtLevel, isDescription } from 'ids-input'
 import { isSourceless } from '$lib/warning'
@@ -667,20 +667,14 @@ function sightingYear(sighting: Dated, dates: DateBook) {
   return year && original && report ? { ...year, end: compareDays(original.end, report.end) < 0 ? original.end : report.end } : year
 }
 
-// The earliest attestation among visible sightings, and the sighting that holds it. A second-hand report
-// counts only when no primary sighting has a date, and then gives its own year. One nobody has judged
-// competes by its date alone, since it can be either. Of sightings that share a date, the closest to
-// the original holds it, then the first added.
+// The earliest attestation among visible sightings, and the sighting that holds it: of those that share
+// its date, the closest to the original, then the first added.
 export function earliestSighting<T extends Dated & { id?: number; hidden_at?: string | null }>(sightings: T[], dates: DateBook = new Map()) {
-  const dated = sightings.flatMap(sighting => {
-    const year = sighting.hidden_at ? null : sightingYear(sighting, dates)
-    return year ? [{ ...year, sighting }] : []
-  })
-  const witnessed = dated.some(({ sighting }) => sighting.closeness === 'primary')
   let found: (Year & { kind: YearKind; sighting: T }) | null = null
-  for (const item of dated) {
-    if (witnessed && secondhand(item.sighting.closeness)) continue
-    if (!found || before(item, found) || (!before(found, item) && closenessRank(item.sighting.closeness) < closenessRank(found.sighting.closeness))) found = item
+  for (const sighting of sightings) {
+    if (sighting.hidden_at) continue
+    const year = sightingYear(sighting, dates)
+    if (year && (!found || before(year, found) || (!before(found, year) && closenessRank(sighting.closeness) < closenessRank(found.sighting.closeness)))) found = { ...year, sighting }
   }
   return found
 }
@@ -695,7 +689,7 @@ export function evidenceOrder<T extends Dated & { id: number }>(sightings: reado
 type SightingState = SightingFields & { media?: StoredImage[]; hidden_at?: string | null }
 
 // What a tile shows of a record, read from its visible sightings: the cover, where it was seen, which
-// source types it has and the year of the earliest attestation. An older work reproduced in a recent post
+// source types it has and the earliest year among them. An older work reproduced in a recent post
 // dates the sighting, not the post.
 function summarize(sightings: SightingState[], dates: DateBook) {
   const visible = sightings.filter(sighting => !sighting.hidden_at)

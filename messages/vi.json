@@ -433,7 +433,7 @@
   "entry.earliest": "Bằng chứng sớm nhất hiện có",
   "entry.earliestReport": "Ghi nhận sớm nhất hiện có",
   "earliest.secondary": "Tư liệu thứ cấp",
-  "earliest.secondhand.hint": "Ở đây chưa có tư liệu gốc nào xác định được niên đại. Đây là năm của tư liệu ghi nhận tự dạng này.",
+  "earliest.secondhand.hint": "Năm được hiển thị là năm của tư liệu ghi nhận tự dạng này. Bản thân tự dạng có thể đã tồn tại từ trước đó.",
   "entry.structure": "Phân tích cấu tạo",
   "entry.explanation": "Giải thích chữ",
   "entry.addFormation": "Thêm cách cấu tạo",

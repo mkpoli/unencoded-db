@@ -17,7 +17,7 @@ import { standing } from '$lib/radicals'
 import { decadeOf } from '$lib/dates'
 import { WS2024_ACTIVE } from '$lib/ext-k'
 import { recordCode } from '$lib/code'
-import { prepareDates, readDates, sightingDates } from './date-readings'
+import { readDates, sightingDates } from './date-readings'
 import { sameIds, type Via, evidenceOrder, foundPageStatement, addSighting, moveSighting, getSighting, claimedBy, counts, countsStatement, creatorCounts, creatorCountsStatement, createEntry, cursorOf, pageCount, pageCursor, pageOf, PAGES_MAX, PAGED_MAX, entryScriptTags, entryScriptTagsStatement, facetTag, editEntry, editSighting, entryFieldsOf, exportPage, getEntry, history, list, listStatement, mediaVisible, mergeEntry, mergedInto, readBoxes, redactRevision, readEntryFields, readSightingFields, refresh, restoreSighting, revertEntry, SEARCH_WINDOW, searchTotal, TOTAL_READ, totalStatement, wordSize, searchProblem, alsoSearchIds, alsoSearchParts, PART_ALSO_MAX, searchParts, ALSO_MAX, earliestSighting, CHRONICLE_PAGE, chronicleBackStatement, chroniclePlace, chronicleStatement, chronology, decadeCountsStatement, parseSourceCursor, radicalCounts, radicalCountsStatement, shuffleRanges, sourceList, sourcePage, SOURCES_PAGE, setHidden, SightingLimitError, terms, unmergeEntry, searchFound, foundStatements, D1_COMPOUND_TERMS_MAX, allUnicodeBlockCounts, allUnicodeBlockCountsStatement, unicodeBlockCounts, unicodeBlockCountsStatement, type EntryFields, type SightingFields, type StoredImage } from './entries'
 import { PAGE, PAGE_SIZES, pageSizeOf } from '$lib/order'
 import { joinAtlas, createPerson, personOf, startSession } from './people'
@@ -2486,8 +2486,12 @@ test('evidence is read closest first, and only primary or unjudged evidence is d
   }
   expect(await order()).toEqual(['stele', 'sign', 'undated', 'cited', 'dictionary', 'chat'])
   const place = (name: string) => (raw.query('SELECT id FROM sightings WHERE place = ?').get(name) as { id: number }).id
-  // Neither the memory nor the dictionaries, all reported earlier than the stele's publication or naming older works, date a record that has a dated primary sighting.
-  expect(summary(id)).toEqual({ first_year: '1650', first_year_kind: 'original', first_sighting: place('stele'), cover_key: 'stele-t.webp', cover_place: 'stele' })
+  // A memory reported earliest still dates the record by its report; the dictionaries' older dates do not.
+  expect(summary(id)).toEqual({ first_year: '1400', first_year_kind: 'report', first_sighting: place('chat'), cover_key: 'stele-t.webp', cover_place: 'stele' })
+  expect(swept(id)).toMatchObject({ first_year: '1400', first_year_kind: 'report', first_sighting: place('chat') })
+  const chat = (await getEntry(db, id))!.sightings.find(sighting => sighting.place === 'chat')!
+  await setHidden(db, { entry: id, sighting: chat.id }, true, who, null)
+  expect(summary(id)).toMatchObject({ first_year: '1650', first_year_kind: 'original', first_sighting: place('stele') })
   expect(swept(id)).toMatchObject({ first_year: '1650', first_year_kind: 'original', first_sighting: place('stele') })
   // Unjudged again, the dictionary's own date counts.
   const dictionary = (await getEntry(db, id))!.sightings.find(sighting => sighting.place === 'dictionary')!
@@ -2501,40 +2505,23 @@ test('evidence is read closest first, and only primary or unjudged evidence is d
   expect(swept(tie)).toMatchObject({ first_year: '1700', first_sighting: primary })
 })
 
-test('a second-hand report dates a record only while no primary sighting has a date', async () => {
-  const reindexSql = readFileSync(new URL('../../../scripts/reindex-dates.sql', import.meta.url), 'utf8')
-  const id = await createEntry(db, fields(), seen({ place: 'compilation', closeness: 'secondary_cited', report_date: '1930', original_date: '1300' }), [], who)
-  const read = () => raw.query('SELECT e.first_year, s.place, t.year, (SELECT group_concat(tag) FROM entry_tags WHERE entry_id = e.id AND tag GLOB \'y:*\') AS decade FROM entries e LEFT JOIN sightings s ON s.id = e.first_sighting JOIN entry_tags t ON t.entry_id = e.id AND t.tag = \'all\' WHERE e.id = ?').get(id)
-  // The write, the sweep and the repair of one date agree.
-  const agreed = async (expected: object) => {
-    expect(read()).toEqual(expected)
-    for (const again of ['sweep', 'repair']) {
-      raw.exec('UPDATE entries SET first_year = NULL, first_year_kind = NULL, first_sighting = NULL')
-      if (again === 'sweep') raw.exec(reindexSql)
-      else {
-        raw.exec("UPDATE date_readings SET reading = NULL WHERE transcription = '1930'")
-        const { save, reindex } = await prepareDates(db, ['1930'])
-        await db.batch([...save, ...reindex])
-      }
-      expect(read()).toEqual(expected)
-    }
-    return (await list(db, { order: 'earliest' }))!.tiles.find(tile => tile.id === id)!.firstCloseness
+test('a tile and the chronology say how close to the original the evidence of the earliest year is', async () => {
+  const id = await createEntry(db, fields(), seen({ place: 'scan', closeness: 'primary', report_date: '2001', original_date: '1995' }), [], who)
+  const shown = async () => {
+    const tile = (await list(db, { order: 'earliest' }))!.tiles.find(tile => tile.id === id)!
+    const entry = (await chronology(db, { at: [Number(tile.firstYear), id] })).entries[0]
+    expect(entry.tile).toMatchObject({ id, firstYear: tile.firstYear, firstCloseness: tile.firstCloseness })
+    return [tile.firstYear, tile.firstCloseness]
   }
-  expect(await agreed({ first_year: '1930', place: 'compilation', year: 1930, decade: 'y:1930' })).toBe('secondary_cited')
-  // A memory and another compilation compete with it by date alone, and an undated witness leaves it in place.
-  await addSighting(db, id, seen({ place: 'later memory', closeness: 'memory', report_date: '1990' }), [], who)
-  await addSighting(db, id, seen({ place: 'undated stele', closeness: 'primary' }), [], who)
-  expect(await agreed({ first_year: '1930', place: 'compilation', year: 1930, decade: 'y:1930' })).toBe('secondary_cited')
-  // Evidence nobody has judged can be another compilation: a later one does not set this one aside.
-  await addSighting(db, id, seen({ place: 'unjudged', report_date: '1985' }), [], who)
-  expect(await agreed({ first_year: '1930', place: 'compilation', year: 1930, decade: 'y:1930' })).toBe('secondary_cited')
-  // A primary sighting does, though later, and unjudged evidence still counts beside it.
-  const scan = await addSighting(db, id, seen({ place: 'scan', closeness: 'primary', report_date: '2001', original_date: '1995' }), [], who)
-  expect(await agreed({ first_year: '1985', place: 'unjudged', year: 1985, decade: 'y:1980' })).toBeNull()
-  const unjudged = (await getEntry(db, id))!.sightings.find(sighting => sighting.place === 'unjudged')!
-  await setHidden(db, { entry: id, sighting: unjudged.id }, true, who, null)
-  expect(await agreed({ first_year: '1995', place: 'scan', year: 1995, decade: 'y:1990' })).toBe('primary')
-  expect((await chronology(db, { at: [1995, id] })).entries[0]).toMatchObject({ year: 1995, tile: { id, firstCloseness: 'primary' }, sighting: { id: scan, place: 'scan' } })
+  expect(await shown()).toEqual(['1995', 'primary'])
+  // Later primary evidence leaves the year of an earlier compilation in place, and the year is known as the compilation's.
+  const compilation = (await addSighting(db, id, seen({ place: 'compilation', closeness: 'secondary_cited', report_date: '1930', original_date: '1300' }), [], who))!
+  expect(await shown()).toEqual(['1930', 'secondary_cited'])
+  // Marked again, the same evidence is shown by its new mark.
+  expect(await editSighting(db, compilation, 1, seen({ place: 'compilation', closeness: 'memory', report_date: '1930' }), null, who, null, id)).toMatchObject({ ok: true })
+  expect(await shown()).toEqual(['1930', 'memory'])
+  await addSighting(db, id, seen({ place: 'unjudged', report_date: '1900' }), [], who)
+  expect(await shown()).toEqual(['1900', null])
 })
 
 test('parts typed with no structure find the records that spell them another way', async () => {

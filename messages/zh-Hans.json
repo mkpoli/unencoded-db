@@ -433,7 +433,7 @@
   "entry.earliest": "现有最早证据",
   "entry.earliestReport": "现有最早记载",
   "earliest.secondary": "二手资料",
-  "earliest.secondhand.hint": "此处尚无年代可辨的一手资料。这是记载该字形的资料的年份。",
+  "earliest.secondhand.hint": "所示年份为记载此字形的资料的年代。字形本身可能更早就已存在。",
   "entry.structure": "构形分析",
   "entry.explanation": "字的解释",
   "entry.addFormation": "添加构字方式",
