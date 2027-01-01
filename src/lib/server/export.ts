@@ -158,6 +158,7 @@ export async function* indexChunks(db: D1Database, origin: string, generatedAt: 
           radical: entry.radical,
           strokes: entry.strokes,
           first_year: entry.first_year,
+          first_year_closeness: entry.first_closeness,
           sightings: entry.sightings,
           claims: entry.claims.map(({ kind, value, data }) => ({ kind, value, ...(data ? { data } : {}) })),
         }))

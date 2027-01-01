@@ -38,8 +38,10 @@ export const closenessOf = (raw: string | null | undefined): Closeness | null =>
 // Evidence is read closest first: primary, then evidence nobody has judged, then the secondary kinds and memory.
 const CLOSENESS_RANK: Record<Closeness, number> = { primary: 0, secondary_cited: 2, secondary_uncited: 3, memory: 4 }
 export const closenessRank = (raw: string | null | undefined) => { const kind = closenessOf(raw); return kind ? CLOSENESS_RANK[kind] : 1 }
-// Only a primary sighting, or one nobody has judged, dates the work it reproduces; any other is dated by its report.
-export const datesOriginal = (raw: string | null | undefined) => closenessRank(raw) <= 1
+// A compilation, a dictionary or a memory reports a form at second hand. Evidence nobody has judged is not called so.
+export const secondhand = (raw: string | null | undefined) => closenessRank(raw) > 1
+// Only a primary sighting, or one nobody has judged, dates the work it reproduces; a second-hand report is dated by itself.
+export const datesOriginal = (raw: string | null | undefined) => !secondhand(raw)
 // The same rule in SQL: a sighting's original date where it dates the sighting, else null.
 export const datingOriginal = (alias: string) => `CASE WHEN ${alias}.closeness IS NULL OR ${alias}.closeness = 'primary' THEN ${alias}.original_date END`
 
