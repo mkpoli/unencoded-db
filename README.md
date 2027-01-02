@@ -187,6 +187,9 @@ A record's id is stored as an integer and shown in hexadecimal as `R+A1C2`, besi
 
 A code typed whole into search, in either spelling, opens its record.
 
+A Unicode code (`U+54E6`) in search finds the records that state it and those linked to its character as a homograph
+or an uncertain match.
+
 ## Radicals
 
 A record is filed under a radical read from its first description. The head of a description is the part that holds its radical, and `src/lib/radicals.ts` chooses it by how often each part, in each place of a description, holds the radical of an encoded ideograph. The path runs from a Kangxi radical through each character down to the head: ⿺克卡 is filed `儿兄克`. A radical the record states stands in place of the one read, unless the description leads further down the same path. A stated character with no Kangxi radical, such as ㄏ, is a radical outside the Kangxi set.

@@ -203,6 +203,36 @@ describe('marked works', () => {
     expect(await ids({ without: ['ivd'] })).toEqual([])
   })
 
+  test('a code finds the records that carry it and those linked to its character as a look-alike', async () => {
+    const related = (value: string, relationship: string) => newClaim('relation', value, { relationship })
+    const coded = await createEntry(db, fields({ claims: [newClaim('ids', '⿰口我'), newClaim('encoding', 'U+54E6', { charset: 'unicode' })] }), seen(), [], who)
+    const homograph = await createEntry(db, fields({ claims: [newClaim('ids', '⿰口我'), related('哦', 'homograph')] }), seen({ note: 'Kyoto' }), [], who)
+    const uncertain = await createEntry(db, fields({ claims: [related('U+54E6', 'uncertain')] }), seen(), [], who)
+    const variant = await createEntry(db, fields({ claims: [newClaim('ids', '⿱我口'), related('哦', 'variant')] }), seen(), [], who)
+    const other = await createEntry(db, fields({ claims: [newClaim('encoding', 'U+2A54E', { charset: 'unicode' }), related('𪕎', 'homograph')] }), seen(), [], who)
+
+    for (const query of ['U+54E6', 'u+54e6']) {
+      expect(await ids({ query })).toEqual([uncertain, homograph, coded])
+      expect(await searchTotal(db, { query })).toMatchObject({ n: 3, floor: false })
+      expect(await searchFound(db, { query }, 10)).toEqual([uncertain, homograph, coded])
+    }
+    expect(await ids({ query: 'U+2A54E' })).toEqual([other])
+    expect(await ids({ query: 'U+54E6 Kyoto' })).toEqual([homograph])
+    expect(await ids({ query: 'U+54E6 口' })).toEqual([homograph, coded])
+    expect(await ids({ query: '⿰口？ U+54E6' })).toEqual([homograph, coded])
+    expect(await ids({ query: 'U+54E6', filter: 'homograph' })).toEqual([homograph])
+    expect(await ids({ query: 'U+54E7' })).toEqual([])
+    const padded = await createEntry(db, fields({ claims: [newClaim('encoding', 'U+054E7', { charset: 'unicode' })] }), seen(), [], who)
+    expect(await ids({ query: 'U+054E7' })).toEqual([padded])
+    const codes = (n: number) => Array.from({ length: n }, (_, at) => `U+54${(at + 16).toString(16)}`).join(' ')
+    expect([searchProblem(codes(5)), searchProblem(codes(6))]).toEqual([null, 'tooManyTerms'])
+
+    // The link is followed as it changes, and with the record.
+    await editEntry(db, homograph, 1, fields({ claims: [newClaim('ids', '⿰口我'), related('哦', 'similar')] }), who, null)
+    await editEntry(db, variant, 1, fields({ claims: [related('哦', 'homograph')] }), who, null)
+    expect(await ids({ query: 'U+54E6' })).toEqual([variant, uncertain, coded])
+  })
+
   test('a short list is read by its own key, however long the others are', async () => {
     const rare = await createEntry(db, fields({ claims: [newClaim('relation', '哦', { relationship: 'homograph' })] }), seen(), [], who)
     for (let i = 0; i < SEARCH_WINDOW + 10; i++) await createEntry(db, fields(), seen(), [], who)
