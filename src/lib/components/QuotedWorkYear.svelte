@@ -18,5 +18,5 @@
   .quoted { min-width:0; align-self:center; color:var(--muted); font-size:12.5px; line-height:1.6; overflow-wrap:anywhere }
   a.quoted:hover .name { text-decoration:underline }
   .date { font-variant-numeric:tabular-nums }
-  .unseen { display:inline-block; padding:0 5px; border:1px dashed var(--line-strong); border-radius:4px; font-size:11px; white-space:nowrap }
+  .unseen { display:inline-block; margin-inline-start:4px; padding:0 5px; border:1px dashed var(--line-strong); border-radius:4px; font-size:11px; white-space:nowrap }
 </style>
