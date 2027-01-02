@@ -41,7 +41,7 @@
     "han-compose": "github:mkpoli/han-compose#f3ce57bdae932d423a4a8640c1909e38a023a72c",
     "han-variants": "github:mkpoli/han-variants#31ec3da38533aa55bf7f7d233075e3afddb331cf",
     "ids-input": "github:mkpoli/ids-input#b0dd9293030ae64b33eb3de6d9ff451d793753e6",
-    "ids2xingma": "github:mkpoli/ids2xingma#a77d8ac81836b289c93ebd30309fa4bd81329abb",
+    "ids2xingma": "github:mkpoli/ids2xingma#e3777b6552b02bd710573faa4d6e620d3cc9cd75",
     "jose": "^6.2.15",
     "opentype.js": "1.3.4",
     "svgpath": "^2.6.0"
