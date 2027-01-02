@@ -273,6 +273,9 @@ test('format=index serves a compact cached catalogue without evidence and tolera
 
 test('format=index walks entries_live_export and claims_by_entry without scans or temp sorts', async () => {
   const { db, raw } = fixture()
+  const dating = raw.query('SELECT id FROM sightings WHERE hidden_at IS NULL AND entry_id = 1').get() as { id: number }
+  raw.prepare("UPDATE sightings SET closeness = 'secondary_cited' WHERE id = ?").run(dating.id)
+  raw.prepare("UPDATE entries SET first_year = '1930', first_sighting = ? WHERE id = 1").run(dating.id)
   const plans: string[][] = []
   const traced = { prepare(sql: string) {
     const stmt = db.prepare(sql)
@@ -289,7 +292,8 @@ test('format=index walks entries_live_export and claims_by_entry without scans o
   } } as D1Database
   let text = ''
   for await (const chunk of indexChunks(traced, 'https://example.test', '2026-11-26T00:00:00.000Z', 1)) text += chunk
-  const doc = JSON.parse(text) as { entries: unknown[] }
+  const doc = JSON.parse(text) as { entries: { id: number }[] }
+  expect(doc.entries.find(entry => entry.id === 1)).toMatchObject({ first_year: '1930', first_year_closeness: 'secondary_cited' })
   expect(doc.entries).toHaveLength(2)
   const joined = plans.flat().join('\n')
   expect(joined).toContain('entries_live_export')

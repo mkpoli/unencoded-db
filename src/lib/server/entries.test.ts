@@ -2505,6 +2505,25 @@ test('evidence is read closest first, and only primary or unjudged evidence is d
   expect(swept(tie)).toMatchObject({ first_year: '1700', first_sighting: primary })
 })
 
+test('a tile and the chronology say how close to the original the evidence of the earliest year is', async () => {
+  const id = await createEntry(db, fields(), seen({ place: 'scan', closeness: 'primary', report_date: '2001', original_date: '1995' }), [], who)
+  const shown = async () => {
+    const tile = (await list(db, { order: 'earliest' }))!.tiles.find(tile => tile.id === id)!
+    const entry = (await chronology(db, { at: [Number(tile.firstYear), id] })).entries[0]
+    expect(entry.tile).toMatchObject({ id, firstYear: tile.firstYear, firstCloseness: tile.firstCloseness })
+    return [tile.firstYear, tile.firstCloseness]
+  }
+  expect(await shown()).toEqual(['1995', 'primary'])
+  // Later primary evidence leaves the year of an earlier compilation in place, and the year is known as the compilation's.
+  const compilation = (await addSighting(db, id, seen({ place: 'compilation', closeness: 'secondary_cited', report_date: '1930', original_date: '1300' }), [], who))!
+  expect(await shown()).toEqual(['1930', 'secondary_cited'])
+  // Marked again, the same evidence is shown by its new mark.
+  expect(await editSighting(db, compilation, 1, seen({ place: 'compilation', closeness: 'memory', report_date: '1930' }), null, who, null, id)).toMatchObject({ ok: true })
+  expect(await shown()).toEqual(['1930', 'memory'])
+  await addSighting(db, id, seen({ place: 'unjudged', report_date: '1900' }), [], who)
+  expect(await shown()).toEqual(['1900', null])
+})
+
 test('parts typed with no structure find the records that spell them another way', async () => {
   const typed = await createEntry(db, described('⿱艹時'), seen(), [], who)
   const radical = await createEntry(db, described('⿱⺾時'), seen(), [], who)

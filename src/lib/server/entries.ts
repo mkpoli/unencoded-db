@@ -12,7 +12,7 @@ import { authorKeys, nameKey, nameLabel, sourceKeys, sourceNameKey } from '../na
 // sighting is one place it was seen, and every state of a record or a sighting is a row in `revisions`.
 // Each list reads one range of `entry_tags`, so its cost does not grow with the table, and a record is
 // in a list only while it holds that list's tag.
-import { CITES_MAX, closenessOf, closenessRank, CONTEXTS, datesOriginal, datingOriginal, isCiteKind, NEEDS, publicationKind, sourceKind, parseContexts, parseSightingTypes, SELF_MADE_TAG, SIGHTING_TYPES, STATUSES, storeChosen, STYLES, VIAS_MAX, type CiteKind, type Context, type Need, type SightingType, type Status } from '$lib/scripts'
+import { CITES_MAX, closenessOf, closenessRank, CONTEXTS, datesOriginal, datingOriginal, isCiteKind, NEEDS, publicationKind, sourceKind, parseContexts, parseSightingTypes, SELF_MADE_TAG, SIGHTING_TYPES, STATUSES, storeChosen, STYLES, VIAS_MAX, type CiteKind, type Closeness, type Context, type Need, type SightingType, type Status } from '$lib/scripts'
 import { cleanIds, codePoints, encodedCharacter, idsSpellingVariants } from '$lib/ids'
 import { idsAtLevel, isDescription } from 'ids-input'
 import { isSourceless } from '$lib/warning'
@@ -3048,7 +3048,7 @@ function listRead(plan: Plan, range = plan.keys[0] ?? 'all') {
   return { tag: range, tests, values: [...words.values, ...keys, ...plan.exclude, ...yearValues], searching: tests.length > 0 }
 }
 
-export const TILE_COLUMNS = 'e.id, e.ids, e.layout, e.glyph, e.cover_key, e.sightings, e.status, e.status_of, e.types, e.first_year, e.first_year_kind, e.marks, e.import_id, e.reviewed_at'
+export const TILE_COLUMNS = 'e.id, e.ids, e.layout, e.glyph, e.cover_key, e.sightings, e.status, e.status_of, e.types, e.first_year, e.first_year_kind, (SELECT f.closeness FROM sightings f WHERE f.id = e.first_sighting) AS first_closeness, e.marks, e.import_id, e.reviewed_at'
 
 // Where each order reads its range, and the place a cursor names in it: the record alone for the orders
 // by record, the count and the record for the orders by count. Null names a cursor that is not one.
@@ -3104,9 +3104,9 @@ export function listStatement(db: D1Database, listing: Listing, range?: string, 
     .bind(...read.values, read.tag, ...(ranks ?? cursor), (read.searching ? SEARCH_WINDOW : listing.limit ?? PAGE) + 1 - taken)
 }
 
-export type TileRow = Pick<Entry, 'id' | 'ids' | 'layout' | 'glyph' | 'cover_key' | 'sightings' | 'status' | 'status_of' | 'types' | 'first_year' | 'first_year_kind' | 'marks' | 'import_id' | 'reviewed_at'>
-export type Tile = Pick<Entry, 'id' | 'ids' | 'layout' | 'glyph' | 'cover_key' | 'sightings' | 'status' | 'status_of'> & { types: SightingType[]; firstYear: string | null; firstYearKind: YearKind | null; marks: string[]; awaitingReview: boolean }
-export const toTile = ({ types, first_year, first_year_kind, marks, import_id, reviewed_at, ...row }: TileRow): Tile => ({ ...row, types: parseSightingTypes(types), firstYear: first_year, firstYearKind: first_year_kind, marks: parseMarks(marks), awaitingReview: import_id !== null && reviewed_at === null })
+export type TileRow = Pick<Entry, 'id' | 'ids' | 'layout' | 'glyph' | 'cover_key' | 'sightings' | 'status' | 'status_of' | 'types' | 'first_year' | 'first_year_kind' | 'marks' | 'import_id' | 'reviewed_at'> & { first_closeness: string | null }
+export type Tile = Pick<Entry, 'id' | 'ids' | 'layout' | 'glyph' | 'cover_key' | 'sightings' | 'status' | 'status_of'> & { types: SightingType[]; firstYear: string | null; firstYearKind: YearKind | null; firstCloseness: Closeness | null; marks: string[]; awaitingReview: boolean }
+export const toTile = ({ types, first_year, first_year_kind, first_closeness, marks, import_id, reviewed_at, ...row }: TileRow): Tile => ({ ...row, types: parseSightingTypes(types), firstYear: first_year, firstYearKind: first_year_kind, firstCloseness: closenessOf(first_closeness), marks: parseMarks(marks), awaitingReview: import_id !== null && reviewed_at === null })
 
 /** One page of a listing. A search whose shortest range is at most TOTAL_READ rows is read whole from that range, so
  * its first page holds its first records; a broader one is tested a window at a time and may need further reads. */
@@ -4042,6 +4042,7 @@ export type IndexEntry = {
   radical: string | null
   strokes: number | null
   first_year: string | null
+  first_closeness: string | null
   sightings: number
   claims: Claim[]
 }
@@ -4049,7 +4050,7 @@ export type IndexEntry = {
 /** One page of live entries and their claims without evidence rows, for lightweight index consumers. */
 export async function exportIndexPage(db: D1Database, after: number, limit: number) {
   const { results: entries } = await db.prepare(
-    `SELECT id, ids, cover_key, status, description, radical, strokes, first_year, sightings
+    `SELECT id, ids, cover_key, status, description, radical, strokes, first_year, (SELECT f.closeness FROM sightings f WHERE f.id = first_sighting) AS first_closeness, sightings
      FROM entries INDEXED BY entries_live_export
      WHERE id > ? AND merged_into IS NULL AND hidden_at IS NULL
      ORDER BY id LIMIT ?`,

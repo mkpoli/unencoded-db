@@ -1599,7 +1599,7 @@ async function searchRecords(event: RequestEvent, input: Json) {
   const page = await list(db, { query: searchQuery, hashTags, matchedTags, after: text(input.after) || null, limit })
   if (!page) throw new Refusal(`Search for up to ${SEARCH_TEXT_TERMS_MAX} terms or structures such as ⿰氵？, in at most ${SEARCH_LENGTH_MAX} characters.`)
   return {
-    records: page.tiles.map(tile => ({ ...shown(event, tile.id), ids: tile.ids, status: tile.status, sightings: tile.sightings, first_year: tile.firstYear, registered_in: tile.marks })),
+    records: page.tiles.map(tile => ({ ...shown(event, tile.id), ids: tile.ids, status: tile.status, sightings: tile.sightings, first_year: tile.firstYear, first_year_closeness: tile.firstCloseness, registered_in: tile.marks })),
     next: page.next,
   }
 }
@@ -1904,7 +1904,7 @@ const TOOLS: Tool[] = [
   },
   {
     name: 'search_records', title: 'Search records', annotations: READS, run: searchRecords,
-    description: 'Records found by a description sequence or a structure they hold (⿰氵？, or ⿲ alone), an encoded character, or full-text search across descriptions, readings, meanings, tags, sources, notes, quotes and comments. Without a query, every record, those with the most evidence first. first_year numbers years as ISO 8601 does: 168 BCE is -167.',
+    description: 'Records found by a description sequence or a structure they hold (⿰氵？, or ⿲ alone), an encoded character, or full-text search across descriptions, readings, meanings, tags, sources, notes, quotes and comments. Without a query, every record, those with the most evidence first. first_year numbers years as ISO 8601 does: 168 BCE is -167. first_year_closeness says how close the evidence that gives the year is to the original; for secondary or memory the year is that of the report, and the form can be older.',
     inputSchema: { type: 'object', properties: {
       query: { type: 'string' },
       limit: { type: 'integer', minimum: 1, maximum: SEARCH_PAGE_MAX, default: SEARCH_PAGE },

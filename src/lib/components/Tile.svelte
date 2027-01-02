@@ -1,12 +1,13 @@
 <script lang="ts">
   import IdsGlyph from './IdsGlyph.svelte'
+  import SecondhandMark from './SecondhandMark.svelte'
   import HandGlyph from './HandGlyph.svelte'
   import { href, media, t, yearName } from '$lib/t'
   import { recordCode } from '$lib/code'
   import type { Tile } from '$lib/server/entries'
   import type { TileCut, TileCutsPage } from '$lib/server/tile-cuts'
   import { tileStripState } from '$lib/tile-strip'
-  import type { SightingType } from '$lib/scripts'
+  import { secondhand, type SightingType } from '$lib/scripts'
   import { MARKED } from '$lib/registries'
   import { fallbackText } from '$lib/fallback'
 
@@ -203,7 +204,7 @@
       <span class="tags works">{#each works as registry (registry.id)}{@const phrase = t('registry.in', { name: t(`registry.${registry.id}`) })}<span class="tag work" title={phrase}><span aria-hidden="true">{registry.mark}</span><span class="sr-only">{phrase}</span></span>{/each}</span>
     {/if}
     <span class="meta">
-      {#if tile.firstYear}<svelte:element this={Number(tile.firstYear) > 0 ? 'time' : 'span'} datetime={Number(tile.firstYear) > 0 ? tile.firstYear : undefined} title={t(tile.firstYearKind === 'original' ? 'field.originalDate' : 'field.reportDate')}>{yearName(Number(tile.firstYear))}</svelte:element><span aria-hidden="true">·</span>{/if}
+      {#if tile.firstYear}<svelte:element this={Number(tile.firstYear) > 0 ? 'time' : 'span'} datetime={Number(tile.firstYear) > 0 ? tile.firstYear : undefined} title={t(tile.firstYearKind === 'original' ? 'field.originalDate' : 'field.reportDate')}>{yearName(Number(tile.firstYear))}</svelte:element>{#if secondhand(tile.firstCloseness)}<SecondhandMark closeness={tile.firstCloseness} />{:else}<span aria-hidden="true">·</span>{/if}{/if}
       <span class="sightings">{t(tile.sightings === 1 ? 'browse.sighting' : 'browse.sightings', { n: tile.sightings })}</span>
       {#if showCutsWrap && uncroppedLabel}<span class="sr-only">{uncroppedLabel}</span>{/if}
     </span>
@@ -314,7 +315,7 @@
   .tag.unifiable { background: var(--accent-light); color: var(--accent) }
   /* Regular weight: the fallback shards that draw rare targets have no bolder face. */
   .of { display: inline-flex; gap: 1px; margin-inline-start: 4px; font-weight: 400 }
-  .meta { display: flex; align-items: baseline; gap: 5px; min-width: 0; min-height: 18px; font-size: 12px; color: var(--muted) }
+  .meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 5px; min-width: 0; min-height: 18px; font-size: 12px; color: var(--muted) }
   .meta time { flex: none; font-variant-numeric: tabular-nums }
   .sightings { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
   .cuts-wrap { display: flex; flex-direction: column; gap: 4px; margin-top: auto; padding-top: 6px }

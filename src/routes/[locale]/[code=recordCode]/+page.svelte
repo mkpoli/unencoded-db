@@ -39,6 +39,7 @@
   import SubmitBar from '$lib/components/SubmitBar.svelte'
   import { COMMENTS_SHOWN } from '$lib/comments'
   import Discussion from '$lib/components/Discussion.svelte'
+  import SecondhandMark from '$lib/components/SecondhandMark.svelte'
   import CitePills from '$lib/components/CitePills.svelte'
   import ViaChain from '$lib/components/ViaChain.svelte'
   import Switch from '$lib/components/Switch.svelte'
@@ -54,7 +55,7 @@
   import { CHECKS, IRG_REFERENCES, readiness } from '$lib/readiness'
   import { buildIrgSubmission, formatIrgSubmissionJson, formatIrgSubmissionTsv } from '$lib/irg-submission'
   import { buildIrgSubmissionZip, IRG_ZIP_EVIDENCE_MAX, type EvidenceArchiveFile } from '$lib/irg-submission-zip'
-  import { parseContexts, parseSightingTypes } from '$lib/scripts'
+  import { parseContexts, parseSightingTypes, secondhand } from '$lib/scripts'
   import { SITE_ORIGIN, snippet } from '$lib/seo'
   import { recordData } from '$lib/structured-data'
   import type { Sighting, StoredImage } from '$lib/server/entries'
@@ -442,7 +443,7 @@
 <Seo noindex={Boolean(data.waiting)} data={structured} title={seoTitle} description={seoDescription} image={href(`/${recordCode(entry.id)}/card.png?v=${encodeURIComponent(entry.updated_at)}`)} imageAlt={seoTitle} />
 <div class="page narrow stack">
   <div class="row"><a class="text-link back" href={backHref} onclick={returnToBrowse}>← {t('nav.browse')}</a><a class="text-link" href={href(`/${recordCode(entry.id)}/history`)}>{t('entry.history')}</a>{#if !data.waiting}<a class="text-link" href="#discussion">{t('discussion.title')}{#if shownComments}{' '}<span class="count">{shownComments}</span>{/if}</a><a class="text-link" href={href(`/${recordCode(entry.id)}/duplicate`)}>{t('entry.duplicate')}</a>{#if data.standing.may}<a class="text-link" href={href(`/${recordCode(entry.id)}/remove`)}>{t('entry.removeLink')}</a>{:else}<RetireGate link label={t('entry.removeLink')} changes={data.standing.changes} signedIn={data.standing.signedIn} /><a class="text-link" href={href(`/${recordCode(entry.id)}/remove`)}>{t('entry.proposeRemove')}</a>{/if}<a class="text-link" href={href(`/${recordCode(entry.id)}/report`)}>{t('entry.report')}</a>{/if}</div>
-  <div class="heading"><div class="stack title"><h1><span class="code">{recordCode(entry.id)}</span> <span class="code-name" lang="zh-Hant">{recordName(entry.id)}</span></h1>{#if entry.status || extK || data.earliest}<div class="row">{#if entry.status}<span class="badge {entry.status}">{t(`status.${entry.status}`)}</span>{/if}{#if extK}<a class="badge planned" href={browseHref(href(), { block: EXT_K })} title={t('unicodeBlock.plannedNote')}>{t(`unicodeBlock.${EXT_K}`)}</a>{/if}{#if data.earliest}<a class="first-seen" href="#sighting-{data.earliest.sighting}" title={t(data.earliest.kind === 'original' ? 'field.originalDate' : 'field.reportDate')}>{t('entry.firstSeen', { year: yearName(Number(data.earliest.year), true) })}</a>{/if}</div>{/if}</div>{#if !data.waiting}<div class="row"><ShareRecord id={entry.id} /><FavouriteButton id={entry.id} initial={data.favourites.includes(entry.id)} onerror={message => favError = message} /></div>{/if}</div>
+  <div class="heading"><div class="stack title"><h1><span class="code">{recordCode(entry.id)}</span> <span class="code-name" lang="zh-Hant">{recordName(entry.id)}</span></h1>{#if entry.status || extK || data.earliest}<div class="row">{#if entry.status}<span class="badge {entry.status}">{t(`status.${entry.status}`)}</span>{/if}{#if extK}<a class="badge planned" href={browseHref(href(), { block: EXT_K })} title={t('unicodeBlock.plannedNote')}>{t(`unicodeBlock.${EXT_K}`)}</a>{/if}{#if data.earliest}<a class="first-seen" href="#sighting-{data.earliest.sighting}" title={t(data.earliest.kind === 'original' ? 'field.originalDate' : 'field.reportDate')}>{t('entry.firstSeen', { year: yearName(Number(data.earliest.year), true) })}</a><SecondhandMark closeness={data.earliest.closeness} />{/if}</div>{/if}</div>{#if !data.waiting}<div class="row"><ShareRecord id={entry.id} /><FavouriteButton id={entry.id} initial={data.favourites.includes(entry.id)} onerror={message => favError = message} /></div>{/if}</div>
   {#if favError}<p class="notice bad" role="alert">{favError}</p>{/if}
   {#if data.waiting}
     <section class="panel stack" id="check">
@@ -662,7 +663,7 @@
       <article class="panel stack" id="sighting-{sighting.id}">
         <EvidencePictures pictures={sighting.media} sighting={{ id: sighting.id, rev: sighting.rev }} alt={position => pictureAlt([subject, recordCode(entry.id), sighting.title, sighting.place], position, sighting.media.length)} preparing={position => Boolean(preparing[`${sighting.id}:${position}`])} ondownload={(picture, position) => download(sighting, picture, position)} />
         {#if sighting.place}<h3>{sighting.place}</h3>{/if}
-        {#if types.length || sighting.closeness || data.earliest?.sighting === sighting.id}<div class="row badges">{#if data.earliest?.sighting === sighting.id}<span class="badge earliest">{t('entry.earliest')}</span>{/if}{#if sighting.closeness}<span class="badge closeness" title={t(`closeness.${sighting.closeness}.hint`)}>{t(`closeness.${sighting.closeness}`)}</span>{/if}{#each types as type}<span class="badge">{t(`evidence.type.${type}`)}</span>{/each}</div>{/if}
+        {#if types.length || sighting.closeness || data.earliest?.sighting === sighting.id}<div class="row badges">{#if data.earliest?.sighting === sighting.id}<span class="badge earliest">{t(secondhand(sighting.closeness) ? 'entry.earliestReport' : 'entry.earliest')}</span>{/if}{#if sighting.closeness}<span class="badge closeness" title={t(`closeness.${sighting.closeness}.hint`)}>{t(`closeness.${sighting.closeness}`)}</span>{/if}{#each types as type}<span class="badge">{t(`evidence.type.${type}`)}</span>{/each}</div>{/if}
         {#if web || copies.length}
           <div class="cited">
             {#if web}<a class="text-link url" href={web} target="_blank" rel="noopener noreferrer">{web} ↗</a>{/if}
