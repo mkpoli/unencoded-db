@@ -2836,7 +2836,7 @@ function readQuery(query: string) {
   }
   const text = rest.join(' ')
   const { match: fts, clauses: ftsClauses } = buildFtsQuery(text)
-  return { structures, shapes, codes: [...codes].map(([row, spelt]) => ({ row, fts: spelt.length > 1 ? `(${spelt.join(' OR ')})` : spelt[0] })), words: [...new Set(terms(text))], text, fts, /* A code binds its row and its text. */ ftsClauses: ftsClauses + codes.size * 2, quoted }
+  return { structures, shapes, codes: [...codes].map(([row, spelt]) => ({ row, fts: spelt.length > 1 ? `(${spelt.join(' OR ')})` : spelt[0] })), words: [...new Set(terms(text))], text, fts, ftsClauses: ftsClauses + codes.size, quoted }
 }
 
 /** Why a query cannot be searched, or null for one that can, the empty one included. */
@@ -2845,7 +2845,7 @@ export function searchProblem(query: string): 'queryTooLong' | 'noSearchTerms' |
   if (typed.length > SEARCH_LENGTH_MAX) return 'queryTooLong'
   const { structures, shapes, codes, fts, ftsClauses } = readQuery(typed)
   if (typed && !structures.length && !shapes.length && !codes.length && !fts) return 'noSearchTerms'
-  return structures.length + shapes.length > SEARCH_TERMS_MAX || structures.flat().length > SEARCH_KEYS_MAX || ftsClauses > SEARCH_TEXT_TERMS_MAX ? 'tooManyTerms' : null
+  return structures.length + shapes.length > SEARCH_TERMS_MAX || codes.length > SEARCH_TERMS_MAX || structures.flat().length > SEARCH_KEYS_MAX || ftsClauses > SEARCH_TEXT_TERMS_MAX ? 'tooManyTerms' : null
 }
 
 /** The parts of a query that is parts alone, such as 艹時, or null for a description, a structure, a quoted phrase or a query with a longer word. */

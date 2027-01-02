@@ -225,7 +225,7 @@ describe('marked works', () => {
     const padded = await createEntry(db, fields({ claims: [newClaim('encoding', 'U+054E7', { charset: 'unicode' })] }), seen(), [], who)
     expect(await ids({ query: 'U+054E7' })).toEqual([padded])
     const codes = (n: number) => Array.from({ length: n }, (_, at) => `U+54${(at + 16).toString(16)}`).join(' ')
-    expect([searchProblem(codes(10)), searchProblem(codes(11))]).toEqual([null, 'tooManyTerms'])
+    expect([searchProblem(codes(5)), searchProblem(codes(6))]).toEqual([null, 'tooManyTerms'])
 
     // The link is followed as it changes, and with the record.
     await editEntry(db, homograph, 1, fields({ claims: [newClaim('ids', '⿰口我'), related('哦', 'similar')] }), who, null)
