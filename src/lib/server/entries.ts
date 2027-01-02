@@ -2813,7 +2813,7 @@ export const SEARCH_TEXT_TERMS_MAX = FTS_CLAUSES_MAX
 function readQuery(query: string) {
   const whole = exactSearchIds(query)
   if (whole) return { structures: [structurePattern(whole)!], shapes: [] as { method: ShapeMethod; code: string }[], codes: [] as { row: string; fts: string }[], words: [] as string[], text: '', fts: null as string | null, ftsClauses: 0, quoted: false }
-  const structures: string[][] = [], shapes: { method: ShapeMethod; code: string }[] = [], codes = new Map<string, string>(), rest: string[] = []
+  const structures: string[][] = [], shapes: { method: ShapeMethod; code: string }[] = [], codes = new Map<string, string[]>(), rest: string[] = []
   let quoted = false
   for (const match of query.trim().matchAll(/"([^"]+)"|(\S+)/gu)) {
     if (match[1] !== undefined) {
@@ -2823,7 +2823,12 @@ function readQuery(query: string) {
       const shape = parseShapeQuery(match[2])
       if (shape) { shapes.push(shape); continue }
       const char = searchedCode(match[2])
-      if (char) { codes.set(linkedCodeRow(char), `"${ftsTokens(codePoints(char)).join(' ')}"`); continue }
+      if (char) {
+        // Text that pads the code (U+054E6) is found by the code as it was typed.
+        const spelt = [codePoints(char), match[2]].map(code => `"${ftsTokens(code).join(' ')}"`), row = linkedCodeRow(char)
+        codes.set(row, [...new Set([...codes.get(row) ?? [], ...spelt])])
+        continue
+      }
       const keys = structurePattern(match[2])
       if (keys) structures.push(keys)
       else rest.push(match[2])
@@ -2831,7 +2836,7 @@ function readQuery(query: string) {
   }
   const text = rest.join(' ')
   const { match: fts, clauses: ftsClauses } = buildFtsQuery(text)
-  return { structures, shapes, codes: [...codes].map(([row, fts]) => ({ row, fts })), words: [...new Set(terms(text))], text, fts, ftsClauses: ftsClauses + codes.size, quoted }
+  return { structures, shapes, codes: [...codes].map(([row, spelt]) => ({ row, fts: spelt.length > 1 ? `(${spelt.join(' OR ')})` : spelt[0] })), words: [...new Set(terms(text))], text, fts, /* A code binds its row and its text. */ ftsClauses: ftsClauses + codes.size * 2, quoted }
 }
 
 /** Why a query cannot be searched, or null for one that can, the empty one included. */
