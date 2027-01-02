@@ -39,8 +39,19 @@ page that compares the pair, puts the relation on the later record:
   character). A relation to another record gives neither record a status;
 - the IDS are identical but the evidence shows a difference the IDS cannot express, such as a stroke
   added or left out. Write that difference in the relation claim (relation: Glyph);
-- the form is that of an encoded character. Such a record stays, with an encoding claim; it is merged
-  only with another record of the same form.
+- the form is that of an encoded character. Such a record stays, and is merged only with another record
+  of the same form.
+
+## Forms that look like an encoded character
+
+| The record is | Encoding claim | Relation to the encoded character |
+| --- | --- | --- |
+| the same character | its code | none |
+| a different character of the same form | none | Homograph, with the reason |
+| not known to be the same | none | Uncertain, with the reason |
+
+A record whose evidence includes the encoded character itself takes the code, whatever other uses it has.
+A search for a code (`U+54E6`) finds the records that carry it and those linked to its character by either relation.
 
 ## Finding candidates
 

@@ -1904,7 +1904,7 @@ const TOOLS: Tool[] = [
   },
   {
     name: 'search_records', title: 'Search records', annotations: READS, run: searchRecords,
-    description: 'Records found by a description sequence or a structure they hold (⿰氵？, or ⿲ alone), an encoded character, or full-text search across descriptions, readings, meanings, tags, sources, notes, quotes and comments. Without a query, every record, those with the most evidence first. first_year numbers years as ISO 8601 does: 168 BCE is -167.',
+    description: 'Records found by a description sequence or a structure they hold (⿰氵？, or ⿲ alone), an encoded character, a code such as U+54E6 (also the records linked to its character as a homograph or an uncertain match), or full-text search across descriptions, readings, meanings, tags, sources, notes, quotes and comments. Without a query, every record, those with the most evidence first. first_year numbers years as ISO 8601 does: 168 BCE is -167.',
     inputSchema: { type: 'object', properties: {
       query: { type: 'string' },
       limit: { type: 'integer', minimum: 1, maximum: SEARCH_PAGE_MAX, default: SEARCH_PAGE },

@@ -50,7 +50,8 @@ import { cleanHandGlyph } from '$lib/hand-glyph'
 import { cleanCoordinates, cleanLocation } from '$lib/location'
 import { nextPrefix, normalizeShapeInput, parseShapeQuery, type DerivedShapeCode, type ShapeMethod } from '$lib/shape-codes'
 import { resolveShapeCodeIndex } from './shape-codes'
-import { buildFtsQuery, FTS_CLAUSES_MAX, ftsIndexText, ftsOrTerms } from '$lib/fts'
+import { buildFtsQuery, FTS_CLAUSES_MAX, ftsIndexText, ftsOrTerms, ftsTokens } from '$lib/fts'
+import { linkedCodeRow, linkedCodeRows, searchedCode } from '$lib/linked-codes'
 
 export type EntryFields = { description: string | null; radical: string | null; strokes: number | null; glyph?: string | null; claims: Claim[] }
 // A source as its citation fields. A sighting's `vias` list them from the one nearest the cited work outward.
@@ -644,9 +645,10 @@ function ftsRows(db: D1Database, id: number, doc: FtsDocument | null, existing?:
 }
 
 export { partsOf }
-// A record is found by the parts, the structures, and the abstract structure (`p:s:`) of each description it states (`p:`), read by key like a word and kept the same way.
+// A record is found by the parts, the structures, and the abstract structure (`p:s:`) of each description it states (`p:`), read by key like a word and kept the same way,
+// and by the code of each encoded character it is linked to as a homograph or an uncertain match (`p:u:`).
 function partTags(claims: readonly Claim[]) {
-  return [...new Set(claims.filter(claim => claim.kind === 'ids').flatMap(claim => [...partRowsOf(claim.value), ...abstractStructureRows(claim.value)]))]
+  return [...new Set([...claims.filter(claim => claim.kind === 'ids').flatMap(claim => [...partRowsOf(claim.value), ...abstractStructureRows(claim.value)]), ...linkedCodeRows(claims)])]
 }
 
 // The year a list is read by: a record's first year as a number, which keeps no leading zero.
@@ -2810,8 +2812,8 @@ export const SEARCH_TEXT_TERMS_MAX = FTS_CLAUSES_MAX
 // read into the keys a record must hold (see `$lib/structure`), and the rest is full-text.
 function readQuery(query: string) {
   const whole = exactSearchIds(query)
-  if (whole) return { structures: [structurePattern(whole)!], shapes: [] as { method: ShapeMethod; code: string }[], words: [] as string[], text: '', fts: null as string | null, ftsClauses: 0, quoted: false }
-  const structures: string[][] = [], shapes: { method: ShapeMethod; code: string }[] = [], rest: string[] = []
+  if (whole) return { structures: [structurePattern(whole)!], shapes: [] as { method: ShapeMethod; code: string }[], codes: [] as { row: string; fts: string }[], words: [] as string[], text: '', fts: null as string | null, ftsClauses: 0, quoted: false }
+  const structures: string[][] = [], shapes: { method: ShapeMethod; code: string }[] = [], codes = new Map<string, string>(), rest: string[] = []
   let quoted = false
   for (const match of query.trim().matchAll(/"([^"]+)"|(\S+)/gu)) {
     if (match[1] !== undefined) {
@@ -2820,6 +2822,8 @@ function readQuery(query: string) {
     } else if (match[2] !== undefined) {
       const shape = parseShapeQuery(match[2])
       if (shape) { shapes.push(shape); continue }
+      const char = searchedCode(match[2])
+      if (char) { codes.set(linkedCodeRow(char), `"${ftsTokens(codePoints(char)).join(' ')}"`); continue }
       const keys = structurePattern(match[2])
       if (keys) structures.push(keys)
       else rest.push(match[2])
@@ -2827,22 +2831,22 @@ function readQuery(query: string) {
   }
   const text = rest.join(' ')
   const { match: fts, clauses: ftsClauses } = buildFtsQuery(text)
-  return { structures, shapes, words: [...new Set(terms(text))], text, fts, ftsClauses, quoted }
+  return { structures, shapes, codes: [...codes].map(([row, fts]) => ({ row, fts })), words: [...new Set(terms(text))], text, fts, ftsClauses: ftsClauses + codes.size, quoted }
 }
 
 /** Why a query cannot be searched, or null for one that can, the empty one included. */
 export function searchProblem(query: string): 'queryTooLong' | 'noSearchTerms' | 'tooManyTerms' | null {
   const typed = query.trim()
   if (typed.length > SEARCH_LENGTH_MAX) return 'queryTooLong'
-  const { structures, shapes, fts, ftsClauses } = readQuery(typed)
-  if (typed && !structures.length && !shapes.length && !fts) return 'noSearchTerms'
+  const { structures, shapes, codes, fts, ftsClauses } = readQuery(typed)
+  if (typed && !structures.length && !shapes.length && !codes.length && !fts) return 'noSearchTerms'
   return structures.length + shapes.length > SEARCH_TERMS_MAX || structures.flat().length > SEARCH_KEYS_MAX || ftsClauses > SEARCH_TEXT_TERMS_MAX ? 'tooManyTerms' : null
 }
 
 /** The parts of a query that is parts alone, such as 艹時, or null for a description, a structure, a quoted phrase or a query with a longer word. */
 export function searchParts(query: string) {
-  const { structures, shapes, words, quoted } = readQuery(query)
-  return !structures.length && !shapes.length && !quoted && words.length && words.length <= SEARCH_TERMS_MAX && words.every(isPart) ? words : null
+  const { structures, shapes, codes, words, quoted } = readQuery(query)
+  return !structures.length && !shapes.length && !codes.length && !quoted && words.length && words.length <= SEARCH_TERMS_MAX && words.every(isPart) ? words : null
 }
 
 // Other spellings of the parts searched for, found in the browser, are searched with them: at most
@@ -2910,7 +2914,7 @@ function listPlan({ filter, block, facet, facets, hashTags, matchedTags, exclude
   const base = listTag(filter), unicodeBlock = blockTag(filter, block), own = facetTag(facet), extraFacets = requiredFacetTags(facets), requiredTags = excludeFacetTags(hashTags), matchedTagKeys = excludeFacetTags(matchedTags), exclude = excludeFacetTags(excludeTags), years = yearRangeOf(yearFrom, yearTo), maker = creatorTag(creator), filed = radicalTag(radical), period = decadeTag(decade), marks = markTags(within, without)
   if (!base || unicodeBlock === undefined || own === undefined || !extraFacets || !requiredTags || !matchedTagKeys || !exclude || !years || maker === undefined || filed === undefined || period === undefined || !marks) return null
   if (searchProblem(query ?? '')) return null
-  const { structures, shapes, words, text, fts, quoted } = readQuery(query ?? '')
+  const { structures, shapes, codes, words, text, fts, quoted } = readQuery(query ?? '')
   // A whole description is found under its other spellings too, each one structure of its own.
   const others = alsoSearchIds(query ?? '', also).flatMap(ids => { const keys = structurePattern(ids); return keys?.length === 1 ? keys : [] })
   const abstractOf = (key: string): string[] => {
@@ -2918,7 +2922,7 @@ function listPlan({ filter, block, facet, facets, hashTags, matchedTags, exclude
     const struct = idsAtLevel(key, 'structure')
     return struct ? [...(struct !== key ? [`p:${struct}`] : []), `p:s:${struct}`] : []
   }
-  const extraIdsVariants = structures.length === 1 && !shapes.length && !fts && variants?.length ? variantRows(variants) : { rows: [], chars: [] }
+  const extraIdsVariants = structures.length === 1 && !shapes.length && !codes.length && !fts && variants?.length ? variantRows(variants) : { rows: [], chars: [] }
   const held: SearchClause[] = [
     ...shapes.map(shape => ({ shape })),
     ...structures.flatMap((keys, sIdx) => keys.map((key, kIdx) => {
@@ -2934,8 +2938,9 @@ function listPlan({ filter, block, facet, facets, hashTags, matchedTags, exclude
   const keys = [...new Set([...(own ? [own] : []), ...extraFacets, ...requiredTags, ...(maker ? [maker] : []), ...(filed ? [filed] : []), ...(period ? [period] : []), ...marks, ...(baseKey ? [baseKey] : [])])]
 
   const spelt: SearchClause[][] = []
-  const textClauses: SearchClause[] = []
-  const pureParts = !structures.length && !shapes.length && !quoted && words.length > 0 && words.length <= SEARCH_TERMS_MAX && words.every(isPart)
+  // A code is found where it is written, or by the record's link to its character.
+  const textClauses: SearchClause[] = codes.map(({ row, fts }) => ({ tags: [row], fts }))
+  const pureParts = !structures.length && !shapes.length && !codes.length && !quoted && words.length > 0 && words.length <= SEARCH_TERMS_MAX && words.every(isPart)
   if (pureParts && words.length === 1) {
     const word = words[0]
     const extra = variants?.length ? variantRows(variants) : { rows: [], chars: [] }
@@ -2982,7 +2987,7 @@ function listPlan({ filter, block, facet, facets, hashTags, matchedTags, exclude
         }
       }
     }
-    if (standaloneParts.length && proseTokens.length) {
+    if (standaloneParts.length && (proseTokens.length || codes.length)) {
       for (const part of standaloneParts) {
         const match = ftsOrTerms([part])
         textClauses.push(match ? { tags: partRows(part), fts: match } : { tags: partRows(part) })
