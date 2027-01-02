@@ -434,6 +434,7 @@
   "entry.earliestReport": "Earliest report here",
   "earliest.secondary": "Secondary source",
   "earliest.secondhand.hint": "The year is that of the source that reports the form. The form itself can be older.",
+  "earliest.quoted.hint": "The year of the older work that this source quotes. The form has not been checked in that work, so it does not date the record.",
   "entry.structure": "Structural analysis",
   "entry.explanation": "Character explanation",
   "entry.addFormation": "Add formation analysis",

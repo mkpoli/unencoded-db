@@ -434,6 +434,7 @@
   "entry.earliestReport": "登録最古の報告",
   "earliest.secondary": "二次資料",
   "earliest.secondhand.hint": "表示年は、この字形を報告する資料の年代です。字形自体は、それ以前から存在していた可能性があります。",
+  "earliest.quoted.hint": "この資料が引用する古い文献の年です。その文献では字形を確認していないため、記録の年代の根拠にはなりません。",
   "entry.structure": "構成分析",
   "entry.explanation": "字の解説",
   "entry.addFormation": "造字法を追加",

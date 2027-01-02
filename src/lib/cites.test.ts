@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { dateOrderWarnings } from './cites'
+import { dateOrderWarnings, quotedWork } from './cites'
 import { Database } from 'bun:sqlite'
 import { datingOriginal } from './scripts'
 
@@ -33,4 +33,13 @@ test('SQL reads an original date only where it dates the sighting', () => {
   const db = new Database(':memory:')
   db.exec("CREATE TABLE sightings (id INTEGER, closeness TEXT, original_date TEXT); INSERT INTO sightings VALUES (1, NULL, '1606'), (2, 'primary', '1606'), (3, 'secondary_cited', '1606'), (4, 'memory', '1606')")
   expect(db.query(`SELECT ${datingOriginal('s')} AS d FROM sightings s ORDER BY id`).all()).toEqual([{ d: '1606' }, { d: '1606' }, { d: null }, { d: null }])
+})
+
+test('a second-hand source names the oldest unseen work it quotes', () => {
+  const cite = (title: string, report_date: string | null, status = 'unseen') => ({ status, kind: 'quotes' as const, source_id: 7, title, report_date })
+  const cites = [cite('Undated', null), cite('Later', '1863'), cite('Older', '1810'), cite('Seen', '1700', 'witness'), cite('Same year', '2007')]
+  expect(quotedWork('secondary_cited', 2007, cites)).toEqual({ source_id: 7, kind: 'quotes', title: 'Older', date: '1810' })
+  expect(quotedWork('secondary_cited', 2007, [cites[0], cites[3], cites[4]])).toBeNull()
+  expect(quotedWork('primary', 2007, cites)).toBeNull()
+  expect(quotedWork(null, 2007, cites)).toBeNull()
 })
