@@ -52,8 +52,9 @@ export function dateOrderWarnings(
   return warnings
 }
 
-/** A work a second-hand source quotes and nobody has looked into yet. */
-export type QuotedWork = { source_id: number | null; kind: CiteKind; title: string | null; date: string }
+/** A work a second-hand source quotes and nobody has looked into yet. `edition` is the year its publisher
+ * printed it, which says nothing of when the work or the form is from. */
+export type QuotedWork = { source_id: number | null; kind: CiteKind; title: string | null; date: string; edition: number | null }
 
 /**
  * The oldest work quoted by the second-hand source that gives a record its year. Only a work dated
@@ -62,7 +63,7 @@ export type QuotedWork = { source_id: number | null; kind: CiteKind; title: stri
 export function quotedWork(
   closeness: Closeness | null,
   year: number,
-  cites: readonly { status: string; kind: CiteKind; source_id: number | null; title: string | null; report_date: string | null }[],
+  cites: readonly { status: string; kind: CiteKind; source_id: number | null; title: string | null; publisher: string | null; report_date: string | null }[],
   book?: DateLookup,
 ): QuotedWork | null {
   if (!secondhand(closeness)) return null
@@ -70,7 +71,7 @@ export function quotedWork(
   for (const cite of cites) {
     const quoted = cite.status === 'unseen' ? parseYear(cite.report_date, book) : null
     if (quoted === null || quoted >= year || (oldest && oldest.year <= quoted)) continue
-    oldest = { year: quoted, work: { source_id: cite.source_id, kind: cite.kind, title: cite.title, date: cite.report_date! } }
+    oldest = { year: quoted, work: { source_id: cite.source_id, kind: cite.kind, title: cite.title, date: cite.report_date!, edition: cite.publisher ? quoted : null } }
   }
   return oldest?.work ?? null
 }

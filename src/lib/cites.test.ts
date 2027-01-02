@@ -36,9 +36,10 @@ test('SQL reads an original date only where it dates the sighting', () => {
 })
 
 test('a second-hand source names the oldest unseen work it quotes', () => {
-  const cite = (title: string, report_date: string | null, status = 'unseen') => ({ status, kind: 'quotes' as const, source_id: 7, title, report_date })
+  const cite = (title: string, report_date: string | null, status = 'unseen', publisher: string | null = null) => ({ status, kind: 'quotes' as const, source_id: 7, title, publisher, report_date })
   const cites = [cite('Undated', null), cite('Later', '1863'), cite('Older', '1810'), cite('Seen', '1700', 'witness'), cite('Same year', '2007')]
-  expect(quotedWork('secondary_cited', 2007, cites)).toEqual({ source_id: 7, kind: 'quotes', title: 'Older', date: '1810' })
+  expect(quotedWork('secondary_cited', 2007, cites)).toEqual({ source_id: 7, kind: 'quotes', title: 'Older', date: '1810', edition: null })
+  expect(quotedWork('secondary_cited', 2026, [cite('Reprint', '2005', 'unseen', 'Press')])).toEqual({ source_id: 7, kind: 'quotes', title: 'Reprint', date: '2005', edition: 2005 })
   expect(quotedWork('secondary_cited', 2007, [cites[0], cites[3], cites[4]])).toBeNull()
   expect(quotedWork('primary', 2007, cites)).toBeNull()
   expect(quotedWork(null, 2007, cites)).toBeNull()
