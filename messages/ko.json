@@ -434,6 +434,8 @@
   "entry.earliestReport": "등록된 가장 이른 보고",
   "earliest.secondary": "2차 자료",
   "earliest.secondhand.hint": "표시된 연도는 이 자형을 보고한 자료의 연도입니다. 자형 자체는 그 이전부터 존재했을 수 있습니다.",
+  "earliest.quoted.edition": "{year}년판",
+  "earliest.quoted.hint": "이 자료가 인용한 이전 문헌의 성립 연도 또는 인용된 판본의 간행 연도입니다. 그 문헌에서 이 자형을 아직 확인하지 못했고 자형이 더 오래되었을 수도 있으므로, 이 연도를 기록의 연대로 삼지 않습니다.",
   "entry.structure": "자형 분석",
   "entry.explanation": "문자 해설",
   "entry.addFormation": "조자법 추가",

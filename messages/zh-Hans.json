@@ -434,6 +434,8 @@
   "entry.earliestReport": "现有最早记载",
   "earliest.secondary": "二手资料",
   "earliest.secondhand.hint": "所示年份为记载此字形的资料的年代。字形本身可能更早就已存在。",
+  "earliest.quoted.edition": "{year}年版",
+  "earliest.quoted.hint": "此资料所引较早著作的成书年份，或所引版本的出版年份。尚未在其中核实此字形，字形也可能更早出现，因此不据此判定本条记录的年代。",
   "entry.structure": "构形分析",
   "entry.explanation": "字的解释",
   "entry.addFormation": "添加构字方式",

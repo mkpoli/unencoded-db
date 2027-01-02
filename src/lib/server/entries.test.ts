@@ -2329,6 +2329,14 @@ describe('chronology', () => {
     expect(end.later).toBe(`at=1983.${CHRONICLE_PAGE + 14}`)
   })
 
+  test('a second-hand row carries the works its source quotes and keeps its own year', async () => {
+    const quotes = [{ kind: 'quotes', title: 'Old book', report_date: '1863' }] as unknown as SightingFields['cites']
+    const report = await createEntry(db, fields(), seen({ title: 'Study', report_date: '1801', closeness: 'secondary_cited', cites: quotes }), [], who)
+    const primary = await createEntry(db, fields(), seen({ title: 'Print', report_date: '1802', closeness: 'primary', cites: quotes }), [], who)
+    const { entries } = await chronology(db, chroniclePlace(null, null, null)!)
+    expect(entries.slice(0, 2).map(entry => [entry.tile.id, entry.year, entry.sighting!.cites.map(cite => [cite.title, cite.report_date, cite.status])])).toEqual([[report, 1801, [['Old book', '1863', 'unseen']]], [primary, 1802, []]])
+  })
+
   test('a record from before the common era comes first, under its own decade, and the reindex files it the same', async () => {
     const made: number[] = []
     for (const date of ['-168', '前1年', '前169年', '西元前160年', '206 BCE']) made.push(await createEntry(db, fields(), seen({ title: 'Silk text', report_date: '1997', original_date: date }), [], who))
