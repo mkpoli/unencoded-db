@@ -12,7 +12,7 @@ import { authorKeys, nameKey, nameLabel, sourceKeys, sourceNameKey } from '../na
 // sighting is one place it was seen, and every state of a record or a sighting is a row in `revisions`.
 // Each list reads one range of `entry_tags`, so its cost does not grow with the table, and a record is
 // in a list only while it holds that list's tag.
-import { CITES_MAX, closenessOf, closenessRank, CONTEXTS, datesOriginal, datingOriginal, isCiteKind, NEEDS, publicationKind, sourceKind, parseContexts, parseSightingTypes, SELF_MADE_TAG, SIGHTING_TYPES, STATUSES, storeChosen, STYLES, VIAS_MAX, type CiteKind, type Context, type Need, type SightingType, type Status } from '$lib/scripts'
+import { CITES_MAX, closenessOf, closenessRank, CONTEXTS, datesOriginal, datingOriginal, isCiteKind, NEEDS, publicationKind, secondhand, sourceKind, parseContexts, parseSightingTypes, SELF_MADE_TAG, SIGHTING_TYPES, STATUSES, storeChosen, STYLES, VIAS_MAX, type CiteKind, type Closeness, type Context, type Need, type SightingType, type Status } from '$lib/scripts'
 import { cleanIds, codePoints, encodedCharacter, idsSpellingVariants } from '$lib/ids'
 import { idsAtLevel, isDescription } from 'ids-input'
 import { isSourceless } from '$lib/warning'
@@ -2508,6 +2508,12 @@ const CITE_ROW_COLUMNS = `sc.sighting_id, sc.position, sc.kind, sc.source_id, sc
   (SELECT x.thumb_key FROM sighting_media x WHERE x.sighting_id = cs.id ORDER BY x.position LIMIT 1) AS t_thumb_key`
 const CITE_JOINS = `LEFT JOIN sources ns ON ns.id = sc.source_id LEFT JOIN sightings cs ON cs.id = sc.cited_id LEFT JOIN entries ce ON ce.id = cs.entry_id LEFT JOIN sources csrc ON csrc.id = cs.source_id`
 const CITES_OF_ENTRY = `SELECT ${CITE_ROW_COLUMNS} FROM sightings s JOIN sighting_cites sc ON sc.sighting_id = s.id ${CITE_JOINS} WHERE s.entry_id = ?1 AND s.id <= COALESCE((SELECT id FROM sightings WHERE entry_id = ?1 ORDER BY id LIMIT 1 OFFSET ${SIGHTINGS_MAX - 1}), ${Number.MAX_SAFE_INTEGER}) ORDER BY s.id`
+async function citesOfSightings(db: D1Database, ids: readonly number[]) {
+  if (!ids.length) return []
+  const chunks: number[][] = []
+  for (let at = 0; at < ids.length; at += VIA_READ) chunks.push(ids.slice(at, at + VIA_READ))
+  return (await db.batch(chunks.map(chunk => db.prepare(`SELECT ${CITE_ROW_COLUMNS} FROM sighting_cites sc ${CITE_JOINS} WHERE sc.sighting_id IN (${chunk.map(() => '?').join(', ')})`).bind(...chunk)))).flatMap(result => result.results as CiteQueryRow[])
+}
 const CITED_BY_MAX = 60
 const CITED_BY_COLUMNS = `sc.cited_id AS target_id, sc.sighting_id, sc.position, sc.kind, sc.quote, sc.note, s.entry_id, s.place, ${datingOriginal('s')} AS original_date, c.title, c.author, c.report_date, (SELECT x.thumb_key FROM sighting_media x WHERE x.sighting_id = s.id ORDER BY x.position LIMIT 1) AS thumb_key`
 const CITED_BY_OF_ENTRY = `SELECT ${CITED_BY_COLUMNS} FROM sightings t JOIN sighting_cites sc INDEXED BY sighting_cites_by_cited ON sc.cited_id = t.id JOIN sightings s ON s.id = sc.sighting_id JOIN entries e ON e.id = s.entry_id LEFT JOIN sources c ON c.id = s.source_id WHERE t.entry_id = ?1 AND t.hidden_at IS NULL AND s.hidden_at IS NULL AND ${LIVE} AND t.id <= COALESCE((SELECT id FROM sightings WHERE entry_id = ?1 ORDER BY id LIMIT 1 OFFSET ${SIGHTINGS_MAX - 1}), ${Number.MAX_SAFE_INTEGER}) ORDER BY t.id LIMIT ${CITED_BY_MAX}`
@@ -3058,7 +3064,7 @@ function listRead(plan: Plan, range = plan.keys[0] ?? 'all') {
   return { tag: range, tests, values: [...words.values, ...keys, ...plan.exclude, ...yearValues], searching: tests.length > 0 }
 }
 
-export const TILE_COLUMNS = 'e.id, e.ids, e.layout, e.glyph, e.cover_key, e.sightings, e.status, e.status_of, e.types, e.first_year, e.first_year_kind, e.marks, e.import_id, e.reviewed_at'
+export const TILE_COLUMNS = 'e.id, e.ids, e.layout, e.glyph, e.cover_key, e.sightings, e.status, e.status_of, e.types, e.first_year, e.first_year_kind, (SELECT f.closeness FROM sightings f WHERE f.id = e.first_sighting) AS first_closeness, e.marks, e.import_id, e.reviewed_at'
 
 // Where each order reads its range, and the place a cursor names in it: the record alone for the orders
 // by record, the count and the record for the orders by count. Null names a cursor that is not one.
@@ -3114,9 +3120,9 @@ export function listStatement(db: D1Database, listing: Listing, range?: string, 
     .bind(...read.values, read.tag, ...(ranks ?? cursor), (read.searching ? SEARCH_WINDOW : listing.limit ?? PAGE) + 1 - taken)
 }
 
-export type TileRow = Pick<Entry, 'id' | 'ids' | 'layout' | 'glyph' | 'cover_key' | 'sightings' | 'status' | 'status_of' | 'types' | 'first_year' | 'first_year_kind' | 'marks' | 'import_id' | 'reviewed_at'>
-export type Tile = Pick<Entry, 'id' | 'ids' | 'layout' | 'glyph' | 'cover_key' | 'sightings' | 'status' | 'status_of'> & { types: SightingType[]; firstYear: string | null; firstYearKind: YearKind | null; marks: string[]; awaitingReview: boolean }
-export const toTile = ({ types, first_year, first_year_kind, marks, import_id, reviewed_at, ...row }: TileRow): Tile => ({ ...row, types: parseSightingTypes(types), firstYear: first_year, firstYearKind: first_year_kind, marks: parseMarks(marks), awaitingReview: import_id !== null && reviewed_at === null })
+export type TileRow = Pick<Entry, 'id' | 'ids' | 'layout' | 'glyph' | 'cover_key' | 'sightings' | 'status' | 'status_of' | 'types' | 'first_year' | 'first_year_kind' | 'marks' | 'import_id' | 'reviewed_at'> & { first_closeness: string | null }
+export type Tile = Pick<Entry, 'id' | 'ids' | 'layout' | 'glyph' | 'cover_key' | 'sightings' | 'status' | 'status_of'> & { types: SightingType[]; firstYear: string | null; firstYearKind: YearKind | null; firstCloseness: Closeness | null; marks: string[]; awaitingReview: boolean }
+export const toTile = ({ types, first_year, first_year_kind, first_closeness, marks, import_id, reviewed_at, ...row }: TileRow): Tile => ({ ...row, types: parseSightingTypes(types), firstYear: first_year, firstYearKind: first_year_kind, firstCloseness: closenessOf(first_closeness), marks: parseMarks(marks), awaitingReview: import_id !== null && reviewed_at === null })
 
 /** One page of a listing. A search whose shortest range is at most TOTAL_READ rows is read whole from that range, so
  * its first page holds its first records; a broader one is tested a window at a time and may need further reads. */
@@ -3435,14 +3441,14 @@ export const chronicleBackStatement = (db: D1Database, before: [number, number],
   db.prepare(`SELECT ${CHRONICLE_COLUMNS} FROM ${CHRONICLE_FROM} WHERE ${CHRONICLE_DATED} AND (t.year, t.entry_id) < (?, ?) ORDER BY t.year DESC, t.entry_id DESC LIMIT ?`).bind(before[0], before[1], limit)
 
 type ChronicleRow = TileRow & { year: number; s_id: number | null; s_place: string | null; s_original: string | null; c_title: string | null; c_author: string | null; c_report: string | null }
-export type ChronicleEntry = { year: number; tile: Tile; sighting: { id: number; place: string | null; title: string | null; author: string | null; date: string | null; vias: (Via & { id: number })[] } | null }
+export type ChronicleEntry = { year: number; tile: Tile; sighting: { id: number; place: string | null; title: string | null; author: string | null; date: string | null; vias: (Via & { id: number })[]; cites: ResolvedCite[] } | null }
 export type ChroniclePlace = { at: [number, number] } | { before: [number, number] }
 const placeOf = (row: { year: number; id: number }) => `${row.year}.${row.id}`
 const toEntry = ({ year, s_id, s_place, s_original, c_title, c_author, c_report, ...tile }: ChronicleRow): ChronicleEntry => ({
   year,
   tile: toTile(tile),
   // The date the year was read from: the work's own when it gave the year, else the report's.
-  sighting: s_id === null ? null : { id: s_id, place: s_place, title: c_title, author: c_author, date: tile.first_year_kind === 'original' ? s_original : c_report, vias: [] },
+  sighting: s_id === null ? null : { id: s_id, place: s_place, title: c_title, author: c_author, date: tile.first_year_kind === 'original' ? s_original : c_report, vias: [], cites: [] },
 })
 
 // Each page links to the page just before its first row and the page from the row after its last, so
@@ -3467,10 +3473,12 @@ export async function chronology(db: D1Database, place: ChroniclePlace) {
   const first = shown[0], last = shown.at(-1)
   const entries = shown.map(toEntry)
   const sightings = entries.flatMap(entry => entry.sighting ? [entry.sighting] : [])
-  const chains = new Map(withVias(sightings, await viasOfSightings(db, sightings.map(sighting => sighting.id))).map(sighting => [sighting.id, sighting.vias]))
+  const reports = entries.flatMap(entry => entry.sighting && secondhand(entry.tile.firstCloseness) ? [entry.sighting.id] : [])
+  const [vias, cites] = await Promise.all([viasOfSightings(db, sightings.map(sighting => sighting.id)), citesOfSightings(db, reports)])
+  const chains = new Map(withCites(withVias(sightings, vias), cites).map(sighting => [sighting.id, sighting]))
   return {
     decades,
-    entries: entries.map(entry => entry.sighting ? { ...entry, sighting: { ...entry.sighting, vias: chains.get(entry.sighting.id) ?? [] } } : entry),
+    entries: entries.map(entry => entry.sighting ? { ...entry, sighting: { ...entry.sighting, vias: chains.get(entry.sighting.id)?.vias ?? [], cites: chains.get(entry.sighting.id)?.cites ?? [] } } : entry),
     earlier: first && (forward ? other.length > 0 : more) ? `before=${placeOf(first)}` : null,
     later: forward ? (more ? `at=${placeOf(rows[CHRONICLE_PAGE])}` : null) : last && other.length ? `at=${placeOf(other[0])}` : null,
     dated,
@@ -4052,6 +4060,7 @@ export type IndexEntry = {
   radical: string | null
   strokes: number | null
   first_year: string | null
+  first_closeness: string | null
   sightings: number
   claims: Claim[]
 }
@@ -4059,7 +4068,7 @@ export type IndexEntry = {
 /** One page of live entries and their claims without evidence rows, for lightweight index consumers. */
 export async function exportIndexPage(db: D1Database, after: number, limit: number) {
   const { results: entries } = await db.prepare(
-    `SELECT id, ids, cover_key, status, description, radical, strokes, first_year, sightings
+    `SELECT id, ids, cover_key, status, description, radical, strokes, first_year, (SELECT f.closeness FROM sightings f WHERE f.id = first_sighting) AS first_closeness, sightings
      FROM entries INDEXED BY entries_live_export
      WHERE id > ? AND merged_into IS NULL AND hidden_at IS NULL
      ORDER BY id LIMIT ?`,

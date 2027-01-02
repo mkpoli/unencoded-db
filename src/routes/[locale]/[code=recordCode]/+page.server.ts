@@ -1,3 +1,4 @@
+import { quotedWork } from '$lib/cites'
 import { recordCode } from '$lib/code'
 import { readDates, sightingDates } from '$lib/server/date-readings'
 import { prepareTag, taxonomy } from '$lib/server/tags'
@@ -5,6 +6,7 @@ import { error, fail, redirect, type RequestEvent } from '@sveltejs/kit'
 import { addComment, cleanComment, commentsOf, setCommentHidden } from '$lib/server/comments'
 import { isDescription } from 'ids-input'
 import { cleanIds, encodedCharacter } from '$lib/ids'
+import { closenessOf } from '$lib/scripts'
 import { earliestSighting, editEntry, evidenceOrder, getEntry, putBackEntry, radicalCounts, readEntryFields, retiredAt, tagsUnproven } from '$lib/server/entries'
 import { readNewTag } from '$lib/tags'
 import { encodingsOf, newClaim, shapeCodeClaimsOf, valuesOf } from '$lib/claims'
@@ -114,7 +116,7 @@ export const load: PageServerLoad = async (event) => {
     retiring(db, event.locals.person),
   ])
   const derivedShapeCodes = resolveShapeCodes(valuesOf(found.claims, 'ids'), shapeCodeClaimsOf(found.claims))
-  return { removed: false, waiting: waiting && { check: waiting.id, person: waiting.person, name: waiting.name, ...seen! }, removal: null, standing, mayPutBack: false, lacksSource: false, proposedBack: false, added: [], dates, archives, idsAdd, related, about, comments, irgSources, derivedShapeCodes, entry: found.entry, claims: found.claims, sightings, filed, ...(await taxonomy(env(event).DB)), earliest: earliest && { year: earliest.text, kind: earliest.kind, sighting: earliest.sighting.id } }
+  return { removed: false, waiting: waiting && { check: waiting.id, person: waiting.person, name: waiting.name, ...seen! }, removal: null, standing, mayPutBack: false, lacksSource: false, proposedBack: false, added: [], dates, archives, idsAdd, related, about, comments, irgSources, derivedShapeCodes, entry: found.entry, claims: found.claims, sightings, filed, ...(await taxonomy(env(event).DB)), earliest: earliest && { year: earliest.text, kind: earliest.kind, sighting: earliest.sighting.id, closeness: closenessOf(earliest.sighting.closeness), quoted: quotedWork(closenessOf(earliest.sighting.closeness), Number(earliest.text), earliest.sighting.cites, dates) } }
 }
 
 async function commentVisibility(event: RequestEvent, hidden: boolean) {
